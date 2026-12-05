@@ -85,6 +85,9 @@ function switchStaffTab(tabId) {
   if (tabId === 'staff-review' && typeof ensureReviewGalleryLoaded === 'function') {
     ensureReviewGalleryLoaded();
   }
+  if (tabId === 'staff-item-review' && typeof window.ensureItemReviewWorkspaceLoaded === 'function') {
+    window.ensureItemReviewWorkspaceLoaded();
+  }
   if (tabId === 'staff-sync' && typeof loadCraigslistHubQueueUi === 'function') {
     loadCraigslistHubQueueUi(false);
   }
@@ -246,19 +249,13 @@ function renderAll() {
               '@type': 'OpeningHoursSpecification',
               dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
               opens: '12:00',
-              closes: '19:00'
-            },
-            {
-              '@type': 'OpeningHoursSpecification',
-              dayOfWeek: ['Saturday'],
-              opens: '12:00',
               closes: '18:00'
             },
             {
               '@type': 'OpeningHoursSpecification',
-              dayOfWeek: ['Sunday'],
-              opens: '13:00',
-              closes: '16:00'
+              dayOfWeek: ['Saturday', 'Sunday'],
+              opens: '14:00',
+              closes: '17:00'
             }
           ],
           aggregateRating: {
@@ -1979,7 +1976,7 @@ Whether you need a hard-to-find factory OEM part, a 5.0★ rated mechanic you ca
 🎁 LAUNCH WEEK VIP SPECIAL: Mention code PULLINSTALL15 for 15% OFF Installation Labor when you buy any stocked OEM part, or code DIAG25 for $25 OFF Full Check-Engine / Electrical Diagnostics!
 
 📍 5115 66th St W, Bldg B, University Place, WA 98467
-🕒 Mon–Fri: 12:00 PM – 7:00 PM
+🕒 Mon–Fri: 12:00 PM – 6:00 PM • Sat–Sun: 2:00 PM – 5:00 PM
 📞 Shop & Parts: (253) 245-4206 | 🌐 https://aldridgeautosupply.com`
   },
   {
@@ -2044,7 +2041,7 @@ const LAUNCH_AD_CAMPAIGNS = [
     title: '5.0★ Auto Repair, Electrical & Cooling Diagnostics (University Place / Tacoma)',
     copy: `FINAL URL: https://aldridgeautosupply.com/#repair
 LOCATION TARGET: 12-mi radius around 5115 66th St W, University Place, WA 98467 (Presence ONLY)
-CALL EXTENSION: (253) 245-4206 (Mon–Fri 12:00 PM – 7:00 PM)
+CALL EXTENSION: (253) 245-4206 (Mon–Fri 12:00 PM – 6:00 PM • Sat–Sun 2:00 PM – 5:00 PM)
 
 HEADLINES (<=30 chars):
 1. Aldridge Auto's — 5.0★ Rated
@@ -2095,7 +2092,7 @@ Come see why Tacoma, University Place & Lakewood drivers give Aldridge Auto's a 
 📞 Call/Text (253) 245-4206 or tap "Learn More" to search parts & claim $25 OFF Diagnostics (Code: DIAG25)!
 
 HEADLINE: 5.0★ Auto Repair & 962 OEM Parts — University Place
-DESCRIPTION: Mon–Fri 12–7 PM • Free Counter Pickup or Turnkey Bay Install
+DESCRIPTION: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM • Free Counter Pickup or Turnkey Bay Install
 CTA BUTTON: Book Now / Shop Now -> https://aldridgeautosupply.com`
   },
   {
@@ -2106,7 +2103,7 @@ CTA BUTTON: Book Now / Shop Now -> https://aldridgeautosupply.com`
 
 BODY:
 ALDRIDGE AUTO'S — 5115 66th St W, Bldg B, University Place / Tacoma, WA 98467
-Shop & Parts Desk: (253) 245-4206 | Hours: Mon–Fri 12:00 PM – 7:00 PM
+Shop & Parts Desk: (253) 245-4206 | Hours: Mon–Fri 12:00 PM – 6:00 PM • Sat–Sun 2:00 PM – 5:00 PM
 5.0★ Google-Rated Auto Repair & Tested OEM Auto Parts!
 
 Over 960+ inspected, photographed & shelved factory OEM parts ready for immediate counter pickup in University Place (98467) — PLUS certified installation available right in our shop bays!
@@ -2149,7 +2146,7 @@ const PLATFORM_SETTINGS_MATRIX = [
   {
     platform: '5. OfferUp (University Place, WA 98467)',
     badge: '318 Heavy + 57 Counter SKUs',
-    rules: '• Profile: Aldridge Auto\'s (TruYou Verified, Location: University Place, WA 98467, Hours: Mon–Fri 12–7 PM).\n• Shipping Toggle: Turn "Nationwide Shipping" OFF on every item over 20 lbs (OfferUp max label cap) and ALL 318 heavy assemblies — set strictly to Local Pickup in 98467.\n• Daily Drip: Copy 10–15 ads/day from local_pickup_98467_offerup_craigslist_ads.csv (includes Turnkey Bay Install upsell price!).'
+    rules: '• Profile: Aldridge Auto\'s (TruYou Verified, Location: University Place, WA 98467, Hours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM).\n• Shipping Toggle: Turn "Nationwide Shipping" OFF on every item over 20 lbs (OfferUp max label cap) and ALL 318 heavy assemblies — set strictly to Local Pickup in 98467.\n• Daily Drip: Copy 10–15 ads/day from local_pickup_98467_offerup_craigslist_ads.csv (includes Turnkey Bay Install upsell price!).'
   },
   {
     platform: '6. Craigslist (Seattle-Tacoma > Tacoma > Auto Parts)',
@@ -2164,7 +2161,7 @@ const PLATFORM_SETTINGS_MATRIX = [
   {
     platform: '8. Google Business Profile, Merchant Center & SEO',
     badge: '5.0★ (87 Reviews) + XML Live',
-    rules: '• GBP NAP: Aldridge Auto\'s | 5115 66th St W, Bldg B, University Place, WA 98467 | (253) 245-4206 | Mon–Fri 12:00 PM – 7:00 PM | Website: https://aldridgeautosupply.com.\n• GBP Primary Category: Auto Repair Shop | Additional: Auto Parts Store, Auto Electrical Service, Auto Radiator Repair Service, Truck Rental Agency.\n• Google Merchant Center: Enable "Free Product Listings" + "Local Inventory" -> Add Scheduled XML Feed https://aldridgeautosupply.com/api/feeds/google-merchant.xml (includes g:shipping_weight + g:shipping_length/width/height).\n• Google Search Console: Submit https://aldridgeautosupply.com/sitemap.xml.'
+    rules: '• GBP NAP: Aldridge Auto\'s | 5115 66th St W, Bldg B, University Place, WA 98467 | (253) 245-4206 | Mon–Fri 12:00 PM – 6:00 PM • Sat–Sun 2:00 PM – 5:00 PM | Website: https://aldridgeautosupply.com.\n• GBP Primary Category: Auto Repair Shop | Additional: Auto Parts Store, Auto Electrical Service, Auto Radiator Repair Service, Truck Rental Agency.\n• Google Merchant Center: Enable "Free Product Listings" + "Local Inventory" -> Add Scheduled XML Feed https://aldridgeautosupply.com/api/feeds/google-merchant.xml (includes g:shipping_weight + g:shipping_length/width/height).\n• Google Search Console: Submit https://aldridgeautosupply.com/sitemap.xml.'
   }
 ];
 

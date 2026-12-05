@@ -1167,13 +1167,15 @@ async function identifyPartGroupWithAi(group, session, settings, { batchHint = '
         data: img.buffer.toString('base64')
       }
     }));
+const { getIntakePolicyInstructionsBlock } = require('./review-workspace');
+    const standingDirectives = getIntakePolicyInstructionsBlock();
     const prompt = `You are an expert automotive OEM salvage parts cataloger.
 Inspect all ${inlineParts.length} photo angle(s) of this automotive part pulled from a VIN-verified donor vehicle.
 LOCKED DONOR VEHICLE (NHTSA vPIC verified — DO NOT change vehicle):
 - VIN: ${session.vin}
 - Vehicle: ${session.year} ${session.make} ${session.model} ${session.trim || ''}
 - Engine: ${session.engine || 'Factory'} | Drivetrain: ${session.drivetrain || 'Factory'} | Transmission: ${session.transmission || 'Factory'}
-Optional filename/context hint: ${hintText || 'None'}.
+Optional filename/context hint: ${hintText || 'None'}.${standingDirectives}
 
 Return ONLY valid JSON with these exact keys:
 {

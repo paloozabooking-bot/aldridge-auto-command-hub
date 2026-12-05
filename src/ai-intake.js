@@ -12,6 +12,7 @@ const {
   logSync
 } = require('./db');
 const { isCounterfeitMpn } = require('./audit-sanitizer');
+const { applyGlobalRulesToItem, getIntakePolicyInstructionsBlock } = require('./review-workspace');
 
 const MODEL_YEAR_MAP = {
   A: 2010, B: 2011, C: 2012, D: 2013, E: 2014, F: 2015, G: 2016, H: 2017,
@@ -261,9 +262,10 @@ async function analyzePartIntake({ imageBase64 = '', imagesBase64 = [], donorVeh
         const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
         return { inline_data: { mime_type: mimeType, data: b64Data } };
       });
+      const standingDirectives = getIntakePolicyInstructionsBlock();
       const prompt = `You are an expert automotive OEM salvage parts cataloger for Aldridge Auto's (University Place, WA 98467). Inspect all ${inlineParts.length} photo angle(s) of this part (including any stamped/sticker OEM part numbers).
 Donor Vehicle context: ${donor ? `${donor.year} ${donor.make} ${donor.model} ${donor.engine} (${donor.mileage} mi)` : 'Identify exact Year range, Make, Model, and Engine from OEM part number or part geometry'}.
-Technician notes: ${technicianHint || 'None'}. Stamped number hint: ${detectedOem || 'Read any visible stamped/sticker OEM part number, or return empty string if none is visible (NEVER invent numbers)'}.
+Technician notes: ${technicianHint || 'None'}. Stamped number hint: ${detectedOem || 'Read any visible stamped/sticker OEM part number, or return empty string if none is visible (NEVER invent numbers)'}.${standingDirectives}
 Return ONLY valid JSON with keys: part_name, category, oem_part_number, interchange_number, fitment_years, fitment_make, fitment_model, fitment_engine, placement_on_vehicle, weight_lbs (number, packaged shipping weight), length_in (number), width_in (number), height_in (number), suggested_price_usd (number, fair market Used OEM price), install_labor_hours (number), condition_notes, fitment_notes.`;
 
       const resp = await fetch(
@@ -422,10 +424,13 @@ function buildStructuredIntakeProposal({ ai, donor, pullStatus, condition, setti
     handling_fee: Number(settings.handling_fee_default || 10),
     handling_days: Number(settings.handling_days_default || 3)
   };
-  const tax = resolvePartTaxonomyAndMetafields(baseProposal, settings);
+  const ruled = applyGlobalRulesToItem(baseProposal, null, settings);
+  const finalProposal = ruled.item;
+  const tax = resolvePartTaxonomyAndMetafields(finalProposal, settings);
   return {
-    ...baseProposal,
-    category: tax.partType,
+    ...finalProposal,
+    category: finalProposal.category && finalProposal.category !== baseProposal.category ? finalProposal.category : tax.partType,
+    applied_global_rules: ruled.appliedRules,
     ebay_site_id: 'US',
     ebay_us_category_id: tax.ebayUsCategoryId,
     ebay_us_category_name: tax.ebayUsCategoryName,

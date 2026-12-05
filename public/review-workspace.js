@@ -1,0 +1,930 @@
+(function () {
+  const rwState = {
+    loaded: false,
+    subview: 'reviewer', // reviewer | rules | platforms
+    items: [],
+    counts: { total: 0, unreviewed: 0, approved: 0, needs_fix: 0, hold: 0, archived: 0 },
+    reviewedPct: 0,
+    rules: [],
+    intakeDirectives: '',
+    platforms: [],
+    universalEndpoints: {},
+    currentIndex: 0,
+    selectedPhotoIdx: 0,
+    filters: {
+      review_status: 'all',
+      tier: 'all',
+      shipping_class: 'all',
+      search: ''
+    },
+    syncShopifyOnSave: false,
+    lastPropagationPreview: null
+  };
+
+  function esc(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function toast(msg, type = 'ok') {
+    if (typeof window.showToast === 'function') {
+      window.showToast(msg, type === 'err' ? 'error' : type);
+    } else {
+      console.log(`[ReviewWorkspace:${type}]`, msg);
+    }
+  }
+
+  async function apiJson(url, opts = {}) {
+    const res = await fetch(url, {
+      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+      ...opts
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+    return data;
+  }
+
+  async function loadReviewWorkspace(preserveSku = null) {
+    const host = document.getElementById('staff-item-review-host');
+    if (!host) return;
+    try {
+      const qs = new URLSearchParams();
+      if (rwState.filters.review_status && rwState.filters.review_status !== 'all') qs.set('review_status', rwState.filters.review_status);
+      if (rwState.filters.tier && rwState.filters.tier !== 'all') qs.set('tier', rwState.filters.tier);
+      if (rwState.filters.shipping_class && rwState.filters.shipping_class !== 'all') qs.set('shipping_class', rwState.filters.shipping_class);
+      if (rwState.filters.search) qs.set('search', rwState.filters.search);
+
+      const [queueRes, rulesRes, platRes] = await Promise.all([
+        apiJson(`/api/review-workspace/queue?${qs.toString()}`),
+        apiJson('/api/review-workspace/rules'),
+        apiJson('/api/platforms/registry')
+      ]);
+
+      rwState.loaded = true;
+      rwState.items = queueRes.items || [];
+      rwState.counts = queueRes.counts || rwState.counts;
+      rwState.reviewedPct = queueRes.reviewed_pct || 0;
+      rwState.rules = rulesRes.rules || [];
+      rwState.intakeDirectives = rulesRes.intake_directives || '';
+      rwState.platforms = platRes.platforms || [];
+      rwState.universalEndpoints = platRes.universal_endpoints || {};
+
+      if (preserveSku) {
+        const idx = rwState.items.findIndex((it) => it.sku === preserveSku);
+        rwState.currentIndex = idx >= 0 ? idx : Math.min(rwState.currentIndex, Math.max(0, rwState.items.length - 1));
+      } else {
+        rwState.currentIndex = Math.min(rwState.currentIndex, Math.max(0, rwState.items.length - 1));
+      }
+      rwState.selectedPhotoIdx = 0;
+
+      renderWorkspace();
+      renderIntakeRulesBanner();
+    } catch (err) {
+      host.innerHTML = `<div class="surface-card" style="border-left:4px solid #dc2626;"><strong>Failed to load Manual Review Workspace:</strong> ${esc(err.message)}</div>`;
+    }
+  }
+
+  function renderIntakeRulesBanner() {
+    const banner = document.getElementById('staff-intake-global-rules-banner');
+    if (!banner) return;
+    const activeRules = rwState.rules.filter((r) => r.enabled);
+    if (activeRules.length === 0) {
+      banner.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;padding:0.65rem 0.9rem;background:var(--bg-subtle);border:1px solid var(--border-light);border-radius:8px;margin-bottom:1rem;font-size:0.8rem;">
+          <span><strong>Global Review Rules Engine Active:</strong> 0 custom standing rules yet. Any rule you create in <strong>0B. Item Review &amp; Global Rules</strong> will automatically enforce here and inside Gemini Vision prompts.</span>
+          <button type="button" class="btn btn-outline btn-sm" onclick="switchStaffTab('staff-item-review');window.setRwSubview('rules');">⚙ Manage Global Rules</button>
+        </div>`;
+      return;
+    }
+    banner.innerHTML = `
+      <div style="padding:0.7rem 0.9rem;background:rgba(22,163,74,0.08);border:1px solid rgba(22,163,74,0.32);border-radius:8px;margin-bottom:1rem;font-size:0.8rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem;">
+          <strong style="color:#15803d;">✓ ${activeRules.length} Active Global Review Rule(s) Auto-Enforced on This Intake Window + Gemini AI</strong>
+          <button type="button" class="btn btn-outline btn-sm" onclick="switchStaffTab('staff-item-review');window.setRwSubview('rules');">Edit Global Rules</button>
+        </div>
+        <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+          ${activeRules.slice(0, 6).map((r) => `<span class="badge badge-ok" title="${esc(JSON.stringify(r.action_payload))}">${esc(r.name)}</span>`).join('')}
+          ${activeRules.length > 6 ? `<span class="badge badge-dark">+${activeRules.length - 6} more</span>` : ''}
+        </div>
+      </div>`;
+  }
+
+  function renderWorkspace() {
+    const host = document.getElementById('staff-item-review-host');
+    if (!host) return;
+    const c = rwState.counts;
+    const activeRulesCount = rwState.rules.filter((r) => r.enabled).length;
+    const activePlatCount = rwState.platforms.filter((p) => p.stage === 'active').length;
+    const plannedPlatCount = rwState.platforms.filter((p) => p.stage === 'planned').length;
+    const futurePlatCount = rwState.platforms.filter((p) => p.stage === 'future').length;
+
+    host.innerHTML = `
+      <div class="surface-card" style="margin-bottom:1.1rem;border-left:4px solid #2563eb;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:0.8rem;">
+          <div>
+            <div class="eyebrow-label" style="color:#2563eb;">MANUAL 1-BY-1 SKU REVIEW • CHANGE NOTES • SYSTEM-WIDE RULE PROPAGATION • 16-PLATFORM REGISTRY</div>
+            <h3 style="margin:0.15rem 0 0.3rem;">Item-by-Item Manual Review &amp; Global Workflow Propagation Studio</h3>
+            <p style="margin:0;font-size:0.82rem;color:var(--text-secondary);">
+              Inspect every part 1-by-1, take structured change notes, promote any pattern into a <strong>Global Rule</strong>, and propagate updates across all existing items, intake windows (Gemini Vision + CSV), web/app storefront, and every current, planned, or future platform.
+            </p>
+          </div>
+          <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="window.refreshReviewWorkspace()">🔄 Refresh Queue</button>
+            <a href="/api/review-workspace/export.csv" download="aldridge-manual-review-audit-report.csv" class="btn btn-outline btn-sm">⬇ Review Report CSV</a>
+            <a href="/api/review-workspace/export.json" download="aldridge-manual-review-backup.json" class="btn btn-dark btn-sm">⬇ Full Backup JSON</a>
+          </div>
+        </div>
+
+        <!-- KPI Strip -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:0.55rem;margin-bottom:0.85rem;">
+          <div style="padding:0.55rem 0.75rem;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-light);">
+            <div style="font-size:0.71rem;color:var(--text-secondary);font-weight:700;">TOTAL SKUS</div>
+            <div style="font-size:1.25rem;font-weight:900;">${c.total} <span style="font-size:0.75rem;color:#2563eb;">(${rwState.reviewedPct}%)</span></div>
+          </div>
+          <div style="padding:0.55rem 0.75rem;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-light);">
+            <div style="font-size:0.71rem;color:var(--text-secondary);font-weight:700;">UNREVIEWED</div>
+            <div style="font-size:1.25rem;font-weight:900;color:#64748b;">${c.unreviewed}</div>
+          </div>
+          <div style="padding:0.55rem 0.75rem;border-radius:8px;background:rgba(22,163,74,0.08);border:1px solid rgba(22,163,74,0.28);">
+            <div style="font-size:0.71rem;color:#15803d;font-weight:700;">✓ APPROVED</div>
+            <div style="font-size:1.25rem;font-weight:900;color:#15803d;">${c.approved}</div>
+          </div>
+          <div style="padding:0.55rem 0.75rem;border-radius:8px;background:rgba(217,119,6,0.09);border:1px solid rgba(217,119,6,0.3);">
+            <div style="font-size:0.71rem;color:#b45309;font-weight:700;">⚠ NEEDS FIX</div>
+            <div style="font-size:1.25rem;font-weight:900;color:#b45309;">${c.needs_fix}</div>
+          </div>
+          <div style="padding:0.55rem 0.75rem;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-light);">
+            <div style="font-size:0.71rem;color:var(--text-secondary);font-weight:700;">GLOBAL RULES</div>
+            <div style="font-size:1.25rem;font-weight:900;color:#7c3aed;">${activeRulesCount}</div>
+          </div>
+          <div style="padding:0.55rem 0.75rem;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-light);">
+            <div style="font-size:0.71rem;color:var(--text-secondary);font-weight:700;">PLATFORMS</div>
+            <div style="font-size:0.88rem;font-weight:800;margin-top:0.2rem;">${activePlatCount} Live • ${plannedPlatCount} Soon • ${futurePlatCount} Deck</div>
+          </div>
+        </div>
+
+        <!-- Sub-view Switcher -->
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm ${rwState.subview === 'reviewer' ? 'btn-primary' : 'btn-outline'}" onclick="window.setRwSubview('reviewer')">🔍 1. Item-by-Item Manual Reviewer (${rwState.items.length})</button>
+          <button type="button" class="btn btn-sm ${rwState.subview === 'rules' ? 'btn-primary' : 'btn-outline'}" onclick="window.setRwSubview('rules')">⚡ 2. Global Change Rules &amp; System Propagation (${activeRulesCount})</button>
+          <button type="button" class="btn btn-sm ${rwState.subview === 'platforms' ? 'btn-primary' : 'btn-outline'}" onclick="window.setRwSubview('platforms')">🌐 3. All-Platform Registry (Current, Planned &amp; Future) + Automations</button>
+        </div>
+      </div>
+
+      <div id="rw-subview-body"></div>
+    `;
+
+    if (rwState.subview === 'reviewer') renderReviewerSubview();
+    else if (rwState.subview === 'rules') renderRulesSubview();
+    else renderPlatformsSubview();
+  }
+
+  function renderReviewerSubview() {
+    const body = document.getElementById('rw-subview-body');
+    if (!body) return;
+    const f = rwState.filters;
+    const item = rwState.items[rwState.currentIndex] || null;
+
+    const filterBar = `
+      <div class="surface-card" style="margin-bottom:1rem;padding:0.85rem 1rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.65rem;flex-wrap:wrap;">
+          <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+            ${[
+              ['all', `All (${rwState.counts.total})`],
+              ['unreviewed', `Unreviewed (${rwState.counts.unreviewed})`],
+              ['needs_fix', `Needs Fix (${rwState.counts.needs_fix})`],
+              ['approved', `Approved (${rwState.counts.approved})`],
+              ['hold', `Hold (${rwState.counts.hold})`]
+            ].map(([val, label]) => `
+              <button type="button" class="cl-pill ${f.review_status === val ? 'active' : ''}" onclick="window.setRwFilter('review_status','${val}')">${label}</button>
+            `).join('')}
+          </div>
+          <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
+            <select class="select" style="font-size:0.78rem;padding:0.28rem 0.5rem;width:auto;" onchange="window.setRwFilter('tier', this.value)">
+              <option value="all" ${f.tier === 'all' ? 'selected' : ''}>All Tiers</option>
+              <option value="top200" ${f.tier === 'top200' ? 'selected' : ''}>Top 200 Active</option>
+              <option value="overflow" ${f.tier === 'overflow' ? 'selected' : ''}>Overflow Reserve</option>
+            </select>
+            <select class="select" style="font-size:0.78rem;padding:0.28rem 0.5rem;width:auto;" onchange="window.setRwFilter('shipping_class', this.value)">
+              <option value="all" ${f.shipping_class === 'all' ? 'selected' : ''}>All Shipping</option>
+              <option value="parcel_calculated" ${f.shipping_class === 'parcel_calculated' ? 'selected' : ''}>Parcel Shippable</option>
+              <option value="local_pickup_only" ${f.shipping_class === 'local_pickup_only' ? 'selected' : ''}>Local Pickup Only</option>
+            </select>
+            <input type="search" class="input" style="max-width:220px;font-size:0.8rem;padding:0.3rem 0.55rem;" placeholder="Search SKU, OEM, vehicle, note..." value="${esc(f.search)}" oninput="window.setRwSearchDebounced(this.value)" />
+          </div>
+        </div>
+      </div>
+    `;
+
+    if (!item) {
+      body.innerHTML = filterBar + `
+        <div class="surface-card" style="text-align:center;padding:2.2rem 1.25rem;">
+          <h3 style="margin:0 0 0.5rem;">No items match this filter</h3>
+          <p style="font-size:0.85rem;color:var(--text-secondary);max-width:560px;margin:0 auto 1rem;">
+            ${rwState.counts.total === 0
+              ? 'Your local database currently has 0 inventory items. On production, Shopify Co-Master hydrates your 494 active SKUs automatically — or click <strong>Sync Co-Master w/ Shopify</strong> / import a CSV in Tab 2 to load items here.'
+              : 'Try switching back to <strong>All</strong> or clearing your search filter.'}
+          </p>
+          <button type="button" class="btn btn-outline btn-sm" onclick="window.resetRwFilters()">Reset Filters</button>
+        </div>`;
+      return;
+    }
+
+    const photos = (item.photos || []).filter((u) => !/\.qr\.png(\?|$)/i.test(String(u)));
+    const activePhoto = photos[rwState.selectedPhotoIdx] || photos[0] || '';
+    const pr = item.platform_readiness || { summary: { ready: 0, warn: 0, blocked: 0, total: 16 }, platforms: {} };
+    const platEntries = Object.values(pr.platforms || {});
+    const statusColors = {
+      approved: 'badge-ok',
+      needs_fix: 'badge-warn',
+      hold: 'badge-dark',
+      archived: 'badge-dark',
+      unreviewed: 'badge-dark'
+    };
+
+    body.innerHTML = filterBar + `
+      <div class="surface-card" style="margin-bottom:1rem;">
+        <!-- Navigation Header -->
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;padding-bottom:0.85rem;margin-bottom:0.95rem;border-bottom:1px solid var(--border-light);">
+          <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="window.stepRwItem(-1)" ${rwState.currentIndex <= 0 ? 'disabled' : ''}>← Prev</button>
+            <strong class="mono" style="font-size:0.9rem;">Item ${rwState.currentIndex + 1} / ${rwState.items.length}</strong>
+            <button type="button" class="btn btn-outline btn-sm" onclick="window.stepRwItem(1)" ${rwState.currentIndex >= rwState.items.length - 1 ? 'disabled' : ''}>Next →</button>
+            <span class="badge badge-dark mono">${esc(item.sku)}</span>
+            <span class="badge ${statusColors[item.review_status] || 'badge-dark'}">${esc(String(item.review_status || 'unreviewed').toUpperCase())}</span>
+            <span class="badge ${item.deployment_tier === 'top200' ? 'badge-ok' : 'badge-warn'}">${item.deployment_tier === 'top200' ? '🎯 TOP 200 ACTIVE' : '📦 OVERFLOW RESERVE'}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:0.65rem;flex-wrap:wrap;">
+            <label style="font-size:0.78rem;display:flex;align-items:center;gap:0.3rem;cursor:pointer;">
+              <input type="checkbox" id="rw-sync-shopify-chk" ${rwState.syncShopifyOnSave ? 'checked' : ''} onchange="window.toggleRwShopifySync(this.checked)" />
+              Push changes live to Shopify on Save
+            </label>
+            <span style="font-size:0.74rem;color:var(--text-secondary);">Shortcuts: <code>Alt+←/→</code> Nav • <code>Alt+A</code> Approve</span>
+          </div>
+        </div>
+
+        <div class="grid-2" style="align-items:start;">
+          <!-- LEFT COLUMN: Photos + Multi-Platform Readiness Matrix -->
+          <div style="display:flex;flex-direction:column;gap:0.9rem;">
+            <div style="background:#0f172a;border-radius:10px;overflow:hidden;min-height:260px;display:flex;align-items:center;justify-content:center;position:relative;">
+              ${activePhoto
+                ? `<img src="${esc(activePhoto)}" alt="${esc(item.title)}" style="max-width:100%;max-height:360px;object-fit:contain;" />`
+                : `<div style="color:#94a3b8;padding:2rem;text-align:center;">No clean part photo attached yet</div>`}
+              <div style="position:absolute;bottom:8px;right:8px;background:rgba(15,23,42,0.82);color:#fff;font-size:0.72rem;padding:0.2rem 0.5rem;border-radius:4px;">
+                ${photos.length} clean photo(s) • Security: ${esc(item.security_mark_code || 'N/A')}
+              </div>
+            </div>
+
+            ${photos.length > 1 ? `
+              <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+                ${photos.map((u, idx) => `
+                  <img src="${esc(u)}" onclick="window.selectRwPhoto(${idx})" style="width:62px;height:62px;object-fit:cover;border-radius:6px;cursor:pointer;border:2px solid ${idx === rwState.selectedPhotoIdx ? '#2563eb' : 'transparent'};" />
+                `).join('')}
+              </div>` : ''}
+
+            <div style="padding:0.75rem;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-light);font-size:0.78rem;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.45rem;">
+                <strong>16-Platform Live Readiness Matrix</strong>
+                <span>
+                  <span class="badge badge-ok">${pr.summary.ready} Ready</span>
+                  <span class="badge badge-warn">${pr.summary.warn} Warn</span>
+                  <span class="badge badge-dark">${pr.summary.blocked} Excl/Block</span>
+                </span>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:0.35rem;">
+                ${platEntries.map((pe) => {
+                  const bg = pe.state === 'ready' ? 'rgba(22,163,74,0.1)' : pe.state === 'warn' ? 'rgba(217,119,6,0.12)' : 'rgba(220,38,38,0.1)';
+                  const fg = pe.state === 'ready' ? '#15803d' : pe.state === 'warn' ? '#b45309' : '#b91c1c';
+                  const icon = pe.state === 'ready' ? '✓' : pe.state === 'warn' ? '!' : '✕';
+                  const tip = [...(pe.issues || []), ...(pe.warnings || [])].join(' | ') || 'Ready for export';
+                  return `<div title="${esc(tip)}" style="padding:0.32rem 0.45rem;border-radius:5px;background:${bg};color:${fg};font-size:0.72rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                    ${icon} ${esc(pe.name)} <span style="opacity:0.7;font-weight:500;">(${esc(pe.stage)})</span>
+                  </div>`;
+                }).join('')}
+              </div>
+            </div>
+
+            <!-- Change Audit Log for this SKU -->
+            <div style="padding:0.75rem;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-light);font-size:0.77rem;">
+              <strong>Item Change &amp; Review History (${(item.change_log || []).length})</strong>
+              <div style="max-height:170px;overflow-y:auto;margin-top:0.4rem;display:flex;flex-direction:column;gap:0.35rem;">
+                ${(item.change_log || []).length === 0
+                  ? '<span style="color:var(--text-secondary);">No manual review edits logged yet.</span>'
+                  : (item.change_log || []).slice(0, 8).map((entry) => `
+                    <div style="padding:0.35rem 0.45rem;background:#fff;border:1px solid var(--border-light);border-radius:5px;">
+                      <div><strong>${esc(entry.review_status || 'update')}</strong> • ${esc(entry.by || '')} • <span style="color:var(--text-secondary);">${esc((entry.at || '').slice(0, 19).replace('T', ' '))}</span></div>
+                      ${entry.notes ? `<div style="color:#1e293b;">Note: ${esc(entry.notes)}</div>` : ''}
+                      ${(entry.changed_fields || []).length ? `<div style="color:#475569;font-size:0.72rem;">Changed: ${esc(entry.changed_fields.map((d) => d.field).join(', '))}</div>` : ''}
+                    </div>
+                  `).join('')}
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT COLUMN: Complete Inline Item Editor + Change Notes -->
+          <form id="rw-item-form" onsubmit="event.preventDefault();window.saveRwCurrentItem('approved', true);">
+            <div class="form-group">
+              <label for="rw-title">Listing Title (<span id="rw-title-len">${String(item.title || '').length}</span>/80 eBay/CL chars)</label>
+              <input type="text" id="rw-title" class="input" value="${esc(item.title)}" oninput="document.getElementById('rw-title-len').textContent=this.value.length" />
+            </div>
+
+            <div class="grid-3">
+              <div class="form-group">
+                <label for="rw-category">Category</label>
+                <input type="text" id="rw-category" class="input" value="${esc(item.category)}" />
+              </div>
+              <div class="form-group">
+                <label for="rw-condition">Condition</label>
+                <select id="rw-condition" class="select">
+                  <option value="Used" ${item.condition !== 'New' ? 'selected' : ''}>Used (3000)</option>
+                  <option value="New" ${item.condition === 'New' ? 'selected' : ''}>New (1000)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="rw-brand">Brand</label>
+                <input type="text" id="rw-brand" class="input" value="${esc(item.brand || 'OEM')}" />
+              </div>
+            </div>
+
+            <div class="grid-3">
+              <div class="form-group">
+                <label for="rw-oem">OEM Part # (MPN)</label>
+                <input type="text" id="rw-oem" class="input mono" value="${esc(item.oem_part_number)}" placeholder="Blank if unstamped" />
+              </div>
+              <div class="form-group">
+                <label for="rw-hollander">Hollander / Interchange #</label>
+                <input type="text" id="rw-hollander" class="input mono" value="${esc(item.hollander_number || item.interchange_number)}" />
+              </div>
+              <div class="form-group">
+                <label for="rw-bin">Shop Bin / Yard Location</label>
+                <input type="text" id="rw-bin" class="input mono" value="${esc(item.bin_location)}" />
+              </div>
+            </div>
+
+            <div class="grid-4">
+              <div class="form-group">
+                <label for="rw-years">Years</label>
+                <input type="text" id="rw-years" class="input" value="${esc(item.fitment_years)}" />
+              </div>
+              <div class="form-group">
+                <label for="rw-make">Make</label>
+                <input type="text" id="rw-make" class="input" value="${esc(item.fitment_make)}" />
+              </div>
+              <div class="form-group">
+                <label for="rw-model">Model</label>
+                <input type="text" id="rw-model" class="input" value="${esc(item.fitment_model)}" />
+              </div>
+              <div class="form-group">
+                <label for="rw-engine">Engine</label>
+                <input type="text" id="rw-engine" class="input" value="${esc(item.fitment_engine)}" />
+              </div>
+            </div>
+
+            <div class="grid-4">
+              <div class="form-group">
+                <label for="rw-price">Part Price ($)</label>
+                <input type="number" step="0.01" id="rw-price" class="input mono" value="${Number(item.price_we_pull || 0)}" />
+              </div>
+              <div class="form-group">
+                <label for="rw-install">Bay Install ($)</label>
+                <input type="number" step="0.01" id="rw-install" class="input mono" value="${Number(item.price_pull_install || 0)}" />
+              </div>
+              <div class="form-group">
+                <label for="rw-labor">Labor Hrs</label>
+                <input type="number" step="0.25" id="rw-labor" class="input mono" value="${Number(item.install_labor_hours || 1.5)}" />
+              </div>
+              <div class="form-group">
+                <label for="rw-qty">Qty</label>
+                <input type="number" min="0" id="rw-qty" class="input mono" value="${Number(item.quantity ?? 1)}" />
+              </div>
+            </div>
+
+            <div class="grid-4">
+              <div class="form-group">
+                <label for="rw-weight">Weight (lb)</label>
+                <input type="number" step="0.1" id="rw-weight" class="input mono" value="${Number(item.weight_lbs || 0)}" />
+              </div>
+              <div class="form-group">
+                <label for="rw-len">L (in)</label>
+                <input type="number" id="rw-len" class="input mono" value="${Number(item.length_in || 0)}" />
+              </div>
+              <div class="form-group">
+                <label for="rw-wid">W (in)</label>
+                <input type="number" id="rw-wid" class="input mono" value="${Number(item.width_in || 0)}" />
+              </div>
+              <div class="form-group">
+                <label for="rw-hgt">H (in)</label>
+                <input type="number" id="rw-hgt" class="input mono" value="${Number(item.height_in || 0)}" />
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="form-group">
+                <label for="rw-ship-class">Shipping Profile</label>
+                <select id="rw-ship-class" class="select">
+                  <option value="parcel_calculated" ${item.shipping_class !== 'local_pickup_only' ? 'selected' : ''}>Calculated Parcel + $10 Handling (&lt;70 lb)</option>
+                  <option value="local_pickup_only" ${item.shipping_class === 'local_pickup_only' ? 'selected' : ''}>Local Pickup Only — 98467 (70+ lb / Oversize)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="rw-status">Catalog Status</label>
+                <select id="rw-status" class="select">
+                  <option value="active" ${item.status === 'active' ? 'selected' : ''}>Active</option>
+                  <option value="pending_verification" ${item.status === 'pending_verification' ? 'selected' : ''}>Pending Verification</option>
+                  <option value="sold" ${item.status === 'sold' ? 'selected' : ''}>Sold</option>
+                  <option value="archived" ${item.status === 'archived' ? 'selected' : ''}>Archived</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="rw-desc">Description</label>
+              <textarea id="rw-desc" class="textarea" rows="3">${esc(item.description)}</textarea>
+            </div>
+
+            <div class="form-group">
+              <label for="rw-defect">Defect Disclosure / Inspection Note</label>
+              <input type="text" id="rw-defect" class="input" value="${esc(item.defect_disclosure)}" />
+            </div>
+
+            <div class="form-group" style="background:rgba(37,99,235,0.06);padding:0.75rem;border-radius:8px;border:1px solid rgba(37,99,235,0.22);">
+              <label for="rw-notes" style="color:#1d4ed8;">📝 Manual Review Notes &amp; Requested System Changes (Saved to Audit Report)</label>
+              <textarea id="rw-notes" class="textarea" rows="2" placeholder="Record any defect, wording tweak, shipping fix, or policy rule discovered while reviewing this part...">${esc(item.review_notes)}</textarea>
+              <div style="margin-top:0.45rem;display:flex;gap:0.45rem;flex-wrap:wrap;">
+                <button type="button" class="btn btn-outline btn-sm" onclick="window.promoteCurrentNoteToGlobalRule()">✨ Turn Note / Fix Into Global Rule (All Items + Intake + Exports)</button>
+              </div>
+            </div>
+
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+              <button type="submit" class="btn btn-primary" style="flex:2;">✓ Save &amp; Approve → Next</button>
+              <button type="button" class="btn btn-dark" style="flex:1;" onclick="window.saveRwCurrentItem('needs_fix', true)">⚠ Flag Needs Fix → Next</button>
+              <button type="button" class="btn btn-outline" onclick="window.saveRwCurrentItem('hold', true)">⏸ Hold</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderRulesSubview() {
+    const body = document.getElementById('rw-subview-body');
+    if (!body) return;
+    const preview = rwState.lastPropagationPreview;
+
+    body.innerHTML = `
+      <div class="grid-2" style="align-items:start;">
+        <!-- Create Global Change Rule -->
+        <div class="surface-card">
+          <div class="eyebrow-label" style="color:#7c3aed;">CHANGE ONCE → IMPLEMENT EVERYWHERE</div>
+          <h3 style="margin-top:0;">Create Global Propagation Rule</h3>
+          <p style="font-size:0.81rem;color:var(--text-secondary);margin-top:0;">
+            Every enabled rule applies automatically to: <strong>existing SKUs</strong> (via Propagate), <strong>all Intake Windows &amp; Gemini Vision prompts</strong>, <strong>Web &amp; Mobile App</strong>, <strong>Shopify</strong>, and <strong>every current &amp; future platform export</strong>.
+          </p>
+          <form id="rw-rule-create-form" onsubmit="event.preventDefault();window.createRwGlobalRule();">
+            <div class="form-group">
+              <label for="rwr-name">Rule Name *</label>
+              <input type="text" id="rwr-name" class="input" required placeholder="e.g. Force all Sunroof Assemblies to Local Pickup Only (65lb)" />
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label for="rwr-type">Rule Action Type *</label>
+                <select id="rwr-type" class="select" onchange="window.renderRwRuleActionFields()">
+                  <option value="intake_policy_note">Standing Intake &amp; Gemini AI Directive</option>
+                  <option value="title_replace">Title Find &amp; Replace</option>
+                  <option value="description_append">Append Text to All Descriptions</option>
+                  <option value="description_replace">Description Find &amp; Replace</option>
+                  <option value="shipping_override">Shipping Class / Weight / Dims Override</option>
+                  <option value="pricing_rule">Pricing Floor / Rounding / Bay Labor Rule</option>
+                  <option value="category_override">Category Override</option>
+                  <option value="field_default">Field Default / Overwrite (Brand, Bin, Condition, Defect)</option>
+                  <option value="platform_rule">Platform Include / Exclude Toggle</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="rwr-source-sku">Inspired By SKU (Optional)</label>
+                <input type="text" id="rwr-source-sku" class="input mono" placeholder="ALD-..." />
+              </div>
+            </div>
+
+            <div style="padding:0.65rem;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-light);margin-bottom:0.8rem;">
+              <div style="font-size:0.74rem;font-weight:800;margin-bottom:0.45rem;">OPTIONAL SCOPE FILTER (LEAVE BLANK TO APPLY TO ALL ITEMS)</div>
+              <div class="grid-3">
+                <div class="form-group" style="margin-bottom:0.35rem;">
+                  <label for="rwr-scope-kw">Keyword(s) (comma-sep)</label>
+                  <input type="text" id="rwr-scope-kw" class="input" placeholder="e.g. sunroof, axle, ecm" />
+                </div>
+                <div class="form-group" style="margin-bottom:0.35rem;">
+                  <label for="rwr-scope-make">Vehicle Make</label>
+                  <input type="text" id="rwr-scope-make" class="input" placeholder="e.g. Toyota" />
+                </div>
+                <div class="form-group" style="margin-bottom:0.35rem;">
+                  <label for="rwr-scope-ship">Shipping Class</label>
+                  <select id="rwr-scope-ship" class="select">
+                    <option value="all">Any</option>
+                    <option value="parcel_calculated">Parcel Only</option>
+                    <option value="local_pickup_only">Local Pickup Only</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div id="rwr-dynamic-action-fields"></div>
+
+            <button type="submit" class="btn btn-primary" style="width:100%;">+ Save Global Rule</button>
+          </form>
+        </div>
+
+        <!-- Active Rules + System-Wide Propagator -->
+        <div style="display:flex;flex-direction:column;gap:1rem;">
+          <div class="surface-card" style="border-left:4px solid #16a34a;">
+            <div class="eyebrow-label" style="color:#16a34a;">1-CLICK SYSTEM-WIDE IMPLEMENTATION</div>
+            <h3 style="margin-top:0;">Propagate Active Rules Across Entire Ecosystem</h3>
+            <p style="font-size:0.8rem;color:var(--text-secondary);margin-top:0;">
+              Preview exact item changes first (dry run), then commit across all SKUs, intake windows, storefront, and every marketplace export.
+            </p>
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.6rem;">
+              <button type="button" class="btn btn-outline btn-sm" onclick="window.runRwPropagate(true)">🔍 Preview Impact (Dry Run)</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="window.runRwPropagate(false)">🚀 Apply All Active Rules Now</button>
+              <label style="font-size:0.76rem;display:flex;align-items:center;gap:0.3rem;cursor:pointer;">
+                <input type="checkbox" id="rwr-prop-shopify-chk" />
+                Also Push Modified SKUs to Shopify Live
+              </label>
+            </div>
+            ${preview ? `
+              <div style="padding:0.65rem 0.8rem;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-light);font-size:0.79rem;">
+                <strong>${preview.dry_run ? 'DRY-RUN PREVIEW' : 'PROPAGATION COMPLETE'}:</strong>
+                Scanned ${preview.total_scanned} SKUs across ${preview.rules_evaluated} active rule(s) →
+                <strong>${preview.impacted_count} item(s) ${preview.dry_run ? 'will change' : 'updated'}</strong>
+                ${preview.shopify_synced ? ` • Shopify synced: ${preview.shopify_synced}` : ''}.
+                ${(preview.impacted_preview || []).length > 0 ? `
+                  <div style="max-height:140px;overflow-y:auto;margin-top:0.45rem;">
+                    ${preview.impacted_preview.slice(0, 12).map((p) => `
+                      <div style="font-size:0.74rem;padding:0.2rem 0;border-top:1px dashed var(--border-light);">
+                        <code class="mono">${esc(p.sku)}</code>: ${esc(p.changes.map((c) => `${c.field} (${c.before} → ${c.after})`).join('; '))}
+                      </div>
+                    `).join('')}
+                  </div>` : ''}
+              </div>` : ''}
+          </div>
+
+          <div class="surface-card">
+            <h3 style="margin-top:0;">Saved Global Change Rules (${rwState.rules.length})</h3>
+            ${rwState.rules.length === 0
+              ? '<p style="font-size:0.82rem;color:var(--text-secondary);">No global rules created yet. Add one on the left or promote any note while reviewing items 1-by-1.</p>'
+              : `<div style="display:flex;flex-direction:column;gap:0.55rem;max-height:380px;overflow-y:auto;">
+                  ${rwState.rules.map((r) => `
+                    <div style="padding:0.65rem 0.75rem;border-radius:8px;border:1px solid var(--border-light);background:${r.enabled ? '#fff' : 'var(--bg-subtle)'};opacity:${r.enabled ? '1' : '0.68'};">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+                        <div>
+                          <span class="badge ${r.enabled ? 'badge-ok' : 'badge-dark'}">${esc(r.rule_type)}</span>
+                          <strong style="margin-left:0.35rem;font-size:0.85rem;">${esc(r.name)}</strong>
+                        </div>
+                        <div style="display:flex;gap:0.35rem;">
+                          <button type="button" class="btn btn-outline btn-sm" onclick="window.toggleRwRule(${r.id}, ${!r.enabled})">${r.enabled ? 'Pause' : 'Enable'}</button>
+                          <button type="button" class="btn btn-outline btn-sm" onclick="window.deleteRwRule(${r.id})">✕</button>
+                        </div>
+                      </div>
+                      <div style="font-size:0.75rem;color:var(--text-secondary);margin-top:0.3rem;">
+                        Scope: <code>${esc(JSON.stringify(r.scope_match || {}))}</code> • Action: <code>${esc(JSON.stringify(r.action_payload || {}))}</code>
+                        ${r.last_applied_at ? ` • Last run: ${esc(r.last_applied_at.slice(0, 16))} (${r.last_applied_count} SKUs)` : ''}
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>`}
+          </div>
+
+          <div class="surface-card">
+            <h4 style="margin-top:0;">Live Standing Directives Injected Into Gemini Vision &amp; Intake Windows</h4>
+            <pre class="mono" style="margin:0;white-space:pre-wrap;font-size:0.74rem;background:var(--bg-subtle);padding:0.65rem;border-radius:6px;max-height:180px;overflow-y:auto;">${esc(rwState.intakeDirectives || '(No standing intake directives active yet — add any rule above to enforce it on every future camera snap & batch intake!)')}</pre>
+          </div>
+        </div>
+      </div>
+    `;
+
+    window.renderRwRuleActionFields();
+  }
+
+  function renderPlatformsSubview() {
+    const body = document.getElementById('rw-subview-body');
+    if (!body) return;
+    const groups = [
+      ['active', '🟢 Active Now (Live Channels)', '#16a34a'],
+      ['planned', '🟡 Planned Soon (Ready to Activate)', '#d97706'],
+      ['future', '🔵 Future / On-Deck (Universal Canonical Ready)', '#2563eb']
+    ];
+
+    body.innerHTML = `
+      <div class="surface-card" style="margin-bottom:1rem;border-left:4px solid #7c3aed;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
+          <div>
+            <div class="eyebrow-label" style="color:#7c3aed;">FUTURE-PROOF UNIVERSAL CANONICAL FEED • MAKE / ZAPIER / N8N / GOOGLE SHEETS</div>
+            <h3 style="margin:0.15rem 0 0.25rem;">Connect Any Current, Planned, or Future Platform in 1 Click</h3>
+            <p style="margin:0;font-size:0.81rem;color:var(--text-secondary);">
+              Every manual review edit and Global Rule flows automatically into both your platform-specific feeds AND these Universal Canonical JSON/CSV endpoints.
+            </p>
+          </div>
+          <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+            <a href="/api/exports/universal.csv" download="aldridge-universal-canonical.csv" class="btn btn-primary btn-sm">⬇ Universal Master CSV</a>
+            <a href="/api/exports/universal.json" target="_blank" rel="noopener" class="btn btn-dark btn-sm">🔗 Open Universal JSON</a>
+            <button type="button" class="btn btn-outline btn-sm" onclick="window.copyRwUrl(window.location.origin + '/api/exports/universal.csv')">📋 Copy Sheets/CSV URL</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="window.copyRwUrl(window.location.origin + '/api/exports/universal.json')">📋 Copy Automation JSON URL</button>
+          </div>
+        </div>
+      </div>
+
+      ${groups.map(([stageKey, title, color]) => {
+        const list = rwState.platforms.filter((p) => p.stage === stageKey);
+        return `
+          <div class="surface-card" style="margin-bottom:1rem;border-left:4px solid ${color};">
+            <h3 style="margin-top:0;">${title} (${list.length})</h3>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:0.75rem;">
+              ${list.map((p) => `
+                <div style="padding:0.75rem;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-light);display:flex;flex-direction:column;gap:0.45rem;">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.5rem;">
+                    <div>
+                      <strong style="font-size:0.88rem;">${esc(p.name)}</strong>
+                      <div style="font-size:0.72rem;color:var(--text-secondary);">Mode: <code>${esc(p.sync_mode)}</code> • Max Title: ${p.max_title_len} • ${p.parcel_only ? 'Parcel <70lb Only' : 'Parcel + Local'}</div>
+                    </div>
+                    <select class="select" style="width:auto;font-size:0.72rem;padding:0.2rem 0.4rem;" onchange="window.updateRwPlatform('${esc(p.key)}', { stage: this.value })">
+                      <option value="active" ${p.stage === 'active' ? 'selected' : ''}>Active</option>
+                      <option value="planned" ${p.stage === 'planned' ? 'selected' : ''}>Planned</option>
+                      <option value="future" ${p.stage === 'future' ? 'selected' : ''}>Future</option>
+                    </select>
+                  </div>
+                  <p style="margin:0;font-size:0.77rem;color:var(--text-secondary);">${esc(p.automation_notes)}</p>
+                  <div style="display:flex;gap:0.35rem;flex-wrap:wrap;margin-top:auto;">
+                    ${p.export_endpoint ? `<a href="${esc(p.export_endpoint)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm" style="font-size:0.72rem;">Open / Download Feed ↗</a>` : ''}
+                    ${p.export_endpoint ? `<button type="button" class="btn btn-outline btn-sm" style="font-size:0.72rem;" onclick="window.copyRwUrl(window.location.origin + '${esc(p.export_endpoint)}')">📋 Copy URL</button>` : ''}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>`;
+      }).join('')}
+    `;
+  }
+
+  /* ==================== GLOBAL HANDLERS ==================== */
+  window.ensureItemReviewWorkspaceLoaded = function () {
+    loadReviewWorkspace();
+  };
+
+  window.refreshReviewWorkspace = function () {
+    const cur = rwState.items[rwState.currentIndex];
+    loadReviewWorkspace(cur ? cur.sku : null);
+  };
+
+  window.setRwSubview = function (view) {
+    rwState.subview = view;
+    renderWorkspace();
+  };
+
+  window.setRwFilter = function (key, val) {
+    rwState.filters[key] = val;
+    rwState.currentIndex = 0;
+    loadReviewWorkspace();
+  };
+
+  let searchTimer = null;
+  window.setRwSearchDebounced = function (val) {
+    rwState.filters.search = val;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      rwState.currentIndex = 0;
+      loadReviewWorkspace();
+    }, 240);
+  };
+
+  window.resetRwFilters = function () {
+    rwState.filters = { review_status: 'all', tier: 'all', shipping_class: 'all', search: '' };
+    rwState.currentIndex = 0;
+    loadReviewWorkspace();
+  };
+
+  window.stepRwItem = function (delta) {
+    const next = rwState.currentIndex + delta;
+    if (next >= 0 && next < rwState.items.length) {
+      rwState.currentIndex = next;
+      rwState.selectedPhotoIdx = 0;
+      renderReviewerSubview();
+    }
+  };
+
+  window.selectRwPhoto = function (idx) {
+    rwState.selectedPhotoIdx = idx;
+    renderReviewerSubview();
+  };
+
+  window.toggleRwShopifySync = function (checked) {
+    rwState.syncShopifyOnSave = Boolean(checked);
+  };
+
+  window.saveRwCurrentItem = async function (reviewStatus, advanceNext = true) {
+    const item = rwState.items[rwState.currentIndex];
+    if (!item) return;
+    const payload = {
+      title: document.getElementById('rw-title')?.value,
+      category: document.getElementById('rw-category')?.value,
+      condition: document.getElementById('rw-condition')?.value,
+      brand: document.getElementById('rw-brand')?.value,
+      oem_part_number: document.getElementById('rw-oem')?.value,
+      hollander_number: document.getElementById('rw-hollander')?.value,
+      bin_location: document.getElementById('rw-bin')?.value,
+      fitment_years: document.getElementById('rw-years')?.value,
+      fitment_make: document.getElementById('rw-make')?.value,
+      fitment_model: document.getElementById('rw-model')?.value,
+      fitment_engine: document.getElementById('rw-engine')?.value,
+      price_we_pull: Number(document.getElementById('rw-price')?.value || 0),
+      price_pull_install: Number(document.getElementById('rw-install')?.value || 0),
+      install_labor_hours: Number(document.getElementById('rw-labor')?.value || 1.5),
+      quantity: Number(document.getElementById('rw-qty')?.value ?? 1),
+      weight_lbs: Number(document.getElementById('rw-weight')?.value || 0),
+      length_in: Number(document.getElementById('rw-len')?.value || 0),
+      width_in: Number(document.getElementById('rw-wid')?.value || 0),
+      height_in: Number(document.getElementById('rw-hgt')?.value || 0),
+      shipping_class: document.getElementById('rw-ship-class')?.value,
+      status: document.getElementById('rw-status')?.value,
+      description: document.getElementById('rw-desc')?.value,
+      defect_disclosure: document.getElementById('rw-defect')?.value,
+      review_notes: document.getElementById('rw-notes')?.value || '',
+      review_status: reviewStatus,
+      sync_shopify: rwState.syncShopifyOnSave
+    };
+
+    try {
+      const res = await apiJson(`/api/review-workspace/item/${encodeURIComponent(item.sku)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      });
+      toast(`Saved ${item.sku} (${reviewStatus.toUpperCase()}) • ${res.diffs?.length || 0} change(s)`, 'ok');
+      const nextIdx = advanceNext ? Math.min(rwState.currentIndex + 1, Math.max(0, rwState.items.length - 1)) : rwState.currentIndex;
+      const nextSku = rwState.items[nextIdx]?.sku;
+      await loadReviewWorkspace(advanceNext && nextSku !== item.sku ? nextSku : item.sku);
+    } catch (err) {
+      toast(`Save failed: ${err.message}`, 'err');
+    }
+  };
+
+  window.promoteCurrentNoteToGlobalRule = function () {
+    const item = rwState.items[rwState.currentIndex];
+    const note = document.getElementById('rw-notes')?.value || '';
+    rwState.subview = 'rules';
+    renderWorkspace();
+    setTimeout(() => {
+      const nameEl = document.getElementById('rwr-name');
+      const srcEl = document.getElementById('rwr-source-sku');
+      const instEl = document.getElementById('rwr-act-instruction');
+      if (nameEl) nameEl.value = note ? note.slice(0, 72) : `Rule from ${item?.sku || 'review'}`;
+      if (srcEl && item) srcEl.value = item.sku;
+      if (instEl && note) instEl.value = note;
+    }, 30);
+  };
+
+  window.renderRwRuleActionFields = function () {
+    const box = document.getElementById('rwr-dynamic-action-fields');
+    const type = document.getElementById('rwr-type')?.value || 'intake_policy_note';
+    if (!box) return;
+    if (type === 'intake_policy_note') {
+      box.innerHTML = `<div class="form-group"><label for="rwr-act-instruction">Standing Instruction for All Intake Windows &amp; Gemini AI *</label><textarea id="rwr-act-instruction" class="textarea" rows="3" required placeholder="e.g. Always inspect mounting tabs and mention exact bulb/ballast inclusion on every headlight assembly."></textarea></div>`;
+    } else if (type === 'title_replace' || type === 'description_replace') {
+      box.innerHTML = `<div class="grid-2"><div class="form-group"><label for="rwr-act-find">Find Text *</label><input id="rwr-act-find" class="input" required placeholder="e.g. Assy" /></div><div class="form-group"><label for="rwr-act-replace">Replace With</label><input id="rwr-act-replace" class="input" placeholder="e.g. Assembly" /></div></div>`;
+    } else if (type === 'description_append') {
+      box.innerHTML = `<div class="form-group"><label for="rwr-act-text">Text to Append to Descriptions *</label><textarea id="rwr-act-text" class="textarea" rows="2" required placeholder="e.g. Verified OEM fitment — message your 17-digit VIN before ordering."></textarea></div>`;
+    } else if (type === 'shipping_override') {
+      box.innerHTML = `<div class="grid-2"><div class="form-group"><label for="rwr-act-ship">Shipping Class</label><select id="rwr-act-ship" class="select"><option value="">Auto by Weight</option><option value="parcel_calculated">Calculated Parcel</option><option value="local_pickup_only">Local Pickup Only (98467)</option></select></div><div class="form-group"><label for="rwr-act-weight">Weight (lbs, optional)</label><input type="number" step="0.1" id="rwr-act-weight" class="input mono" /></div></div><div class="grid-3"><div class="form-group"><label for="rwr-act-len">L (in)</label><input type="number" id="rwr-act-len" class="input mono" /></div><div class="form-group"><label for="rwr-act-wid">W (in)</label><input type="number" id="rwr-act-wid" class="input mono" /></div><div class="form-group"><label for="rwr-act-hgt">H (in)</label><input type="number" id="rwr-act-hgt" class="input mono" /></div></div>`;
+    } else if (type === 'pricing_rule') {
+      box.innerHTML = `<div class="grid-3"><div class="form-group"><label for="rwr-act-minprice">Min Price ($)</label><input type="number" step="0.01" id="rwr-act-minprice" class="input mono" /></div><div class="form-group"><label for="rwr-act-round">Rounding</label><select id="rwr-act-round" class="select"><option value="">None</option><option value=".99">End in .99</option><option value=".00">Whole Dollar .00</option></select></div><div class="form-group"><label for="rwr-act-labor">Bay Labor Hrs</label><input type="number" step="0.25" id="rwr-act-labor" class="input mono" /></div></div>`;
+    } else if (type === 'category_override') {
+      box.innerHTML = `<div class="form-group"><label for="rwr-act-cat">Target Category *</label><input id="rwr-act-cat" class="input" required placeholder="e.g. Lighting & Headlights" /></div>`;
+    } else if (type === 'field_default') {
+      box.innerHTML = `<div class="grid-3"><div class="form-group"><label for="rwr-act-field">Field</label><select id="rwr-act-field" class="select"><option value="defect_disclosure">Defect Disclosure</option><option value="fitment_notes">Fitment Notes</option><option value="brand">Brand</option><option value="bin_location">Bin Location</option><option value="condition">Condition</option></select></div><div class="form-group"><label for="rwr-act-val">Value *</label><input id="rwr-act-val" class="input" required /></div><div class="form-group"><label style="margin-top:1.4rem;display:flex;gap:0.35rem;align-items:center;"><input type="checkbox" id="rwr-act-overwrite" /> Overwrite existing</label></div></div>`;
+    } else if (type === 'platform_rule') {
+      box.innerHTML = `<div class="grid-2"><div class="form-group"><label for="rwr-act-plat">Platform Key</label><select id="rwr-act-plat" class="select">${rwState.platforms.map((p) => `<option value="${esc(p.key)}">${esc(p.name)}</option>`).join('')}</select></div><div class="form-group"><label for="rwr-act-plat-en">Action</label><select id="rwr-act-plat-en" class="select"><option value="true">Include / Enable</option><option value="false">Exclude / Suppress</option></select></div></div>`;
+    }
+  };
+
+  window.createRwGlobalRule = async function () {
+    const type = document.getElementById('rwr-type')?.value;
+    const scope = {
+      keyword: document.getElementById('rwr-scope-kw')?.value.trim() || '',
+      fitment_make: document.getElementById('rwr-scope-make')?.value.trim() || '',
+      shipping_class: document.getElementById('rwr-scope-ship')?.value || 'all'
+    };
+    const action = {};
+    if (type === 'intake_policy_note') action.instruction = document.getElementById('rwr-act-instruction')?.value.trim();
+    else if (type === 'title_replace' || type === 'description_replace') {
+      action.find = document.getElementById('rwr-act-find')?.value;
+      action.replace = document.getElementById('rwr-act-replace')?.value ?? '';
+    } else if (type === 'description_append') action.text = document.getElementById('rwr-act-text')?.value.trim();
+    else if (type === 'shipping_override') {
+      action.shipping_class = document.getElementById('rwr-act-ship')?.value || '';
+      action.weight_lbs = document.getElementById('rwr-act-weight')?.value || '';
+      action.length_in = document.getElementById('rwr-act-len')?.value || '';
+      action.width_in = document.getElementById('rwr-act-wid')?.value || '';
+      action.height_in = document.getElementById('rwr-act-hgt')?.value || '';
+    } else if (type === 'pricing_rule') {
+      action.min_price = document.getElementById('rwr-act-minprice')?.value || '';
+      action.round_ending = document.getElementById('rwr-act-round')?.value || '';
+      action.install_labor_hours = document.getElementById('rwr-act-labor')?.value || '';
+    } else if (type === 'category_override') action.category = document.getElementById('rwr-act-cat')?.value.trim();
+    else if (type === 'field_default') {
+      action.field = document.getElementById('rwr-act-field')?.value;
+      action.value = document.getElementById('rwr-act-val')?.value.trim();
+      action.overwrite = Boolean(document.getElementById('rwr-act-overwrite')?.checked);
+    } else if (type === 'platform_rule') {
+      action.platform_key = document.getElementById('rwr-act-plat')?.value;
+      action.enabled = document.getElementById('rwr-act-plat-en')?.value !== 'false';
+    }
+
+    try {
+      await apiJson('/api/review-workspace/rules', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: document.getElementById('rwr-name')?.value.trim(),
+          rule_type: type,
+          scope_match: scope,
+          action_payload: action,
+          source_sku: document.getElementById('rwr-source-sku')?.value.trim() || ''
+        })
+      });
+      toast('Global Rule saved! Now active for intake windows + ready to propagate.', 'ok');
+      await loadReviewWorkspace();
+    } catch (err) {
+      toast(`Rule error: ${err.message}`, 'err');
+    }
+  };
+
+  window.toggleRwRule = async function (id, enabled) {
+    try {
+      await apiJson(`/api/review-workspace/rules/${id}`, { method: 'PUT', body: JSON.stringify({ enabled }) });
+      await loadReviewWorkspace();
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  };
+
+  window.deleteRwRule = async function (id) {
+    if (!confirm('Delete this global rule?')) return;
+    try {
+      await apiJson(`/api/review-workspace/rules/${id}`, { method: 'DELETE' });
+      await loadReviewWorkspace();
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  };
+
+  window.runRwPropagate = async function (dryRun) {
+    const syncShopify = Boolean(document.getElementById('rwr-prop-shopify-chk')?.checked);
+    try {
+      const res = await apiJson('/api/review-workspace/propagate', {
+        method: 'POST',
+        body: JSON.stringify({ dry_run: dryRun, sync_shopify: syncShopify })
+      });
+      rwState.lastPropagationPreview = res;
+      toast(dryRun ? `Dry-run: ${res.impacted_count} SKU(s) would update.` : `Propagated to ${res.impacted_count} SKU(s) + all intake & export pipelines!`, 'ok');
+      await loadReviewWorkspace();
+    } catch (err) {
+      toast(`Propagation failed: ${err.message}`, 'err');
+    }
+  };
+
+  window.updateRwPlatform = async function (key, patch) {
+    try {
+      await apiJson(`/api/platforms/registry/${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify(patch) });
+      toast(`Updated ${key} platform stage`, 'ok');
+      await loadReviewWorkspace();
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  };
+
+  window.copyRwUrl = function (url) {
+    navigator.clipboard?.writeText(url).then(() => toast(`Copied: ${url}`, 'ok')).catch(() => prompt('Copy URL:', url));
+  };
+
+  // Keyboard shortcuts when inside Item-by-Item Reviewer
+  document.addEventListener('keydown', (e) => {
+    const sec = document.getElementById('staff-item-review');
+    if (!sec || !sec.classList.contains('active') || rwState.subview !== 'reviewer') return;
+    if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); window.stepRwItem(1); }
+    else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); window.stepRwItem(-1); }
+    else if (e.altKey && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); window.saveRwCurrentItem('approved', true); }
+    else if (e.altKey && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); window.saveRwCurrentItem('needs_fix', true); }
+  });
+
+  // Load standing intake rules banner on initial Staff Portal entry too
+  document.addEventListener('DOMContentLoaded', () => {
+    setTimeout(() => {
+      if (document.getElementById('staff-intake-global-rules-banner')) {
+        apiJson('/api/review-workspace/rules').then((r) => {
+          rwState.rules = r.rules || [];
+          rwState.intakeDirectives = r.intake_directives || '';
+          renderIntakeRulesBanner();
+        }).catch(() => {});
+      }
+    }, 600);
+  });
+})();
