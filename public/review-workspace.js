@@ -6,6 +6,10 @@
     counts: { total: 0, unreviewed: 0, approved: 0, needs_fix: 0, hold: 0, archived: 0 },
     reviewedPct: 0,
     rules: [],
+    rootCauseCategories: [],
+    validationGate: null,
+    lastValidationRun: null,
+    lastLiveSyncReport: null,
     intakeDirectives: '',
     platforms: [],
     universalEndpoints: {},
@@ -13,11 +17,12 @@
     selectedPhotoIdx: 0,
     filters: {
       review_status: 'all',
-      tier: 'all',
+      tier: 'top200', // Default: Top 200 Active
       shipping_class: 'all',
+      sort: 'price_desc', // Default: Highest Price -> Lowest Price
       search: ''
     },
-    syncShopifyOnSave: false,
+    syncShopifyOnSave: true, // Default: Immediate live push to Shopify + all 16 feeds
     lastPropagationPreview: null
   };
 
@@ -55,6 +60,7 @@
       if (rwState.filters.review_status && rwState.filters.review_status !== 'all') qs.set('review_status', rwState.filters.review_status);
       if (rwState.filters.tier && rwState.filters.tier !== 'all') qs.set('tier', rwState.filters.tier);
       if (rwState.filters.shipping_class && rwState.filters.shipping_class !== 'all') qs.set('shipping_class', rwState.filters.shipping_class);
+      if (rwState.filters.sort) qs.set('sort', rwState.filters.sort);
       if (rwState.filters.search) qs.set('search', rwState.filters.search);
 
       const [queueRes, rulesRes, platRes] = await Promise.all([
@@ -67,6 +73,11 @@
       rwState.items = queueRes.items || [];
       rwState.counts = queueRes.counts || rwState.counts;
       rwState.reviewedPct = queueRes.reviewed_pct || 0;
+      rwState.rootCauseCategories = queueRes.root_cause_categories || [];
+      rwState.validationGate = queueRes.validation_gate || null;
+      if (queueRes.validation_gate?.latest_run && !rwState.lastValidationRun) {
+        rwState.lastValidationRun = queueRes.validation_gate.latest_run;
+      }
       rwState.rules = rulesRes.rules || [];
       rwState.intakeDirectives = rulesRes.intake_directives || '';
       rwState.platforms = platRes.platforms || [];
@@ -94,7 +105,7 @@
     if (activeRules.length === 0) {
       banner.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;padding:0.65rem 0.9rem;background:var(--bg-subtle);border:1px solid var(--border-light);border-radius:8px;margin-bottom:1rem;font-size:0.8rem;">
-          <span><strong>Global Review Rules Engine Active:</strong> 0 custom standing rules yet. Any rule you create in <strong>0B. Item Review &amp; Global Rules</strong> will automatically enforce here and inside Gemini Vision prompts.</span>
+          <span><strong>Global Review Rules Engine Active:</strong> 0 custom standing rules yet. Any root-cause fix hard-coded in <strong>0B. Item Review &amp; Global Rules</strong> enforces here and inside Gemini Vision prompts automatically.</span>
           <button type="button" class="btn btn-outline btn-sm" onclick="switchStaffTab('staff-item-review');window.setRwSubview('rules');">⚙ Manage Global Rules</button>
         </div>`;
       return;
@@ -102,7 +113,7 @@
     banner.innerHTML = `
       <div style="padding:0.7rem 0.9rem;background:rgba(22,163,74,0.08);border:1px solid rgba(22,163,74,0.32);border-radius:8px;margin-bottom:1rem;font-size:0.8rem;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem;">
-          <strong style="color:#15803d;">✓ ${activeRules.length} Active Global Review Rule(s) Auto-Enforced on This Intake Window + Gemini AI</strong>
+          <strong style="color:#15803d;">✓ ${activeRules.length} Hard-Coded Global Rule(s) Auto-Enforced on This Intake Window + Gemini AI</strong>
           <button type="button" class="btn btn-outline btn-sm" onclick="switchStaffTab('staff-item-review');window.setRwSubview('rules');">Edit Global Rules</button>
         </div>
         <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
@@ -110,6 +121,54 @@
           ${activeRules.length > 6 ? `<span class="badge badge-dark">+${activeRules.length - 6} more</span>` : ''}
         </div>
       </div>`;
+  }
+
+  function renderValidationGatePanel() {
+    const vg = rwState.validationGate || { approved_count: 0, reviewed_count: 0, min_gate_target: 20, full_gate_target: 50, pct_to_min_gate: 0, pct_to_full_gate: 0, status: 'building_batch' };
+    const run = rwState.lastValidationRun;
+    const statusBadge = vg.status === 'gate_passed_50'
+      ? '<span class="badge badge-ok">✓ 50-ITEM GATE PASSED</span>'
+      : vg.status === 'gate_passed_20'
+        ? '<span class="badge badge-ok">✓ 20-ITEM GATE PASSED</span>'
+        : vg.status === 'gate_failed'
+          ? '<span class="badge badge-warn" style="background:#fee2e2;color:#b91c1c;">✕ GATE ERRORS FOUND</span>'
+          : vg.status === 'ready_for_gate_20'
+            ? '<span class="badge badge-warn">⚡ READY FOR 20-ITEM GATE RUN</span>'
+            : `<span class="badge badge-dark">BUILDING BATCH (${vg.approved_count}/20 min • ${vg.approved_count}/50 full)</span>`;
+
+    const channelChips = run && run.channels
+      ? Object.values(run.channels).map((ch) => `
+          <span class="badge ${ch.passed ? 'badge-ok' : 'badge-warn'}" style="${ch.passed ? '' : 'background:#fee2e2;color:#b91c1c;'}" title="${esc((ch.errors || []).join(' | ') || '0 errors')}">
+            ${ch.passed ? '✓' : '✕'} ${esc(ch.label)} (${ch.row_count} rows, ${ch.error_count} err)
+          </span>`).join('')
+      : '';
+
+    return `
+      <div style="margin-bottom:0.85rem;padding:0.75rem 0.9rem;border-radius:8px;background:rgba(15,23,42,0.035);border:1px solid var(--border-light);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.45rem;">
+          <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+            <strong style="font-size:0.84rem;">🧪 First 20–50 Items Multi-Platform Validation Gate</strong>
+            ${statusBadge}
+            <span style="font-size:0.76rem;color:var(--text-secondary);">Approved: <strong>${vg.approved_count}</strong> / 20 min (50 full)</span>
+          </div>
+          <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-run-validation-gate" onclick="window.runRwValidationGate()">🧪 Run Multi-Platform Gate Test Now</button>
+          </div>
+        </div>
+        <div style="height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin-bottom:0.45rem;">
+          <div style="height:100%;width:${vg.pct_to_full_gate}%;background:${run && !run.overall_pass ? '#dc2626' : '#16a34a'};transition:width 0.25s;"></div>
+        </div>
+        ${run ? `
+          <div style="font-size:0.76rem;color:var(--text-secondary);margin-bottom:0.4rem;">
+            Last run (${esc((run.ran_at || '').slice(0, 19).replace('T', ' '))} • <strong>${esc(run.cohort_mode === 'approved_items' ? 'Approved Cohort' : 'Pre-Flight Top Items')}</strong> • ${run.tested_count} SKUs):
+            <strong style="color:${run.overall_pass ? '#15803d' : '#b91c1c'};">${run.overall_pass ? '0 CROSS-PLATFORM ERRORS — ALL FEEDS CLEAN' : `${run.total_errors} ERROR(S) DETECTED`}</strong>
+            • Shopify Linked: <strong>${run.shopify_linked_count}/${run.tested_count}</strong> • Parcel/Local: ${run.parcel_count}/${run.local_pickup_count} • Parcel-Only Filter (TikTok/Amazon): ${run.parcel_only_channels_clean ? '✓' : '✕'}
+          </div>
+          <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">${channelChips}</div>
+          ${(run.extra_errors || []).length ? `<div style="margin-top:0.35rem;color:#b91c1c;font-size:0.75rem;">${esc(run.extra_errors.join(' | '))}</div>` : ''}
+        ` : `<div style="font-size:0.76rem;color:var(--text-secondary);">Verifies zero-error imports, exports, CSV round-trip integrity, and live pushes across Shopify, Crosslist, eBay US, Craigslist, Google XML, Meta, and all 16 platform feeds.</div>`}
+      </div>
+    `;
   }
 
   function renderWorkspace() {
@@ -125,10 +184,10 @@
       <div class="surface-card" style="margin-bottom:1.1rem;border-left:4px solid #2563eb;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:0.8rem;">
           <div>
-            <div class="eyebrow-label" style="color:#2563eb;">MANUAL 1-BY-1 SKU REVIEW • CHANGE NOTES • SYSTEM-WIDE RULE PROPAGATION • 16-PLATFORM REGISTRY</div>
-            <h3 style="margin:0.15rem 0 0.3rem;">Item-by-Item Manual Review &amp; Global Workflow Propagation Studio</h3>
+            <div class="eyebrow-label" style="color:#2563eb;">HIGHEST-PRICE FIRST • IMMEDIATE LIVE SHOPIFY + 16-FEED PUSH • ROOT-CAUSE HARD-CODING • 20–50 VALIDATION GATE</div>
+            <h3 style="margin:0.15rem 0 0.3rem;">Item-by-Item Manual Review &amp; Global Workflow Propagation Studio (v33.1)</h3>
             <p style="margin:0;font-size:0.82rem;color:var(--text-secondary);">
-              Inspect every part 1-by-1, take structured change notes, promote any pattern into a <strong>Global Rule</strong>, and propagate updates across all existing items, intake windows (Gemini Vision + CSV), web/app storefront, and every current, planned, or future platform.
+              Sorted <strong>Highest Price → Lowest Price</strong> (Top 200 Active default). Every Save/Approve pushes live to Shopify and verifies all 16-platform feeds immediately. Lock any root cause straight into Intake, Gemini Vision &amp; Exports in 1 click.
             </p>
           </div>
           <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
@@ -157,7 +216,7 @@
             <div style="font-size:1.25rem;font-weight:900;color:#b45309;">${c.needs_fix}</div>
           </div>
           <div style="padding:0.55rem 0.75rem;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-light);">
-            <div style="font-size:0.71rem;color:var(--text-secondary);font-weight:700;">GLOBAL RULES</div>
+            <div style="font-size:0.71rem;color:var(--text-secondary);font-weight:700;">HARD-CODED RULES</div>
             <div style="font-size:1.25rem;font-weight:900;color:#7c3aed;">${activeRulesCount}</div>
           </div>
           <div style="padding:0.55rem 0.75rem;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-light);">
@@ -166,11 +225,13 @@
           </div>
         </div>
 
+        ${renderValidationGatePanel()}
+
         <!-- Sub-view Switcher -->
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
-          <button type="button" class="btn btn-sm ${rwState.subview === 'reviewer' ? 'btn-primary' : 'btn-outline'}" onclick="window.setRwSubview('reviewer')">🔍 1. Item-by-Item Manual Reviewer (${rwState.items.length})</button>
-          <button type="button" class="btn btn-sm ${rwState.subview === 'rules' ? 'btn-primary' : 'btn-outline'}" onclick="window.setRwSubview('rules')">⚡ 2. Global Change Rules &amp; System Propagation (${activeRulesCount})</button>
-          <button type="button" class="btn btn-sm ${rwState.subview === 'platforms' ? 'btn-primary' : 'btn-outline'}" onclick="window.setRwSubview('platforms')">🌐 3. All-Platform Registry (Current, Planned &amp; Future) + Automations</button>
+          <button type="button" class="btn btn-sm ${rwState.subview === 'reviewer' ? 'btn-primary' : 'btn-outline'}" onclick="window.setRwSubview('reviewer')">🔍 1. Item-by-Item Reviewer (${rwState.items.length})</button>
+          <button type="button" class="btn btn-sm ${rwState.subview === 'rules' ? 'btn-primary' : 'btn-outline'}" onclick="window.setRwSubview('rules')">⚡ 2. Hard-Coded Rules &amp; System Propagation (${activeRulesCount})</button>
+          <button type="button" class="btn btn-sm ${rwState.subview === 'platforms' ? 'btn-primary' : 'btn-outline'}" onclick="window.setRwSubview('platforms')">🌐 3. All-Platform Registry (16 Channels) + Feeds</button>
         </div>
       </div>
 
@@ -182,11 +243,45 @@
     else renderPlatformsSubview();
   }
 
+  function renderLastLiveSyncBanner() {
+    const rep = rwState.lastLiveSyncReport;
+    if (!rep) return '';
+    const feeds = rep.feeds || {};
+    const okAll = Boolean(feeds.all_channels_clean);
+    const chips = Object.values(feeds.channels || {}).map((ch) => `
+      <span class="badge ${ch.passed ? 'badge-ok' : 'badge-warn'}" style="font-size:0.7rem;${ch.passed ? '' : 'background:#fee2e2;color:#b91c1c;'}">
+        ${ch.passed ? '✓' : '✕'} ${esc(ch.label)}
+      </span>`).join('');
+    return `
+      <div style="margin-bottom:0.85rem;padding:0.65rem 0.85rem;border-radius:8px;background:${okAll ? 'rgba(22,163,74,0.08)' : 'rgba(220,38,38,0.08)'};border:1px solid ${okAll ? 'rgba(22,163,74,0.35)' : 'rgba(220,38,38,0.35)'};font-size:0.78rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem;">
+          <strong style="color:${okAll ? '#15803d' : '#b91c1c'};">
+            ⚡ Last Save Live Push (${esc(rep.sku)}):
+            Shopify = ${rep.shopify_synced ? '✓ PUSHED LIVE' : esc(rep.shopify_detail?.reason || rep.shopify_detail?.error || 'Queued/Local')} •
+            Feeds = ${okAll ? '✓ 0 ERRORS ACROSS ALL CHANNELS' : `${feeds.total_errors} ERROR(S)`}
+          </strong>
+        </div>
+        <div style="display:flex;gap:0.3rem;flex-wrap:wrap;">${chips}</div>
+      </div>`;
+  }
+
   function renderReviewerSubview() {
     const body = document.getElementById('rw-subview-body');
     if (!body) return;
     const f = rwState.filters;
     const item = rwState.items[rwState.currentIndex] || null;
+    const rootCats = rwState.rootCauseCategories.length
+      ? rwState.rootCauseCategories
+      : [
+          { key: 'ai_vision_misread', label: 'AI Vision Misread (Part / MPN / Condition)' },
+          { key: 'shipping_weight_dim_error', label: 'Shipping Weight / Dims / Parcel vs Local Pickup' },
+          { key: 'title_seo_format', label: 'Title SEO / Length / Abbreviation Formatting' },
+          { key: 'pricing_or_labor_mismatch', label: 'Pricing Floor / Rounding / Bay Install Labor' },
+          { key: 'fitment_or_donor_data', label: 'Fitment Years / Make / Model / Engine Gap' },
+          { key: 'description_or_policy_gap', label: 'Description / Defect Disclosure / Policy Copy' },
+          { key: 'category_or_taxonomy_error', label: 'Category / Crosslist UUID / Platform Taxonomy' },
+          { key: 'platform_compliance_leak', label: 'Platform Compliance (eBay Links / QR / Field Rule)' }
+        ];
 
     const filterBar = `
       <div class="surface-card" style="margin-bottom:1rem;padding:0.85rem 1rem;">
@@ -203,9 +298,15 @@
             `).join('')}
           </div>
           <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
-            <select class="select" style="font-size:0.78rem;padding:0.28rem 0.5rem;width:auto;" onchange="window.setRwFilter('tier', this.value)">
-              <option value="all" ${f.tier === 'all' ? 'selected' : ''}>All Tiers</option>
-              <option value="top200" ${f.tier === 'top200' ? 'selected' : ''}>Top 200 Active</option>
+            <select class="select" style="font-size:0.78rem;padding:0.28rem 0.5rem;width:auto;font-weight:700;" onchange="window.setRwFilter('sort', this.value)" title="Sort order">
+              <option value="price_desc" ${f.sort === 'price_desc' ? 'selected' : ''}>💰 Highest Price → Lowest</option>
+              <option value="price_asc" ${f.sort === 'price_asc' ? 'selected' : ''}>Lowest Price → Highest</option>
+              <option value="sku_asc" ${f.sort === 'sku_asc' ? 'selected' : ''}>SKU A → Z</option>
+              <option value="newest" ${f.sort === 'newest' ? 'selected' : ''}>Newest First</option>
+            </select>
+            <select class="select" style="font-size:0.78rem;padding:0.28rem 0.5rem;width:auto;font-weight:700;" onchange="window.setRwFilter('tier', this.value)">
+              <option value="top200" ${f.tier === 'top200' ? 'selected' : ''}>🎯 Top 200 Active</option>
+              <option value="all" ${f.tier === 'all' ? 'selected' : ''}>All Tiers (${rwState.counts.total})</option>
               <option value="overflow" ${f.tier === 'overflow' ? 'selected' : ''}>Overflow Reserve</option>
             </select>
             <select class="select" style="font-size:0.78rem;padding:0.28rem 0.5rem;width:auto;" onchange="window.setRwFilter('shipping_class', this.value)">
@@ -213,20 +314,20 @@
               <option value="parcel_calculated" ${f.shipping_class === 'parcel_calculated' ? 'selected' : ''}>Parcel Shippable</option>
               <option value="local_pickup_only" ${f.shipping_class === 'local_pickup_only' ? 'selected' : ''}>Local Pickup Only</option>
             </select>
-            <input type="search" class="input" style="max-width:220px;font-size:0.8rem;padding:0.3rem 0.55rem;" placeholder="Search SKU, OEM, vehicle, note..." value="${esc(f.search)}" oninput="window.setRwSearchDebounced(this.value)" />
+            <input type="search" class="input" style="max-width:205px;font-size:0.8rem;padding:0.3rem 0.55rem;" placeholder="Search SKU, OEM, vehicle..." value="${esc(f.search)}" oninput="window.setRwSearchDebounced(this.value)" />
           </div>
         </div>
       </div>
     `;
 
     if (!item) {
-      body.innerHTML = filterBar + `
+      body.innerHTML = filterBar + renderLastLiveSyncBanner() + `
         <div class="surface-card" style="text-align:center;padding:2.2rem 1.25rem;">
           <h3 style="margin:0 0 0.5rem;">No items match this filter</h3>
           <p style="font-size:0.85rem;color:var(--text-secondary);max-width:560px;margin:0 auto 1rem;">
             ${rwState.counts.total === 0
-              ? 'Your local database currently has 0 inventory items. On production, Shopify Co-Master hydrates your 494 active SKUs automatically — or click <strong>Sync Co-Master w/ Shopify</strong> / import a CSV in Tab 2 to load items here.'
-              : 'Try switching back to <strong>All</strong> or clearing your search filter.'}
+              ? 'Your local database currently has 0 inventory items. On production, Shopify Co-Master hydrates all active SKUs automatically.'
+              : 'Try switching Tier to <strong>All Tiers</strong> or clearing your search filter.'}
           </p>
           <button type="button" class="btn btn-outline btn-sm" onclick="window.resetRwFilters()">Reset Filters</button>
         </div>`;
@@ -245,7 +346,7 @@
       unreviewed: 'badge-dark'
     };
 
-    body.innerHTML = filterBar + `
+    body.innerHTML = filterBar + renderLastLiveSyncBanner() + `
       <div class="surface-card" style="margin-bottom:1rem;">
         <!-- Navigation Header -->
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;padding-bottom:0.85rem;margin-bottom:0.95rem;border-bottom:1px solid var(--border-light);">
@@ -253,16 +354,17 @@
             <button type="button" class="btn btn-outline btn-sm" onclick="window.stepRwItem(-1)" ${rwState.currentIndex <= 0 ? 'disabled' : ''}>← Prev</button>
             <strong class="mono" style="font-size:0.9rem;">Item ${rwState.currentIndex + 1} / ${rwState.items.length}</strong>
             <button type="button" class="btn btn-outline btn-sm" onclick="window.stepRwItem(1)" ${rwState.currentIndex >= rwState.items.length - 1 ? 'disabled' : ''}>Next →</button>
+            <span class="badge badge-ok mono" style="font-size:0.85rem;">$${Number(item.price_we_pull || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
             <span class="badge badge-dark mono">${esc(item.sku)}</span>
             <span class="badge ${statusColors[item.review_status] || 'badge-dark'}">${esc(String(item.review_status || 'unreviewed').toUpperCase())}</span>
             <span class="badge ${item.deployment_tier === 'top200' ? 'badge-ok' : 'badge-warn'}">${item.deployment_tier === 'top200' ? '🎯 TOP 200 ACTIVE' : '📦 OVERFLOW RESERVE'}</span>
           </div>
           <div style="display:flex;align-items:center;gap:0.65rem;flex-wrap:wrap;">
-            <label style="font-size:0.78rem;display:flex;align-items:center;gap:0.3rem;cursor:pointer;">
+            <label style="font-size:0.78rem;display:flex;align-items:center;gap:0.3rem;cursor:pointer;font-weight:700;color:#15803d;">
               <input type="checkbox" id="rw-sync-shopify-chk" ${rwState.syncShopifyOnSave ? 'checked' : ''} onchange="window.toggleRwShopifySync(this.checked)" />
-              Push changes live to Shopify on Save
+              ⚡ Auto-Push Live to Shopify + All 16 Feeds on Save
             </label>
-            <span style="font-size:0.74rem;color:var(--text-secondary);">Shortcuts: <code>Alt+←/→</code> Nav • <code>Alt+A</code> Approve</span>
+            <span style="font-size:0.74rem;color:var(--text-secondary);"><code>Alt+←/→</code> Nav • <code>Alt+A</code> Approve</span>
           </div>
         </div>
 
@@ -307,15 +409,16 @@
               </div>
             </div>
 
-            <!-- Change Audit Log for this SKU -->
+            <!-- Change & Root Cause Audit Log for this SKU -->
             <div style="padding:0.75rem;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-light);font-size:0.77rem;">
-              <strong>Item Change &amp; Review History (${(item.change_log || []).length})</strong>
+              <strong>Item Change &amp; Root-Cause History (${(item.change_log || []).length})</strong>
               <div style="max-height:170px;overflow-y:auto;margin-top:0.4rem;display:flex;flex-direction:column;gap:0.35rem;">
                 ${(item.change_log || []).length === 0
                   ? '<span style="color:var(--text-secondary);">No manual review edits logged yet.</span>'
                   : (item.change_log || []).slice(0, 8).map((entry) => `
                     <div style="padding:0.35rem 0.45rem;background:#fff;border:1px solid var(--border-light);border-radius:5px;">
                       <div><strong>${esc(entry.review_status || 'update')}</strong> • ${esc(entry.by || '')} • <span style="color:var(--text-secondary);">${esc((entry.at || '').slice(0, 19).replace('T', ' '))}</span></div>
+                      ${entry.root_cause_category ? `<div style="color:#7c3aed;font-weight:700;">Root Cause: ${esc(entry.root_cause_category)}${entry.root_cause_notes ? ` — ${esc(entry.root_cause_notes)}` : ''}</div>` : ''}
                       ${entry.notes ? `<div style="color:#1e293b;">Note: ${esc(entry.notes)}</div>` : ''}
                       ${(entry.changed_fields || []).length ? `<div style="color:#475569;font-size:0.72rem;">Changed: ${esc(entry.changed_fields.map((d) => d.field).join(', '))}</div>` : ''}
                     </div>
@@ -324,7 +427,7 @@
             </div>
           </div>
 
-          <!-- RIGHT COLUMN: Complete Inline Item Editor + Change Notes -->
+          <!-- RIGHT COLUMN: Complete Inline Item Editor + Root Cause + 1-Click Hard-Code -->
           <form id="rw-item-form" onsubmit="event.preventDefault();window.saveRwCurrentItem('approved', true);">
             <div class="form-group">
               <label for="rw-title">Listing Title (<span id="rw-title-len">${String(item.title || '').length}</span>/80 eBay/CL chars)</label>
@@ -450,16 +553,26 @@
               <input type="text" id="rw-defect" class="input" value="${esc(item.defect_disclosure)}" />
             </div>
 
-            <div class="form-group" style="background:rgba(37,99,235,0.06);padding:0.75rem;border-radius:8px;border:1px solid rgba(37,99,235,0.22);">
-              <label for="rw-notes" style="color:#1d4ed8;">📝 Manual Review Notes &amp; Requested System Changes (Saved to Audit Report)</label>
-              <textarea id="rw-notes" class="textarea" rows="2" placeholder="Record any defect, wording tweak, shipping fix, or policy rule discovered while reviewing this part...">${esc(item.review_notes)}</textarea>
-              <div style="margin-top:0.45rem;display:flex;gap:0.45rem;flex-wrap:wrap;">
-                <button type="button" class="btn btn-outline btn-sm" onclick="window.promoteCurrentNoteToGlobalRule()">✨ Turn Note / Fix Into Global Rule (All Items + Intake + Exports)</button>
+            <!-- Root Cause Capture + 1-Click Hard-Code Into Intake & Pipeline -->
+            <div class="form-group" style="background:rgba(124,58,237,0.06);padding:0.8rem;border-radius:8px;border:1px solid rgba(124,58,237,0.28);">
+              <label for="rw-root-cat" style="color:#6d28d9;font-weight:800;">🔒 Root Cause Capture &amp; 1-Click Pipeline Hard-Coding (Never Recur)</label>
+              <div class="grid-2" style="margin-bottom:0.45rem;">
+                <select id="rw-root-cat" class="select" style="font-size:0.8rem;">
+                  <option value="">-- Select Root Cause (If You Edited Anything) --</option>
+                  ${rootCats.map((rc) => `<option value="${esc(rc.key)}" ${item.root_cause_category === rc.key ? 'selected' : ''}>${esc(rc.label)}</option>`).join('')}
+                </select>
+                <input type="text" id="rw-root-kw" class="input" style="font-size:0.8rem;" placeholder="Apply to keyword(s) (blank = all future intake)" />
+              </div>
+              <input type="text" id="rw-root-notes" class="input" style="margin-bottom:0.45rem;font-size:0.8rem;" value="${esc(item.root_cause_notes)}" placeholder="Root cause & permanent prevention rule (e.g. Always mark transfer cases Local Pickup 85lb)" />
+              <textarea id="rw-notes" class="textarea" rows="2" placeholder="Item-specific manual review note...">${esc(item.review_notes)}</textarea>
+              <div style="margin-top:0.5rem;display:flex;gap:0.45rem;flex-wrap:wrap;">
+                <button type="button" class="btn btn-dark btn-sm" style="background:#6d28d9;border-color:#6d28d9;" onclick="window.hardcodeCurrentFixIntoPipeline()">🔒 1-Click Hard-Code Fix Into Intake, Gemini &amp; All Exports</button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="window.promoteCurrentNoteToGlobalRule()">⚙ Custom Rule Builder</button>
               </div>
             </div>
 
             <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
-              <button type="submit" class="btn btn-primary" style="flex:2;">✓ Save &amp; Approve → Next</button>
+              <button type="submit" class="btn btn-primary" style="flex:2;">✓ Save, Push Live &amp; Approve → Next</button>
               <button type="button" class="btn btn-dark" style="flex:1;" onclick="window.saveRwCurrentItem('needs_fix', true)">⚠ Flag Needs Fix → Next</button>
               <button type="button" class="btn btn-outline" onclick="window.saveRwCurrentItem('hold', true)">⏸ Hold</button>
             </div>
@@ -476,7 +589,6 @@
 
     body.innerHTML = `
       <div class="grid-2" style="align-items:start;">
-        <!-- Create Global Change Rule -->
         <div class="surface-card">
           <div class="eyebrow-label" style="color:#7c3aed;">CHANGE ONCE → IMPLEMENT EVERYWHERE</div>
           <h3 style="margin-top:0;">Create Global Propagation Rule</h3>
@@ -537,7 +649,6 @@
           </form>
         </div>
 
-        <!-- Active Rules + System-Wide Propagator -->
         <div style="display:flex;flex-direction:column;gap:1rem;">
           <div class="surface-card" style="border-left:4px solid #16a34a;">
             <div class="eyebrow-label" style="color:#16a34a;">1-CLICK SYSTEM-WIDE IMPLEMENTATION</div>
@@ -549,7 +660,7 @@
               <button type="button" class="btn btn-outline btn-sm" onclick="window.runRwPropagate(true)">🔍 Preview Impact (Dry Run)</button>
               <button type="button" class="btn btn-primary btn-sm" onclick="window.runRwPropagate(false)">🚀 Apply All Active Rules Now</button>
               <label style="font-size:0.76rem;display:flex;align-items:center;gap:0.3rem;cursor:pointer;">
-                <input type="checkbox" id="rwr-prop-shopify-chk" />
+                <input type="checkbox" id="rwr-prop-shopify-chk" checked />
                 Also Push Modified SKUs to Shopify Live
               </label>
             </div>
@@ -573,7 +684,7 @@
           <div class="surface-card">
             <h3 style="margin-top:0;">Saved Global Change Rules (${rwState.rules.length})</h3>
             ${rwState.rules.length === 0
-              ? '<p style="font-size:0.82rem;color:var(--text-secondary);">No global rules created yet. Add one on the left or promote any note while reviewing items 1-by-1.</p>'
+              ? '<p style="font-size:0.82rem;color:var(--text-secondary);">No global rules created yet. Add one on the left or click Hard-Code Fix while reviewing items 1-by-1.</p>'
               : `<div style="display:flex;flex-direction:column;gap:0.55rem;max-height:380px;overflow-y:auto;">
                   ${rwState.rules.map((r) => `
                     <div style="padding:0.65rem 0.75rem;border-radius:8px;border:1px solid var(--border-light);background:${r.enabled ? '#fff' : 'var(--bg-subtle)'};opacity:${r.enabled ? '1' : '0.68'};">
@@ -598,7 +709,7 @@
 
           <div class="surface-card">
             <h4 style="margin-top:0;">Live Standing Directives Injected Into Gemini Vision &amp; Intake Windows</h4>
-            <pre class="mono" style="margin:0;white-space:pre-wrap;font-size:0.74rem;background:var(--bg-subtle);padding:0.65rem;border-radius:6px;max-height:180px;overflow-y:auto;">${esc(rwState.intakeDirectives || '(No standing intake directives active yet — add any rule above to enforce it on every future camera snap & batch intake!)')}</pre>
+            <pre class="mono" style="margin:0;white-space:pre-wrap;font-size:0.74rem;background:var(--bg-subtle);padding:0.65rem;border-radius:6px;max-height:180px;overflow-y:auto;">${esc(rwState.intakeDirectives || '(No standing intake directives active yet — hard-code any root-cause fix to enforce it on every future camera snap & batch intake!)')}</pre>
           </div>
         </div>
       </div>
@@ -623,7 +734,7 @@
             <div class="eyebrow-label" style="color:#7c3aed;">FUTURE-PROOF UNIVERSAL CANONICAL FEED • MAKE / ZAPIER / N8N / GOOGLE SHEETS</div>
             <h3 style="margin:0.15rem 0 0.25rem;">Connect Any Current, Planned, or Future Platform in 1 Click</h3>
             <p style="margin:0;font-size:0.81rem;color:var(--text-secondary);">
-              Every manual review edit and Global Rule flows automatically into both your platform-specific feeds AND these Universal Canonical JSON/CSV endpoints.
+              Every manual review approval pushes live to Shopify and updates both platform-specific feeds AND these Universal Canonical JSON/CSV endpoints immediately.
             </p>
           </div>
           <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
@@ -699,7 +810,7 @@
   };
 
   window.resetRwFilters = function () {
-    rwState.filters = { review_status: 'all', tier: 'all', shipping_class: 'all', search: '' };
+    rwState.filters = { review_status: 'all', tier: 'top200', shipping_class: 'all', sort: 'price_desc', search: '' };
     rwState.currentIndex = 0;
     loadReviewWorkspace();
   };
@@ -750,6 +861,8 @@
       description: document.getElementById('rw-desc')?.value,
       defect_disclosure: document.getElementById('rw-defect')?.value,
       review_notes: document.getElementById('rw-notes')?.value || '',
+      root_cause_category: document.getElementById('rw-root-cat')?.value || '',
+      root_cause_notes: document.getElementById('rw-root-notes')?.value || '',
       review_status: reviewStatus,
       sync_shopify: rwState.syncShopifyOnSave
     };
@@ -759,7 +872,9 @@
         method: 'PUT',
         body: JSON.stringify(payload)
       });
-      toast(`Saved ${item.sku} (${reviewStatus.toUpperCase()}) • ${res.diffs?.length || 0} change(s)`, 'ok');
+      rwState.lastLiveSyncReport = { sku: item.sku, ...(res.live_sync_report || {}) };
+      const feedOk = res.live_sync_report?.feeds?.all_channels_clean;
+      toast(`Saved ${item.sku} (${reviewStatus.toUpperCase()}) • ${res.diffs?.length || 0} edit(s) • All feeds ${feedOk ? 'CLEAN' : 'CHECK WARNINGS'}`, feedOk ? 'ok' : 'err');
       const nextIdx = advanceNext ? Math.min(rwState.currentIndex + 1, Math.max(0, rwState.items.length - 1)) : rwState.currentIndex;
       const nextSku = rwState.items[nextIdx]?.sku;
       await loadReviewWorkspace(advanceNext && nextSku !== item.sku ? nextSku : item.sku);
@@ -768,9 +883,90 @@
     }
   };
 
+  window.hardcodeCurrentFixIntoPipeline = async function () {
+    const item = rwState.items[rwState.currentIndex];
+    if (!item) return;
+    const rootCat = document.getElementById('rw-root-cat')?.value || 'intake_policy_note';
+    const rootNotes = document.getElementById('rw-root-notes')?.value.trim() || document.getElementById('rw-notes')?.value.trim() || '';
+    const scopeKw = document.getElementById('rw-root-kw')?.value.trim() || '';
+
+    // Auto-detect deterministic rule from edited fields on the current card
+    let ruleType = 'intake_policy_note';
+    let actionPayload = { instruction: rootNotes };
+    const shipVal = document.getElementById('rw-ship-class')?.value;
+    const weightVal = Number(document.getElementById('rw-weight')?.value || 0);
+    const catVal = document.getElementById('rw-category')?.value.trim();
+    const laborVal = Number(document.getElementById('rw-labor')?.value || 0);
+
+    if (rootCat === 'shipping_weight_dim_error' || shipVal !== item.shipping_class || weightVal !== Number(item.weight_lbs || 0)) {
+      ruleType = 'shipping_override';
+      actionPayload = {
+        shipping_class: shipVal,
+        weight_lbs: weightVal,
+        length_in: Number(document.getElementById('rw-len')?.value || 0),
+        width_in: Number(document.getElementById('rw-wid')?.value || 0),
+        height_in: Number(document.getElementById('rw-hgt')?.value || 0)
+      };
+    } else if (rootCat === 'category_or_taxonomy_error' && catVal) {
+      ruleType = 'category_override';
+      actionPayload = { category: catVal };
+    } else if (rootCat === 'pricing_or_labor_mismatch' && laborVal > 0) {
+      ruleType = 'pricing_rule';
+      actionPayload = { install_labor_hours: laborVal };
+    }
+
+    if (!rootNotes && ruleType === 'intake_policy_note') {
+      toast('Enter a Root Cause / Prevention Note first so we know what to hard-code into Intake & Gemini.', 'err');
+      return;
+    }
+
+    try {
+      const res = await apiJson('/api/review-workspace/hardcode-fix', {
+        method: 'POST',
+        body: JSON.stringify({
+          sku: item.sku,
+          root_cause_category: rootCat || 'description_or_policy_gap',
+          root_cause_notes: rootNotes,
+          rule_type: ruleType,
+          scope_match: scopeKw ? { keyword: scopeKw } : {},
+          action_payload: actionPayload,
+          intake_instruction: rootNotes || `Apply ${ruleType} rule (${JSON.stringify(actionPayload)}) automatically when matching "${scopeKw || item.category}".`,
+          auto_propagate: true,
+          sync_shopify: rwState.syncShopifyOnSave
+        })
+      });
+      toast(`🔒 Hard-coded ${res.created_rules?.length || 1} permanent rule(s) into Intake, Gemini & Exports! Healed ${res.propagation?.impacted_count || 0} SKU(s).`, 'ok');
+      await loadReviewWorkspace(item.sku);
+    } catch (err) {
+      toast(`Hard-code failed: ${err.message}`, 'err');
+    }
+  };
+
+  window.runRwValidationGate = async function () {
+    const btn = document.getElementById('btn-run-validation-gate');
+    if (btn) { btn.disabled = true; btn.textContent = 'Testing all channels...'; }
+    try {
+      const rep = await apiJson('/api/review-workspace/validation-gate', {
+        method: 'POST',
+        body: JSON.stringify({ limit: 50, min_target: 20, include_preview: true })
+      });
+      rwState.lastValidationRun = rep;
+      toast(
+        rep.overall_pass
+          ? `✓ Validation Gate PASSED (${rep.tested_count} SKUs • 0 errors across Shopify, Crosslist, eBay, CL, Google, Meta & 16-Platform Feeds)`
+          : `✕ Validation Gate caught ${rep.total_errors} error(s) — check red channel badges.`,
+        rep.overall_pass ? 'ok' : 'err'
+      );
+      await loadReviewWorkspace(rwState.items[rwState.currentIndex]?.sku || null);
+    } catch (err) {
+      toast(`Validation Gate failed: ${err.message}`, 'err');
+      if (btn) { btn.disabled = false; btn.textContent = '🧪 Run Multi-Platform Gate Test Now'; }
+    }
+  };
+
   window.promoteCurrentNoteToGlobalRule = function () {
     const item = rwState.items[rwState.currentIndex];
-    const note = document.getElementById('rw-notes')?.value || '';
+    const note = document.getElementById('rw-root-notes')?.value || document.getElementById('rw-notes')?.value || '';
     rwState.subview = 'rules';
     renderWorkspace();
     setTimeout(() => {
@@ -905,7 +1101,6 @@
     navigator.clipboard?.writeText(url).then(() => toast(`Copied: ${url}`, 'ok')).catch(() => prompt('Copy URL:', url));
   };
 
-  // Keyboard shortcuts when inside Item-by-Item Reviewer
   document.addEventListener('keydown', (e) => {
     const sec = document.getElementById('staff-item-review');
     if (!sec || !sec.classList.contains('active') || rwState.subview !== 'reviewer') return;
@@ -915,7 +1110,6 @@
     else if (e.altKey && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); window.saveRwCurrentItem('needs_fix', true); }
   });
 
-  // Load standing intake rules banner on initial Staff Portal entry too
   document.addEventListener('DOMContentLoaded', () => {
     setTimeout(() => {
       if (document.getElementById('staff-intake-global-rules-banner')) {

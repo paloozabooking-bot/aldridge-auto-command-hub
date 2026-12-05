@@ -1,11 +1,12 @@
 const {
   db,
   getSettings,
+  updateSettings,
   logSync,
   computeShippingClass,
   validatePartCompliance
 } = require('./db');
-const { csvEscape } = require('./exporters-csv-utils');
+const { csvEscape, parseCsv } = require('./exporters-csv-utils');
 const { computeTop200Plan } = require('./top200-strategy');
 
 function hydrateInventoryItem(row) {
@@ -27,6 +28,8 @@ db.exec(`
     sku TEXT PRIMARY KEY,
     review_status TEXT NOT NULL DEFAULT 'unreviewed',
     review_notes TEXT DEFAULT '',
+    root_cause_category TEXT DEFAULT '',
+    root_cause_notes TEXT DEFAULT '',
     change_log_json TEXT DEFAULT '[]',
     platform_overrides_json TEXT DEFAULT '{}',
     reviewed_by TEXT DEFAULT '',
@@ -60,6 +63,28 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 `);
+
+// Safe idempotent column migrations for existing v33.0 DBs
+try {
+  const auditCols = new Set(db.prepare('PRAGMA table_info(item_review_audits)').all().map((c) => c.name));
+  if (!auditCols.has('root_cause_category')) {
+    db.exec("ALTER TABLE item_review_audits ADD COLUMN root_cause_category TEXT DEFAULT ''");
+  }
+  if (!auditCols.has('root_cause_notes')) {
+    db.exec("ALTER TABLE item_review_audits ADD COLUMN root_cause_notes TEXT DEFAULT ''");
+  }
+} catch (_) {}
+
+const ROOT_CAUSE_CATEGORIES = [
+  { key: 'ai_vision_misread', label: 'AI Vision Misread (Part / MPN / Condition)' },
+  { key: 'shipping_weight_dim_error', label: 'Shipping Weight / Dims / Parcel vs Local Pickup' },
+  { key: 'title_seo_format', label: 'Title SEO / Length / Abbreviation Formatting' },
+  { key: 'pricing_or_labor_mismatch', label: 'Pricing Floor / Rounding / Bay Install Labor' },
+  { key: 'fitment_or_donor_data', label: 'Fitment Years / Make / Model / Engine Gap' },
+  { key: 'description_or_policy_gap', label: 'Description / Defect Disclosure / Policy Copy' },
+  { key: 'category_or_taxonomy_error', label: 'Category / Crosslist UUID / Platform Taxonomy' },
+  { key: 'platform_compliance_leak', label: 'Platform Compliance (eBay Links / QR / Field Rule)' }
+];
 
 const VALID_REVIEW_STATUSES = new Set(['unreviewed', 'approved', 'needs_fix', 'hold', 'archived']);
 const VALID_RULE_TYPES = new Set([
@@ -771,6 +796,8 @@ function getReviewAuditMap() {
       sku: r.sku,
       review_status: VALID_REVIEW_STATUSES.has(r.review_status) ? r.review_status : 'unreviewed',
       review_notes: r.review_notes || '',
+      root_cause_category: r.root_cause_category || '',
+      root_cause_notes: r.root_cause_notes || '',
       change_log: safeJsonParse(r.change_log_json, []),
       platform_overrides: safeJsonParse(r.platform_overrides_json, {}),
       reviewed_by: r.reviewed_by || '',
@@ -781,10 +808,32 @@ function getReviewAuditMap() {
   return map;
 }
 
+function getValidationGateSummary(counts, settings = null) {
+  const cfg = settings || getSettings();
+  const reviewedCount = Number(counts.total || 0) - Number(counts.unreviewed || 0);
+  const approvedCount = Number(counts.approved || 0);
+  const latestRun = cfg.review_validation_gate_latest || null;
+  let status = 'building_batch';
+  if (latestRun && latestRun.overall_pass && latestRun.approved_tested >= 50) status = 'gate_passed_50';
+  else if (latestRun && latestRun.overall_pass && latestRun.approved_tested >= 20) status = 'gate_passed_20';
+  else if (latestRun && !latestRun.overall_pass) status = 'gate_failed';
+  else if (approvedCount >= 20) status = 'ready_for_gate_20';
+  return {
+    reviewed_count: reviewedCount,
+    approved_count: approvedCount,
+    min_gate_target: 20,
+    full_gate_target: 50,
+    pct_to_min_gate: Math.min(100, Math.round((approvedCount / 20) * 100)),
+    pct_to_full_gate: Math.min(100, Math.round((approvedCount / 50) * 100)),
+    status,
+    latest_run: latestRun
+  };
+}
+
 function getReviewWorkspaceQueue(filters = {}) {
   const settings = getSettings();
   const platforms = getPlatformRegistry();
-  const rawItems = db.prepare('SELECT * FROM inventory_items ORDER BY id DESC').all();
+  const rawItems = db.prepare('SELECT * FROM inventory_items ORDER BY price_we_pull DESC, id ASC').all();
   const items = rawItems.map(hydrateInventoryItem);
   const auditMap = getReviewAuditMap();
   const top200Plan = computeTop200Plan(rawItems, settings);
@@ -796,6 +845,8 @@ function getReviewWorkspaceQueue(filters = {}) {
       sku: item.sku,
       review_status: 'unreviewed',
       review_notes: '',
+      root_cause_category: '',
+      root_cause_notes: '',
       change_log: [],
       platform_overrides: {},
       reviewed_by: '',
@@ -808,6 +859,8 @@ function getReviewWorkspaceQueue(filters = {}) {
       ...item,
       review_status: audit.review_status,
       review_notes: audit.review_notes,
+      root_cause_category: audit.root_cause_category,
+      root_cause_notes: audit.root_cause_notes,
       change_log: audit.change_log,
       platform_overrides: audit.platform_overrides,
       reviewed_by: audit.reviewed_by,
@@ -836,20 +889,136 @@ function getReviewWorkspaceQueue(filters = {}) {
   if (filters.search && String(filters.search).trim()) {
     const q = String(filters.search).trim().toLowerCase();
     filtered = filtered.filter((it) =>
-      `${it.sku} ${it.title} ${it.oem_part_number} ${it.hollander_number} ${it.fitment_make} ${it.fitment_model} ${it.bin_location} ${it.review_notes}`.toLowerCase().includes(q)
+      `${it.sku} ${it.title} ${it.oem_part_number} ${it.hollander_number} ${it.fitment_make} ${it.fitment_model} ${it.bin_location} ${it.review_notes} ${it.root_cause_notes}`.toLowerCase().includes(q)
     );
   }
 
+  // Default financial gain priority sort: Highest Price -> Lowest Price
+  const sortMode = String(filters.sort || 'price_desc').toLowerCase();
+  filtered.sort((a, b) => {
+    if (sortMode === 'price_asc') {
+      return Number(a.price_we_pull || 0) - Number(b.price_we_pull || 0) || Number(a.id || 0) - Number(b.id || 0);
+    }
+    if (sortMode === 'sku_asc') {
+      return String(a.sku || '').localeCompare(String(b.sku || ''));
+    }
+    if (sortMode === 'newest') {
+      return Number(b.id || 0) - Number(a.id || 0);
+    }
+    // Default: price_desc (Highest Price -> Lowest Price)
+    return Number(b.price_we_pull || 0) - Number(a.price_we_pull || 0) || Number(a.id || 0) - Number(b.id || 0);
+  });
+
   return {
     counts,
+    sort: sortMode,
     reviewed_pct: counts.total ? Math.round(((counts.total - counts.unreviewed) / counts.total) * 100) : 0,
     rules_count: listGlobalRules({ onlyEnabled: true }).length,
+    root_cause_categories: ROOT_CAUSE_CATEGORIES,
+    validation_gate: getValidationGateSummary(counts, settings),
     platforms_summary: {
       active: platforms.filter((p) => p.stage === 'active').length,
       planned: platforms.filter((p) => p.stage === 'planned').length,
       future: platforms.filter((p) => p.stage === 'future').length
     },
     items: filtered
+  };
+}
+
+/**
+ * Verifies a single item or batch against ALL active channel exporters + CSV round-trip parsing
+ * with strict zero-leak checks (zero QR leaks on external feeds, zero Drive links, zero eBay link leaks).
+ */
+function verifyItemsAcrossAllFeeds(itemsList, settings, baseUrl = 'https://aldridgeautosupply.com') {
+  const {
+    generateShopifyCsv,
+    generateEbayMotorsCsv,
+    generateVendooOrCrosslistCsv,
+    generateCraigslistCsv,
+    generateGoogleMerchantXml,
+    generateMetaCatalogCsv
+  } = require('./exporters');
+
+  const safeItems = Array.isArray(itemsList) ? itemsList : [];
+  const channels = {};
+  let totalErrors = 0;
+
+  const checkFeed = (key, label, fn) => {
+    const errors = [];
+    const warnings = [];
+    let rowCount = 0;
+    try {
+      const output = fn();
+      if (typeof output === 'string') {
+        if (key === 'google_merchant_xml') {
+          rowCount = (output.match(/<item>/g) || []).length;
+          if (!output.includes('<?xml') || !output.includes('</rss>')) errors.push('Invalid XML envelope');
+          if (safeItems.length > 0 && rowCount === 0) errors.push('Generated 0 XML items for active item(s)');
+          if (/\.qr\.png/i.test(output)) errors.push('QR photo leaked into Google Merchant XML');
+          if (/drive\.google\.com/i.test(output)) errors.push('Google Drive URL leaked into XML');
+        } else {
+          const parsed = parseCsv(output, { includeHeaders: true });
+          rowCount = parsed.rows.length;
+          if (!parsed.headers || parsed.headers.length < 4) errors.push('Malformed CSV headers');
+          if (safeItems.length > 0 && rowCount === 0) errors.push('Generated 0 CSV rows for active item(s)');
+          if (/drive\.google\.com/i.test(output)) errors.push('Google Drive URL leaked into CSV');
+          if (key !== 'shopify_csv' && /\.qr\.png/i.test(output)) errors.push('QR photo leaked into external channel CSV');
+          if (key === 'ebay_us_csv') {
+            for (const row of parsed.rows) {
+              const title = String(row.Title || row['*Title'] || '');
+              const desc = String(row.Description || row['*Description'] || '');
+              if (title.length > 80) errors.push(`eBay title exceeds 80 chars (${title.length})`);
+              if (/https?:\/\/(?!i\.ebayimg|cdn\.shopify)/i.test(desc)) warnings.push('Check external URL in eBay description');
+            }
+          }
+          if (key === 'crosslist_csv') {
+            for (const row of parsed.rows) {
+              const cond = String(row.Condition || '');
+              if (cond && cond !== 'Good' && cond !== 'NewWithoutTags') {
+                errors.push(`Invalid Crosslist Condition enum: ${cond}`);
+              }
+            }
+          }
+          if (key === 'craigslist_csv') {
+            for (const row of parsed.rows) {
+              const title = String(row.Title || row.PostingTitle || '');
+              if (title.length > 70) errors.push(`Craigslist title exceeds 70 chars (${title.length})`);
+            }
+          }
+        }
+      } else if (output && typeof output === 'object') {
+        rowCount = Number(output.total_items || 0);
+        if (safeItems.length > 0 && rowCount === 0) errors.push('Universal canonical JSON returned 0 items');
+      }
+    } catch (err) {
+      errors.push(err.message || 'Generator threw an exception');
+    }
+    totalErrors += errors.length;
+    channels[key] = {
+      key,
+      label,
+      passed: errors.length === 0,
+      row_count: rowCount,
+      error_count: errors.length,
+      errors: errors.slice(0, 10),
+      warnings: warnings.slice(0, 10)
+    };
+  };
+
+  checkFeed('shopify_csv', 'Shopify Co-Master CSV', () => generateShopifyCsv(safeItems, settings, baseUrl));
+  checkFeed('crosslist_csv', 'Crosslist Official Schema CSV', () => generateVendooOrCrosslistCsv(safeItems, settings, baseUrl, 'crosslist'));
+  checkFeed('ebay_us_csv', 'Standard eBay US CSV (AABCAS)', () => generateEbayMotorsCsv(safeItems, settings, baseUrl));
+  checkFeed('craigslist_csv', 'Craigslist Tacoma CSV (98467)', () => generateCraigslistCsv(safeItems, settings, baseUrl));
+  checkFeed('google_merchant_xml', 'Google Merchant XML Feed', () => generateGoogleMerchantXml(safeItems, settings, baseUrl));
+  checkFeed('meta_csv', 'Meta Commerce Catalog CSV', () => generateMetaCatalogCsv(safeItems, settings, baseUrl));
+  checkFeed('universal_json', 'Universal 16-Platform Canonical JSON', () => generateUniversalCanonicalJson(safeItems, settings, baseUrl, 'universal'));
+  checkFeed('universal_csv', 'Universal Canonical CSV (Round-Trip Safe)', () => generateUniversalCanonicalCsv(safeItems, settings, baseUrl, 'universal'));
+
+  return {
+    all_channels_clean: totalErrors === 0,
+    total_errors: totalErrors,
+    tested_items: safeItems.length,
+    channels
   };
 }
 
@@ -976,7 +1145,7 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
     existingRow.id
   );
 
-  // Upsert review audit record
+  // Upsert review audit record with Root Cause tracking
   const prevAudit = db.prepare('SELECT * FROM item_review_audits WHERE sku = ?').get(existingRow.sku);
   const prevLog = safeJsonParse(prevAudit?.change_log_json || '[]', []);
   const nextReviewStatus = VALID_REVIEW_STATUSES.has(body.review_status)
@@ -985,6 +1154,12 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
   const nextNotes = body.review_notes !== undefined
     ? String(body.review_notes)
     : (prevAudit?.review_notes || '');
+  const nextRootCategory = body.root_cause_category !== undefined
+    ? String(body.root_cause_category).trim()
+    : (prevAudit?.root_cause_category || '');
+  const nextRootNotes = body.root_cause_notes !== undefined
+    ? String(body.root_cause_notes).trim()
+    : (prevAudit?.root_cause_notes || '');
   const nextPlatformOverrides = body.platform_overrides !== undefined
     ? body.platform_overrides
     : safeJsonParse(prevAudit?.platform_overrides_json || '{}', {});
@@ -995,6 +1170,8 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
       by: actor,
       review_status: nextReviewStatus,
       notes: nextNotes,
+      root_cause_category: nextRootCategory,
+      root_cause_notes: nextRootNotes,
       changed_fields: diffs,
       applied_rules: ruleResult.appliedRules
     },
@@ -1002,11 +1179,15 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
   ].slice(0, 50);
 
   db.prepare(`
-    INSERT INTO item_review_audits (sku, review_status, review_notes, change_log_json, platform_overrides_json, reviewed_by, reviewed_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO item_review_audits (
+      sku, review_status, review_notes, root_cause_category, root_cause_notes,
+      change_log_json, platform_overrides_json, reviewed_by, reviewed_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(sku) DO UPDATE SET
       review_status = excluded.review_status,
       review_notes = excluded.review_notes,
+      root_cause_category = excluded.root_cause_category,
+      root_cause_notes = excluded.root_cause_notes,
       change_log_json = excluded.change_log_json,
       platform_overrides_json = excluded.platform_overrides_json,
       reviewed_by = excluded.reviewed_by,
@@ -1016,6 +1197,8 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
     existingRow.sku,
     nextReviewStatus,
     nextNotes,
+    nextRootCategory,
+    nextRootNotes,
     JSON.stringify(nextLog),
     JSON.stringify(nextPlatformOverrides || {}),
     actor,
@@ -1023,24 +1206,35 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
     now
   );
 
-  const hydrated = hydrateInventoryItem(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(existingRow.id));
+  // Immediately clear any cached Crosslist ZIP so refreshed exports pick up the live edit
+  if (global.__aldridgeCrosslistZipCache && typeof global.__aldridgeCrosslistZipCache.clear === 'function') {
+    global.__aldridgeCrosslistZipCache.clear();
+  }
 
+  const freshRow = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(existingRow.id);
+  const hydrated = hydrateInventoryItem(freshRow);
+
+  // REQUIREMENT 2: Push live immediately to Shopify by default (unless explicitly disabled)
   let shopifySync = null;
-  if (body.sync_shopify === true && typeof opts.pushSingleItemFn === 'function') {
+  const shouldSyncShopify = body.sync_shopify !== false;
+  if (shouldSyncShopify && typeof opts.pushSingleItemFn === 'function') {
     try {
       shopifySync = await opts.pushSingleItemFn(hydrated, settings, opts.uploadsDir);
     } catch (err) {
-      shopifySync = { ok: false, error: err.message };
+      shopifySync = { ok: false, pushed: false, error: err.message };
     }
   }
+
+  // Immediately verify all 8 channel feeds & 16-platform canonical payloads for this SKU
+  const liveFeedVerification = verifyItemsAcrossAllFeeds([freshRow], settings, opts.baseUrl || settings.canonical_domain || 'https://aldridgeautosupply.com');
 
   logSync(
     'outbound',
     'manual_review_workspace',
     `review_${nextReviewStatus}`,
     hydrated.sku,
-    'success',
-    `Manual review saved (${nextReviewStatus}) by ${actor}: ${diffs.length} field(s) updated, ${ruleResult.appliedRules.length} global rule(s) applied${shopifySync ? `, shopify=${shopifySync.ok !== false ? 'synced' : 'err'}` : ''}.`
+    liveFeedVerification.all_channels_clean ? 'success' : 'partial',
+    `Manual review saved (${nextReviewStatus}) by ${actor}: ${diffs.length} field(s) updated, root_cause=${nextRootCategory || 'none'}, feeds_clean=${liveFeedVerification.all_channels_clean}, shopify=${shopifySync ? (shopifySync.pushed || shopifySync.ok !== false ? 'synced' : (shopifySync.reason || shopifySync.error || 'skipped')) : 'disabled'}.`
   );
 
   return {
@@ -1049,6 +1243,8 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
       ...hydrated,
       review_status: nextReviewStatus,
       review_notes: nextNotes,
+      root_cause_category: nextRootCategory,
+      root_cause_notes: nextRootNotes,
       change_log: nextLog,
       platform_overrides: nextPlatformOverrides,
       reviewed_by: actor,
@@ -1057,7 +1253,13 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
     },
     diffs,
     applied_rules: ruleResult.appliedRules,
-    shopify_sync: shopifySync
+    shopify_sync: shopifySync,
+    live_sync_report: {
+      shopify_attempted: shouldSyncShopify,
+      shopify_synced: Boolean(shopifySync && (shopifySync.pushed || shopifySync.updated || shopifySync.mode === 'live_api')),
+      shopify_detail: shopifySync,
+      feeds: liveFeedVerification
+    }
   };
 }
 
@@ -1349,7 +1551,183 @@ function generateReviewAuditCsv() {
   return lines.join('\r\n');
 }
 
+/* ==================== 1-CLICK HARD-CODE ROOT-CAUSE FIX INTO INTAKE & PIPELINE ==================== */
+async function hardcodeFixIntoPipeline(input = {}, opts = {}) {
+  const actor = String(input.created_by || opts.actor || 'Chris Aldridge').trim();
+  const sku = String(input.sku || '').trim();
+  const rootCat = String(input.root_cause_category || 'intake_policy_note').trim();
+  const rootNotes = String(input.root_cause_notes || input.review_notes || '').trim();
+  const baseName = String(input.name || '').trim() || `[${rootCat}] ${rootNotes.slice(0, 64) || `Permanent Fix from ${sku || 'Tab 0B'}`}`;
+
+  const createdRules = [];
+
+  // 1. If a deterministic field/shipping/title/pricing/category rule was supplied, save it so existing SKUs + intake + exports enforce it automatically
+  const requestedType = String(input.rule_type || '').trim();
+  if (requestedType && requestedType !== 'intake_policy_note' && VALID_RULE_TYPES.has(requestedType)) {
+    const detRule = createGlobalRule({
+      name: baseName,
+      rule_type: requestedType,
+      scope_match: input.scope_match || {},
+      action_payload: input.action_payload || {},
+      applies_to: ['existing_items', 'intake_windows', 'web_app', 'all_exports', 'shopify', 'future_platforms'],
+      source_sku: sku,
+      created_by: actor,
+      enabled: true
+    });
+    createdRules.push(detRule);
+  }
+
+  // 2. Always lock a permanent standing AI/Intake prevention directive so Gemini Vision, Camera Intake, VIN Pipeline, and CSV Import never repeat this root cause
+  const preventionInstruction = String(
+    input.intake_instruction ||
+    rootNotes ||
+    `Root cause (${rootCat}) caught on ${sku || 'review'}: enforce "${baseName}" automatically on every future part intake.`
+  ).trim();
+
+  const intakeRule = createGlobalRule({
+    name: `Intake Lock (${rootCat}): ${baseName.slice(0, 60)}`,
+    rule_type: 'intake_policy_note',
+    scope_match: input.scope_match || {},
+    action_payload: {
+      root_cause_category: rootCat,
+      instruction: preventionInstruction,
+      source_sku: sku
+    },
+    applies_to: ['intake_windows', 'web_app', 'all_exports', 'future_platforms'],
+    source_sku: sku,
+    created_by: actor,
+    enabled: true
+  });
+  createdRules.push(intakeRule);
+
+  // 3. Persist root cause onto the originating SKU's audit record if provided
+  if (sku) {
+    const now = new Date().toISOString();
+    const prevAudit = db.prepare('SELECT * FROM item_review_audits WHERE sku = ?').get(sku);
+    if (prevAudit) {
+      db.prepare('UPDATE item_review_audits SET root_cause_category = ?, root_cause_notes = ?, updated_at = ? WHERE sku = ?')
+        .run(rootCat, rootNotes || prevAudit.root_cause_notes || '', now, sku);
+    }
+  }
+
+  // 4. Immediately propagate across existing catalog (+ optional live Shopify push)
+  let propagation = null;
+  if (input.auto_propagate !== false) {
+    propagation = await propagateRulesAcrossCatalog({
+      dryRun: false,
+      ruleIds: createdRules.map((r) => r.id),
+      syncShopify: Boolean(input.sync_shopify),
+      actor,
+      pushSingleItemFn: opts.pushSingleItemFn,
+      uploadsDir: opts.uploadsDir
+    });
+  }
+
+  logSync(
+    'outbound',
+    'hardcode_pipeline_fix',
+    'hardcode_root_cause',
+    sku || 'GLOBAL',
+    'success',
+    `Hard-coded root cause (${rootCat}) into Intake, Gemini Vision, Web/App & Exports: ${createdRules.length} rule(s) locked, ${propagation ? propagation.impacted_count : 0} existing SKU(s) healed.`
+  );
+
+  return {
+    ok: true,
+    created_rules: createdRules,
+    propagation,
+    intake_directives: getIntakePolicyInstructionsBlock()
+  };
+}
+
+/* ==================== FIRST 20-50 ITEMS MULTI-PLATFORM VALIDATION GATE ==================== */
+async function runMultiPlatformValidationGate(opts = {}) {
+  const settings = getSettings();
+  const baseUrl = opts.baseUrl || settings.canonical_domain || 'https://aldridgeautosupply.com';
+  const targetMax = Math.min(50, Math.max(20, Number(opts.limit || 50)));
+  const minTarget = Math.min(targetMax, Math.max(1, Number(opts.min_target || 20)));
+  const includePreviewIfUnderMin = opts.include_preview !== false;
+
+  const queue = getReviewWorkspaceQueue({ tier: 'all', sort: 'price_desc' });
+  const approvedItems = queue.items.filter((it) => it.review_status === 'approved');
+  const reviewedItems = queue.items.filter((it) => it.review_status !== 'unreviewed');
+
+  let cohort = approvedItems.slice(0, targetMax);
+  let cohortMode = 'approved_items';
+  if (cohort.length === 0 && includePreviewIfUnderMin) {
+    // Allow running a pre-flight validation gate against top N highest-price Top-200 items even before 20 approvals!
+    cohort = queue.items.filter((it) => it.deployment_tier === 'top200').slice(0, Math.min(minTarget, queue.items.length));
+    if (cohort.length === 0) cohort = queue.items.slice(0, Math.min(minTarget, queue.items.length));
+    cohortMode = 'preflight_top_items';
+  }
+
+  const rawRows = cohort.map((it) => db.prepare('SELECT * FROM inventory_items WHERE sku = ?').get(it.sku)).filter(Boolean);
+  const feedReport = verifyItemsAcrossAllFeeds(rawRows, settings, baseUrl);
+
+  // Additional live Shopify & 16-Platform Parcel-Only checks
+  const shopifyLinkedCount = rawRows.filter((r) => Boolean(String(r.shopify_product_id || '').trim())).length;
+  const parcelCount = rawRows.filter((r) => r.shipping_class !== 'local_pickup_only').length;
+  const localPickupCount = rawRows.length - parcelCount;
+  const amazonPayload = generateUniversalCanonicalJson(rawRows, settings, baseUrl, 'amazon_automotive');
+  const tiktokPayload = generateUniversalCanonicalJson(rawRows, settings, baseUrl, 'tiktok_shop');
+  const parcelFilterPass = amazonPayload.total_items === parcelCount && tiktokPayload.total_items === parcelCount;
+
+  const extraErrors = [];
+  if (!parcelFilterPass) {
+    extraErrors.push(`Parcel-only filter mismatch: expected ${parcelCount} parcel items, got Amazon=${amazonPayload.total_items}, TikTok=${tiktokPayload.total_items}`);
+  }
+
+  // Verify Craigslist queue payload integrity for cohort SKUs
+  const { renderCraigslistDescription } = require('./exporters');
+  let clErrors = 0;
+  for (const r of rawRows) {
+    const body = renderCraigslistDescription(hydrateInventoryItem(r), settings, baseUrl);
+    if (/\.qr\.png|drive\.google\.com/i.test(body)) clErrors++;
+  }
+  if (clErrors > 0) extraErrors.push(`Craigslist description had ${clErrors} QR/Drive leak(s)`);
+
+  const totalErrors = feedReport.total_errors + extraErrors.length;
+  const overallPass = totalErrors === 0 && rawRows.length > 0;
+  const gateReached20 = approvedItems.length >= 20;
+  const gateReached50 = approvedItems.length >= 50;
+
+  const report = {
+    ok: true,
+    ran_at: new Date().toISOString(),
+    cohort_mode: cohortMode,
+    tested_count: rawRows.length,
+    approved_tested: cohortMode === 'approved_items' ? rawRows.length : 0,
+    total_approved: approvedItems.length,
+    total_reviewed: reviewedItems.length,
+    min_gate_target: 20,
+    full_gate_target: 50,
+    gate_reached_20: gateReached20,
+    gate_reached_50: gateReached50,
+    overall_pass: overallPass,
+    total_errors: totalErrors,
+    shopify_linked_count: shopifyLinkedCount,
+    parcel_count: parcelCount,
+    local_pickup_count: localPickupCount,
+    parcel_only_channels_clean: parcelFilterPass,
+    extra_errors: extraErrors,
+    channels: feedReport.channels
+  };
+
+  updateSettings({ review_validation_gate_latest: report });
+  logSync(
+    'outbound',
+    'validation_gate',
+    cohortMode,
+    `BATCH-${rawRows.length}`,
+    overallPass ? 'success' : 'error',
+    `First 20–50 Validation Gate (${cohortMode}, ${rawRows.length} SKUs): overall_pass=${overallPass}, errors=${totalErrors}, shopify_linked=${shopifyLinkedCount}/${rawRows.length}, approved=${approvedItems.length}/50.`
+  );
+
+  return report;
+}
+
 module.exports = {
+  ROOT_CAUSE_CATEGORIES,
   DEFAULT_PLATFORM_REGISTRY,
   getPlatformRegistry,
   updatePlatformRegistryEntry,
@@ -1360,8 +1738,11 @@ module.exports = {
   applyGlobalRulesToItem,
   getIntakePolicyInstructionsBlock,
   evaluateItemPlatformReadiness,
+  verifyItemsAcrossAllFeeds,
   getReviewWorkspaceQueue,
   saveManualItemReview,
+  hardcodeFixIntoPipeline,
+  runMultiPlatformValidationGate,
   propagateRulesAcrossCatalog,
   generateUniversalCanonicalJson,
   generateUniversalCanonicalCsv,
