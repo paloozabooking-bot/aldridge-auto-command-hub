@@ -2,7 +2,7 @@ const CACHE_NAME = 'aldridge-autos-hub-v33.0';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
-  '/styles.css?v=32.17',
+  '/styles.css?v=33.0',
   '/app.js?v=33.0',
   '/review-workspace.js?v=33.0',
   '/storefront-menu.js?v=30.0',
