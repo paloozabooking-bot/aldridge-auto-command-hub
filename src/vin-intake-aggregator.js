@@ -33,6 +33,14 @@ const {
   stripDriveUrlsFromPublicText
 } = require('./catalog-enrichment');
 const { ensureStockPhotoDisclosure } = require('./stock-reference-photo');
+const {
+  SHOP_LABOR_RATE_STANDARD,
+  detectConditionGrade,
+  computeItemSpecificBookLabor,
+  computeItemSpecificMarketPricing,
+  buildItemSpecificBayInstallDisclaimer,
+  ensureBayInstallDisclaimerInDescription
+} = require('./item-pricing-labor-engine');
 
 const AGGREGATOR_MARKUP_MULTIPLIER = 1.50; // Exact +50% retail markup over wholesale/source cost
 
@@ -528,11 +536,50 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
   const lengthIn = Number(payload.length_in) > 0 ? Number(payload.length_in) : dims.length_in;
   const widthIn = Number(payload.width_in) > 0 ? Number(payload.width_in) : dims.width_in;
   const heightIn = Number(payload.height_in) > 0 ? Number(payload.height_in) : dims.height_in;
-  const laborHours = payload.install_labor_hours !== undefined && payload.install_labor_hours !== ''
+  const probeForPricing = {
+    sku,
+    title: fullTitle,
+    part_name: partName,
+    category: tax.partType,
+    condition: payload.condition || 'Used',
+    condition_grade: payload.condition_grade || '',
+    defect_disclosure: payload.defect_disclosure || '',
+    fitment_years: String(session.year),
+    fitment_make: session.make,
+    fitment_model: session.model,
+    fitment_engine: session.engine,
+    verified_vin: session.vin,
+    weight_lbs: weightLbs
+  };
+  const marketVal = computeItemSpecificMarketPricing(probeForPricing);
+  const bookVal = computeItemSpecificBookLabor(probeForPricing, laborRate);
+  const conditionGrade = payload.condition_grade || detectConditionGrade(probeForPricing);
+
+  const explicitPrice = Number(payload.price_we_pull || payload.price || 0);
+  const priceWePull = Number((explicitPrice > 0 ? explicitPrice : marketVal.price).toFixed(2));
+  const explicitHours = payload.install_labor_hours !== undefined && payload.install_labor_hours !== ''
     ? Number(payload.install_labor_hours)
-    : dims.labor_hours;
-  const priceWePull = Number(payload.price_we_pull || payload.price || 95);
-  const pricePullInstall = laborHours > 0 ? Number((priceWePull + laborHours * laborRate).toFixed(2)) : priceWePull;
+    : 0;
+  const laborHours = explicitHours > 0 ? explicitHours : bookVal.hours;
+  if (priceWePull <= 0 || laborHours <= 0) {
+    const err = new Error('Item-specific market price and book labor hours must both be > 0.');
+    err.statusCode = 422;
+    throw err;
+  }
+  const bayInstallLabor = Number((laborHours * laborRate).toFixed(2));
+  const pricePullInstall = Number((priceWePull + bayInstallLabor).toFixed(2));
+  const bayInstallDisclaimer =
+    String(payload.bay_install_disclaimer || '').trim().length >= 30
+      ? String(payload.bay_install_disclaimer).trim()
+      : buildItemSpecificBayInstallDisclaimer(probeForPricing, {
+          condition_grade: conditionGrade,
+          part_price: priceWePull,
+          labor_hours: laborHours,
+          labor_rate: laborRate,
+          bay_install_labor: bayInstallLabor,
+          bay_install_total: pricePullInstall,
+          domain: bookVal.domain
+        });
   const shippingClass = computeShippingClass(weightLbs, `${tax.partType} ${fullTitle}`, lengthIn, widthIn, heightIn);
   const secCode = generateSecurityCode();
   const cleanNotes = stripDriveUrlsFromPublicText(
@@ -543,6 +590,7 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
     title: fullTitle,
     category: tax.partType,
     condition: payload.condition || 'Used',
+    condition_grade: conditionGrade,
     brand: `${session.make} OEM`,
     oem_part_number: cleanMpn,
     interchange_number: cleanInterchange,
@@ -554,6 +602,10 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
     defect_disclosure: payload.defect_disclosure || 'Used OEM — pulled & inspected on-site from VIN-verified donor vehicle; see actual photos.',
     price_we_pull: priceWePull,
     install_labor_hours: laborHours,
+    labor_rate: laborRate,
+    bay_install_labor: bayInstallLabor,
+    bay_install_total: pricePullInstall,
+    bay_install_disclaimer: bayInstallDisclaimer,
     weight_lbs: weightLbs,
     length_in: lengthIn,
     width_in: widthIn,
@@ -563,7 +615,13 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
     intake_session_id: session.session_code,
     intake_source: 'vin_intake_pipeline'
   };
-  const description = ensureStockPhotoDisclosure(stripDriveUrlsFromPublicText(buildRichStructuredDescription(candidate, settings)));
+  const description = ensureStockPhotoDisclosure(
+    ensureBayInstallDisclaimerInDescription(
+      stripDriveUrlsFromPublicText(buildRichStructuredDescription(candidate, settings)),
+      candidate,
+      { bay_install_disclaimer: bayInstallDisclaimer }
+    )
+  );
   const gate = validateInventoryItemForPublish({ ...candidate, description });
   if (!gate.valid) {
     const err = new Error(`Publish quality gate blocked part: ${gate.reasons.join('; ')}`);
@@ -579,7 +637,8 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
       fitment_years, fitment_make, fitment_model, fitment_engine, fitment_notes,
       description, defect_disclosure, bin_location, security_mark_code, security_mark_verified,
       photos_json, pull_status, allow_self_pull, price_self_pull, allow_we_pull, price_we_pull,
-      allow_pull_install, price_pull_install, install_labor_hours, quantity,
+      allow_pull_install, price_pull_install, install_labor_hours, labor_rate,
+      bay_install_labor, bay_install_total, bay_install_disclaimer, condition_grade, pricing_labor_verified, quantity,
       weight_lbs, length_in, width_in, height_in, shipping_class, handling_fee, handling_days,
       channels_json, status, verified_vin, intake_session_id, intake_source, created_at, updated_at
     ) VALUES (
@@ -588,7 +647,8 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
       ?, ?, ?, ?, ?,
       ?, ?, ?, ?, 1,
       ?, 'pulled_on_shelf', 0, 0, 1, ?,
-      ?, ?, ?, 1,
+      ?, ?, ?, ?,
+      ?, ?, ?, ?, 1, 1,
       ?, ?, ?, ?, ?, ?, ?,
       '{}', 'active', ?, ?, 'vin_intake_pipeline', ?, ?
     )
@@ -598,7 +658,8 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
     String(session.year), session.make, session.model, session.engine, cleanNotes,
     description, candidate.defect_disclosure, String(payload.bin_location || 'BAY-B-SHELF'), secCode,
     JSON.stringify(savedPhotos), priceWePull,
-    laborHours > 0 ? 1 : 0, pricePullInstall, laborHours,
+    laborHours > 0 ? 1 : 0, pricePullInstall, laborHours, laborRate,
+    bayInstallLabor, pricePullInstall, bayInstallDisclaimer, conditionGrade,
     weightLbs, lengthIn, widthIn, heightIn, shippingClass, Number(settings.handling_fee_default || 10), Number(settings.handling_days_default || 3),
     session.vin, session.session_code, now, now
   );
@@ -773,7 +834,10 @@ async function searchUniversalPartsAggregator(payload = {}, { isEmployee = false
       let photos = [];
       try { photos = JSON.parse(r.photos_json || '[]'); } catch (_) {}
       const retail = Number(r.price_we_pull || 0);
-      const inst = calcInstallBundle(retail, Number(r.install_labor_hours || 1.0), settings);
+      const bookHrs = Number(r.install_labor_hours || 0) > 0
+        ? Number(r.install_labor_hours)
+        : computeItemSpecificBookLabor(r, Number(settings.labor_rate_hourly || SHOP_LABOR_RATE_STANDARD)).hours;
+      const inst = calcInstallBundle(retail, bookHrs, settings);
       inHouseMatches.push({
         option_id: `INHOUSE-${r.sku}`,
         channel: 'in_house_oem',

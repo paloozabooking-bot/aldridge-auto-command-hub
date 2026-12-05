@@ -47,6 +47,13 @@ const {
   healWeightAndShipping
 } = require('./audit-sanitizer');
 const { ensureStockPhotoDisclosure } = require('./stock-reference-photo');
+const {
+  SHOP_LABOR_RATE_STANDARD,
+  resolveCanonicalPricingAndLabor,
+  renderBayInstallHtmlBlock,
+  ensureBayInstallDisclaimerInDescription,
+  stripBayInstallBlocks
+} = require('./item-pricing-labor-engine');
 
 function extractRawPhotoArray(item) {
   return Array.isArray(item?.photos)
@@ -202,7 +209,7 @@ function resolveExportDims(item = {}) {
     length_in: Math.round(l),
     width_in: Math.round(wi),
     height_in: Math.round(h),
-    labor_hours: Number(det.labor_hours ?? item.install_labor_hours ?? 0.75),
+    labor_hours: Number(item.install_labor_hours || det.labor_hours),
     local_pickup_only: clearlySmallParcel ? false : Boolean(det.local_pickup_only || item.shipping_class === 'local_pickup_only')
   };
 }
@@ -246,17 +253,31 @@ function formatDimensionsIn(item) {
 }
 
 function computeInstallEstimate(item, settings) {
-  const base = Number(item.price_we_pull || 0);
-  const hours = Number(item.install_labor_hours || 1.5);
-  const rate = Number(settings?.labor_rate_hourly || 174.99);
+  const quote = resolveCanonicalPricingAndLabor(item, settings);
+  const base = Number(quote.part_price || item.price_we_pull || 0);
+  const hours = Number(quote.labor_hours || 0);
+  const rate = Number(quote.labor_rate || SHOP_LABOR_RATE_STANDARD);
   const supplyRate = Number(settings?.shop_supply_fee_rate ?? 0.07);
   const supplyCap = Number(settings?.shop_supply_fee_cap ?? 45);
   const taxRate = Number(settings?.tax_rate ?? 0.101);
-  const laborSub = Math.round(hours * rate * 100) / 100;
+  const laborSub = Number(quote.bay_install_labor || Math.round(hours * rate * 100) / 100);
   const supplyFee = laborSub > 0 ? Math.round(Math.min(supplyCap, laborSub * supplyRate) * 100) / 100 : 0;
-  const installTotal = Math.round((base + laborSub) * 100) / 100;
+  const installTotal = Number(quote.bay_install_total || Math.round((base + laborSub) * 100) / 100);
   const otdTotal = Math.round((base + laborSub + supplyFee) * (1 + taxRate) * 100) / 100;
-  return { installTotal, otdTotal, supplyFee, supplyCap, taxRate, hours, rate };
+  return {
+    partPrice: base,
+    laborSub,
+    installTotal,
+    otdTotal,
+    supplyFee,
+    supplyCap,
+    taxRate,
+    hours,
+    rate,
+    conditionGrade: quote.condition_grade,
+    disclaimer: quote.bay_install_disclaimer,
+    quote
+  };
 }
 
 function stripOffEbayContactText(text) {
@@ -302,7 +323,7 @@ function buildCleanInspectionSummary(item = {}) {
   return dedupeSentences(stripOffPlatformViolations(baseNote));
 }
 
-function buildCleanPlainListingDesc(item, settings) {
+function buildCleanPlainListingDesc(item, settings, { includeBayInstall = true } = {}) {
   const title80 = cleanListingTitle(item.title || '').slice(0, 80);
   const tax = resolvePartTaxonomyAndMetafields(item, settings);
   const dims = resolveExportDims(item);
@@ -314,11 +335,18 @@ function buildCleanPlainListingDesc(item, settings) {
   const donorVin = String(item.verified_vin || '').trim().toUpperCase();
   const summary = buildCleanInspectionSummary(item);
   const shipText = heavyPickupOnly ? 'Local Pickup Only' : 'Calculated Parcel Shipping';
-  const plainBody = dedupeSentences(
+  const est = computeInstallEstimate(item, settings);
+  const condLabel = est.conditionGrade === 'core_rebuildable'
+    ? 'Rebuildable OEM Core'
+    : `${normalizeExportCondition(item.condition)} OEM`;
+  let plainBody = dedupeSentences(
     stripOffPlatformViolations(
-      `${title80}. ${summary} OEM MPN: ${tax.mpn}. Donor Fitment: ${fitmentLine || tax.customLabel0}${donorVin.length === 17 ? ` (VIN ${donorVin})` : ''}. Condition: ${normalizeExportCondition(item.condition)} OEM. Packed Spec: ${dims.weight_lbs} lbs (${dims.length_in}x${dims.width_in}x${dims.height_in} in) - ${shipText}. Origin: ${tax.countryCodeOfOrigin}.`
+      `${title80}. ${summary} OEM MPN: ${tax.mpn}. Donor Fitment: ${fitmentLine || tax.customLabel0}${donorVin.length === 17 ? ` (VIN ${donorVin})` : ''}. Condition: ${condLabel}. Packed Spec: ${dims.weight_lbs} lbs (${dims.length_in}x${dims.width_in}x${dims.height_in} in) - ${shipText}. Origin: ${tax.countryCodeOfOrigin}.`
     )
   );
+  if (includeBayInstall && est.disclaimer) {
+    plainBody = ensureBayInstallDisclaimerInDescription(plainBody, item, est.quote);
+  }
   return ensureStockPhotoDisclosure(plainBody);
 }
 
@@ -328,7 +356,11 @@ function renderCleanOemSpecHtml(item, settings, templateKey = 'shopify_direct_ht
   const title80 = cleanListingTitle(item.title || '').slice(0, 80);
   const tax = resolvePartTaxonomyAndMetafields(item, settings);
   const dims = resolveExportDims(item);
+  const est = computeInstallEstimate(item, settings);
   const condOut = normalizeExportCondition(item.condition);
+  const condDisplay = est.conditionGrade === 'core_rebuildable'
+    ? 'Rebuildable OEM Core (Used)'
+    : (condOut === 'New' ? 'New OEM' : 'Used OEM');
   const heavyPickupOnly = isHeavyLocalPickupItem(item, settings);
   const interchangeClean = sanitizeMpnField(item.interchange_number);
   const interchangeSuffix = interchangeClean
@@ -342,13 +374,13 @@ function renderCleanOemSpecHtml(item, settings, templateKey = 'shopify_direct_ht
   const shipLabel = heavyPickupOnly ? 'Local Pickup Only' : 'Calculated Parcel Shipping';
   const inspectionSummary = buildCleanInspectionSummary(item);
 
-  const renderedHtml = tpl
+  let renderedHtml = tpl
     .replaceAll('{{SKU}}', item.sku || '')
     .replaceAll('{{TITLE}}', title80)
     .replaceAll('{{OEM_PART_NUMBER}}', tax.mpn)
     .replaceAll('{{INTERCHANGE_SUFFIX}}', interchangeSuffix)
     .replaceAll('{{INSPECTION_SUMMARY}}', inspectionSummary)
-    .replaceAll('{{CONDITION}}', condOut === 'New' ? 'New OEM' : 'Used OEM')
+    .replaceAll('{{CONDITION}}', condDisplay)
     .replaceAll('{{FITMENT_LINE}}', fitmentLine)
     .replaceAll('{{DONOR_VIN}}', donorVin)
     .replaceAll('{{PLACEMENT}}', stripOffPlatformViolations(item.placement_on_vehicle || 'Vehicle Specific') || 'Vehicle Specific')
@@ -357,6 +389,16 @@ function renderCleanOemSpecHtml(item, settings, templateKey = 'shopify_direct_ht
     .replaceAll('{{DIMENSIONS_IN}}', `${dims.length_in} x ${dims.width_in} x ${dims.height_in}`)
     .replaceAll('{{SHIPPING_SUMMARY_LABEL}}', shipLabel)
     .replaceAll('{{COUNTRY_OF_ORIGIN}}', tax.countryCodeOfOrigin);
+
+  // Embed item-specific Bay Installation Quote & Disclaimer on Shopify — AUTOMATICALLY STRIPPED on eBay US!
+  if (templateKey !== 'ebay_motors_html_template') {
+    const bayHtml = renderBayInstallHtmlBlock(est.quote);
+    if (bayHtml) {
+      renderedHtml = `${renderedHtml}\n${bayHtml}`;
+    }
+  } else {
+    renderedHtml = stripBayInstallBlocks(renderedHtml);
+  }
   return ensureStockPhotoDisclosure(renderedHtml, { html: true });
 }
 
@@ -373,11 +415,15 @@ function renderLocalMarketplacePacket(item, settings) {
   const title80 = cleanListingTitle(item.title || '').slice(0, 80);
   const tax = resolvePartTaxonomyAndMetafields(item, settings);
   const dims = resolveExportDims(item);
+  const est = computeInstallEstimate(item, settings);
   const heavyPickupOnly = isHeavyLocalPickupItem(item, settings);
   const fitmentLine = [item.fitment_years, item.fitment_make, item.fitment_model, item.fitment_engine]
     .map((s) => String(s || '').trim())
     .filter(Boolean)
     .join(' ') || tax.customLabel0;
+  const condDisplay = est.conditionGrade === 'core_rebuildable'
+    ? 'Rebuildable OEM Core (Used)'
+    : (normalizeExportCondition(item.condition) === 'New' ? 'New OEM' : 'Used OEM');
 
   const renderedLocal = tpl
     .replaceAll('{{TITLE}}', title80)
@@ -385,20 +431,19 @@ function renderLocalMarketplacePacket(item, settings) {
     .replaceAll('{{SKU}}', item.sku || '')
     .replaceAll('{{FITMENT_LINE}}', fitmentLine)
     .replaceAll('{{DONOR_VIN}}', String(item.verified_vin || '').trim().toUpperCase())
-    .replaceAll('{{CONDITION}}', normalizeExportCondition(item.condition) === 'New' ? 'New OEM' : 'Used OEM')
+    .replaceAll('{{CONDITION}}', condDisplay)
     .replaceAll('{{INSPECTION_SUMMARY}}', buildCleanInspectionSummary(item))
     .replaceAll('{{WEIGHT_LBS}}', String(dims.weight_lbs))
     .replaceAll('{{DIMENSIONS_IN}}', `${dims.length_in}x${dims.width_in}x${dims.height_in}`)
     .replaceAll('{{SHIPPING_SUMMARY_LABEL}}', heavyPickupOnly ? 'Local Pickup Only' : 'Calculated Parcel Shipping')
     .replaceAll('{{BIN_LOCATION}}', item.bin_location || 'BAY-B');
-  return ensureStockPhotoDisclosure(renderedLocal);
+  return ensureStockPhotoDisclosure(ensureBayInstallDisclaimerInDescription(renderedLocal, item, est.quote));
 }
 
 function renderCraigslistDescription(item, settings, baseUrl = '') {
   const basePacket = renderLocalMarketplacePacket(item, settings);
   const { pwaUrl } = resolveDirectPublicUrls(settings, baseUrl);
-  const { installTotal, hours, rate } = computeInstallEstimate(item, settings);
-  const partPrice = Math.max(1, Math.round(Number(item.price_we_pull || 0)));
+  const { partPrice, laborSub, installTotal, hours, rate, conditionGrade } = computeInstallEstimate(item, settings);
   const heavyPickupOnly = isHeavyLocalPickupItem(item, settings);
   const businessName = settings?.business_name || "Aldridge Auto's";
   const street = settings?.street_address || '5115 66th St W, Bldg B';
@@ -407,14 +452,15 @@ function renderCraigslistDescription(item, settings, baseUrl = '') {
   const weekdayHrs = settings?.hours_weekday || 'Mon–Fri: 12:00 PM – 6:00 PM';
   const weekendHrs = settings?.hours_weekend || 'Sat–Sun: 2:00 PM – 5:00 PM';
   const directUrl = `${pwaUrl}/?sku=${encodeURIComponent(item.sku || '')}`;
+  const hoursFmt = Number.isInteger(hours) ? hours.toFixed(1) : Number(hours).toFixed(2).replace(/0$/, '');
 
   const lines = [
     basePacket,
     '',
     '========================================',
-    `PART PRICE: $${partPrice} (1-of-1 Single Tested OEM Unit)`,
+    `PART PRICE: $${partPrice.toFixed(2)} (${conditionGrade === 'core_rebuildable' ? '1-of-1 Rebuildable OEM Core' : '1-of-1 Single Tested OEM Unit'})`,
     installTotal > partPrice
-      ? `TURNKEY CERTIFIED BAY INSTALL AVAILABLE: ~$${installTotal.toFixed(2)} Installed (~${hours.toFixed(1)} hrs certified bay labor @ $${rate.toFixed(2)}/hr — call/text to confirm fitment & book bay)`
+      ? `CERTIFIED BAY INSTALL ESTIMATE: $${installTotal.toFixed(2)} Total Installed (${hoursFmt} book hrs x $${rate.toFixed(2)}/hr = $${laborSub.toFixed(2)} labor + $${partPrice.toFixed(2)} ${conditionGrade === 'core_rebuildable' ? 'core' : 'part'} — see item-specific disclaimer above)`
       : '',
     heavyPickupOnly
       ? 'FULFILLMENT: Free Counter / Forklift-Assisted Local Pickup in University Place / Tacoma WA 98467 (Heavy/Oversized Assembly — Local Pickup Only)'
@@ -588,10 +634,26 @@ function importInventoryCsv(csvText) {
       const allowPullInstall = row.allow_pull_install !== undefined
         ? (String(row.allow_pull_install) === '1' || String(row.allow_pull_install).toLowerCase() === 'true' ? 1 : 0)
         : 1;
-      const laborHours = parseFloat(row.install_labor_hours || 1.5) || 1.5;
-      const pricePullInstall = parseFloat(
-        row.price_pull_install || (priceWePull + laborHours * Number(settings.labor_rate_hourly || 174.99)).toFixed(2)
-      ) || 0;
+      const importedQuote = resolveCanonicalPricingAndLabor(
+        {
+          sku,
+          title,
+          category,
+          condition,
+          fitment_years: row.fitment_years || '',
+          fitment_make: row.fitment_make || '',
+          fitment_model: row.fitment_model || '',
+          fitment_engine: row.fitment_engine || '',
+          verified_vin: donorVin,
+          weight_lbs: weightLbs,
+          price_we_pull: priceWePull,
+          install_labor_hours: parseFloat(row.install_labor_hours || 0) || 0,
+          pricing_labor_verified: parseFloat(row.install_labor_hours || 0) > 0 ? 1 : 0
+        },
+        settings
+      );
+      const laborHours = importedQuote.labor_hours;
+      const pricePullInstall = parseFloat(row.price_pull_install || importedQuote.bay_install_total) || importedQuote.bay_install_total;
 
       const photos = [];
       ['photo_url_1', 'photo_url_2', 'Image Src', 'PicURL', 'Primary_Image', 'Additional_Images'].forEach((k) => {
@@ -759,6 +821,12 @@ function generateShopifyCsv(items, settings, baseUrl) {
     'Metafield: custom.finish [single_line_text_field]',
     'Metafield: custom.ebay_us_category_id [single_line_text_field]',
     'Metafield: custom.shopify_taxonomy_id [single_line_text_field]',
+    'Metafield: custom.labor_hours [single_line_text_field]',
+    'Metafield: custom.labor_rate [single_line_text_field]',
+    'Metafield: custom.bay_install_labor [single_line_text_field]',
+    'Metafield: custom.bay_install_total [single_line_text_field]',
+    'Metafield: custom.bay_install_disclaimer [multi_line_text_field]',
+    'Metafield: custom.condition_grade [single_line_text_field]',
     'Status'
   ];
 
@@ -772,6 +840,7 @@ function generateShopifyCsv(items, settings, baseUrl) {
     const title80 = cleanListingTitle(item.title || '').slice(0, 80);
     const dims = resolveExportDims(item);
     const tax = resolvePartTaxonomyAndMetafields({ ...item, title: title80, weight_lbs: dims.weight_lbs }, settings);
+    const est = computeInstallEstimate(item, settings);
     const handle = item.sku.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     const photos = getValidPhotos(item);
     const resolvePhoto = (p) => resolveExportPhotoUrl(p, baseUrl, settings);
@@ -835,6 +904,12 @@ function generateShopifyCsv(items, settings, baseUrl) {
       tax.attributes.finish,
       tax.ebayUsCategoryId,
       tax.shopifyTaxonomyId,
+      String(est.hours),
+      Number(est.rate).toFixed(2),
+      Number(est.laborSub).toFixed(2),
+      Number(est.installTotal).toFixed(2),
+      est.disclaimer || '',
+      est.conditionGrade || 'used_tested_oem',
       'active'
     ].map(csvEscape).join(','));
 
@@ -1537,6 +1612,7 @@ function buildShopifyProductMetafields(item, settings, tax) {
   const donorVehicle = [item.fitment_years, item.fitment_make, item.fitment_model].filter(Boolean).join(' ').trim() || tax.customLabel0;
   const donorVin = String(item.verified_vin || '').trim().toUpperCase();
   const condLabel = normalizeExportCondition(item.condition) === 'New' ? 'New OEM' : 'Used OEM';
+  const est = computeInstallEstimate(item, settings);
   const fulfillmentLabel = heavyPickupOnly ? 'Local_Pickup_Only' : 'Calculated_Parcel';
   const attrs = tax.attributes || { color: 'Black', material: 'OEM Composite', condition: 'Used', manufacturer_type: 'OEM', finish: 'Factory OEM' };
 
@@ -1558,7 +1634,13 @@ function buildShopifyProductMetafields(item, settings, tax) {
     { namespace: 'custom', key: 'oem_part_number', value: tax.mpn, type: 'single_line_text_field' },
     { namespace: 'custom', key: 'donor_vehicle', value: donorVehicle, type: 'single_line_text_field' },
     { namespace: 'custom', key: 'fitment_years', value: String(item.fitment_years || '').trim(), type: 'single_line_text_field' },
-    { namespace: 'custom', key: 'part_condition', value: condLabel, type: 'single_line_text_field' },
+    { namespace: 'custom', key: 'part_condition', value: est.conditionGrade === 'core_rebuildable' ? 'Rebuildable OEM Core' : condLabel, type: 'single_line_text_field' },
+    { namespace: 'custom', key: 'condition_grade', value: est.conditionGrade || 'used_tested_oem', type: 'single_line_text_field' },
+    { namespace: 'custom', key: 'labor_hours', value: String(est.hours), type: 'single_line_text_field' },
+    { namespace: 'custom', key: 'labor_rate', value: Number(est.rate).toFixed(2), type: 'single_line_text_field' },
+    { namespace: 'custom', key: 'bay_install_labor', value: Number(est.laborSub).toFixed(2), type: 'single_line_text_field' },
+    { namespace: 'custom', key: 'bay_install_total', value: Number(est.installTotal).toFixed(2), type: 'single_line_text_field' },
+    { namespace: 'custom', key: 'bay_install_disclaimer', value: est.disclaimer || '', type: 'multi_line_text_field' },
     { namespace: 'custom', key: 'fulfillment_type', value: fulfillmentLabel, type: 'single_line_text_field' },
     { namespace: 'custom', key: 'country_of_origin', value: tax.countryCodeOfOrigin || 'US', type: 'single_line_text_field' },
     { namespace: 'custom', key: 'ebay_us_category_id', value: tax.ebayUsCategoryId, type: 'single_line_text_field' },
@@ -3421,8 +3503,16 @@ async function pushSingleItemToShopify(item, settings, uploadsDir) {
     }
   }
 
+  const existingProductId = String(item.shopify_product_id || '').trim();
+  const existingVariantId = String(item.shopify_variant_id || '').trim();
+  if (existingProductId && existingVariantId) {
+    variants[0].id = Number(existingVariantId) || existingVariantId;
+    delete variants[0].inventory_quantity;
+  }
+
   const payload = {
     product: {
+      ...(existingProductId ? { id: Number(existingProductId) || existingProductId } : {}),
       title: title80,
       handle,
       body_html: renderShopifyHtml({ ...item, title: title80 }, cfg),
@@ -3431,16 +3521,19 @@ async function pushSingleItemToShopify(item, settings, uploadsDir) {
       tags,
       status: 'active',
       variants,
-      images
+      ...(images.length > 0 ? { images } : {})
     }
   };
 
-  const endpoint = `https://${domain}/admin/api/2025-01/products.json`;
+  const isUpdate = Boolean(existingProductId);
+  const endpoint = isUpdate
+    ? `https://${domain}/admin/api/2025-01/products/${existingProductId}.json`
+    : `https://${domain}/admin/api/2025-01/products.json`;
   const tokenRef = { token: auth.token };
   const resp = await shopifyFetchWithRetry(
     endpoint,
     {
-      method: 'POST',
+      method: isUpdate ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(payload)
     },
@@ -4360,13 +4453,44 @@ async function hydrateInventoryFromShopifyCoMaster({
           ? 'local_pickup_only'
           : computedShipClass;
 
-      const price = Math.max(15, Number(w.v0?.price || 45));
-      const laborRate = Number(settings.labor_rate_hourly || settings.shop_labor_rate || 174.99);
-      const bookTime = resolveCategoryBookTimeLabor({ title: w.cleanTitle, category: w.productType }, laborRate);
-      const priceInstall = Number((price + bookTime.labor_cost).toFixed(2));
+      const rawShopifyPrice = Number(w.v0?.price || 0);
+      const laborRate = Number(settings.labor_rate_hourly || settings.shop_labor_rate || SHOP_LABOR_RATE_STANDARD) || SHOP_LABOR_RATE_STANDARD;
+      const metaLaborHrs = Number(w.meta['custom.labor_hours'] || 0);
+      const metaDisclaimer = String(w.meta['custom.bay_install_disclaimer'] || '').trim();
+      const metaCondGrade = String(w.meta['custom.condition_grade'] || '').trim();
+      const hydQuote = resolveCanonicalPricingAndLabor(
+        {
+          sku: w.sku,
+          title: w.cleanTitle,
+          category: w.productType,
+          condition: 'Used',
+          condition_grade: metaCondGrade,
+          fitment_years: w.fitYear || String(w.slot.years[0]),
+          fitment_make: w.slot.make,
+          fitment_model: w.slot.model,
+          verified_vin: w.vin,
+          weight_lbs: weightLbs,
+          price_we_pull: rawShopifyPrice,
+          install_labor_hours: metaLaborHrs,
+          bay_install_disclaimer: metaDisclaimer,
+          pricing_labor_verified: metaLaborHrs > 0 ? 1 : 0
+        },
+        settings
+      );
+      const finalHydTitle = hydQuote.override?.title || w.cleanTitle;
+      const finalHydDefect = hydQuote.override?.defect_disclosure || 'Tested OEM part — verified donor VIN.';
+      const price = hydQuote.part_price;
+      const priceInstall = hydQuote.bay_install_total;
+      const hydDesc = ensureStockPhotoDisclosure(
+        ensureBayInstallDisclaimerInDescription(
+          w.plainDesc || `Verified OEM ${finalHydTitle}.`,
+          { sku: w.sku, title: finalHydTitle },
+          hydQuote
+        )
+      );
       const oemMpn =
         String(w.meta['custom.oem_part_number'] || w.meta['custom.oem_mpn'] || w.meta['mm-google-shopping.mpn'] || '').trim() ||
-        resolveStructuredOemMpn({ sku: w.sku, title: w.cleanTitle, fitment_years: w.fitYear, fitment_make: w.slot.make });
+        resolveStructuredOemMpn({ sku: w.sku, title: finalHydTitle, fitment_years: w.fitYear, fitment_make: w.slot.make });
       const binLoc =
         String(w.meta['custom.bin_location'] || '').trim() ||
         `${w.slot.model.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 8)}-${String(w.slot.years[0]).slice(-2)}-BAYB`;
@@ -4402,30 +4526,33 @@ async function hydrateInventoryFromShopifyCoMaster({
             fitment_years, fitment_make, fitment_model, description, defect_disclosure,
             bin_location, security_mark_code, security_mark_verified, photos_json,
             pull_status, allow_self_pull, price_self_pull, allow_we_pull, price_we_pull,
-            allow_pull_install, price_pull_install, install_labor_hours, quantity,
+            allow_pull_install, price_pull_install, install_labor_hours, labor_rate,
+            bay_install_labor, bay_install_total, bay_install_disclaimer, condition_grade, pricing_labor_verified, quantity,
             weight_lbs, length_in, width_in, height_in, shipping_class,
             handling_fee, handling_days, channels_json,
             shopify_product_id, shopify_variant_id, shopify_inventory_item_id,
             status, created_at, updated_at
           ) VALUES (
-            ?, ?, ?, 'Used - Tested Good', 3000, ?, ?,
+            ?, ?, ?, ?, 3000, ?, ?,
             ?, ?, ?, 'vin_intake_pipeline',
-            ?, ?, ?, ?, 'Tested OEM part — verified donor VIN.',
+            ?, ?, ?, ?, ?,
             ?, ?, 1, ?,
             'pulled', 0, ?, 1, ?,
-            1, ?, ?, 1,
+            1, ?, ?, ?,
+            ?, ?, ?, ?, 1, 1,
             ?, ?, ?, ?, ?,
             10, 3, ?,
             ?, ?, ?,
             ?, ?, ?
           )
         `).run(
-          w.sku, w.cleanTitle, w.productType, w.slot.make.toUpperCase(), oemMpn,
+          w.sku, finalHydTitle, w.productType, hydQuote.is_core ? 'Used' : 'Used - Tested Good', w.slot.make.toUpperCase(), oemMpn,
           donorId, w.vin, sessionCode,
           w.fitYear || String(w.slot.years[0]), w.slot.make, w.slot.model,
-          w.plainDesc || `Verified OEM ${w.cleanTitle}.`,
+          hydDesc, finalHydDefect,
           binLoc, secCode, JSON.stringify(w.photoUrls),
-          price, price, priceInstall, bookTime.hours,
+          price, price, priceInstall, hydQuote.labor_hours, laborRate,
+          hydQuote.bay_install_labor, priceInstall, hydQuote.bay_install_disclaimer, hydQuote.condition_grade,
           weightLbs, lengthIn, widthIn, heightIn, shipClass,
           channelsJson,
           prodId, varId, invItemId,

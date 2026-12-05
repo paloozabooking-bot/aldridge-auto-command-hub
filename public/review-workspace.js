@@ -184,13 +184,14 @@
       <div class="surface-card" style="margin-bottom:1.1rem;border-left:4px solid #2563eb;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:0.8rem;">
           <div>
-            <div class="eyebrow-label" style="color:#2563eb;">HIGHEST-PRICE FIRST • IMMEDIATE LIVE SHOPIFY + 16-FEED PUSH • PHOTO 2 STOCK REF • STRICT VIN &amp; SINGLE-PART GATE</div>
-            <h3 style="margin:0.15rem 0 0.3rem;">Item-by-Item Manual Review &amp; Global Workflow Propagation Studio (v33.2)</h3>
+            <div class="eyebrow-label" style="color:#2563eb;">ZERO HARDCODED DEFAULTS • ITEM-SPECIFIC MARKET PRICING &amp; BOOK LABOR ($174.99/HR) • CONDITION-EDITED BAY DISCLAIMER</div>
+            <h3 style="margin:0.15rem 0 0.3rem;">Item-by-Item Manual Review &amp; Global Workflow Propagation Studio (v33.3)</h3>
             <p style="margin:0;font-size:0.82rem;color:var(--text-secondary);">
-              Sorted <strong>Highest Price → Lowest Price</strong> (Top 200 Active default). Photo 1 is always our actual physical part; Photo 2 stamps a verified Stock Reference illustration with Universal Photo 2 Disclosure across all 16 platforms.
+              Sorted <strong>Highest Price → Lowest Price</strong> (Top 200 Active default). Every item carries its own researched market/condition price, exact book labor hours ($174.99/hr), bay install total, and item-specific installation disclaimer across all feeds (auto-stripped on eBay US).
             </p>
           </div>
           <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-rw-backfill-pl" onclick="window.runRwBackfillPricingLabor()">💰 Backfill All SKUs Pricing &amp; Labor</button>
             <button type="button" class="btn btn-outline btn-sm" id="btn-rw-purge-overviews" onclick="window.runRwPurgeOverviews()">🧹 Merge Dup Engine &amp; Purge Overviews</button>
             <button type="button" class="btn btn-primary btn-sm" id="btn-rw-batch-photo2" onclick="window.runRwBatchStockPhoto2()">🖼 Batch Stamp Photo 2 (Top 25)</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="window.refreshReviewWorkspace()">🔄 Refresh Queue</button>
@@ -463,12 +464,20 @@
                 </select>
               </div>
               <div class="form-group">
-                <label for="rw-brand">Brand</label>
-                <input type="text" id="rw-brand" class="input" value="${esc(item.brand || 'OEM')}" />
+                <label for="rw-condition-grade">Condition Grade</label>
+                <select id="rw-condition-grade" class="select">
+                  <option value="used_tested_oem" ${item.condition_grade !== 'core_rebuildable' && item.condition_grade !== 'new_oem' ? 'selected' : ''}>Tested Working OEM</option>
+                  <option value="core_rebuildable" ${item.condition_grade === 'core_rebuildable' ? 'selected' : ''}>Rebuildable Core</option>
+                  <option value="new_oem" ${item.condition_grade === 'new_oem' ? 'selected' : ''}>New OEM</option>
+                </select>
               </div>
             </div>
 
             <div class="grid-3">
+              <div class="form-group">
+                <label for="rw-brand">Brand</label>
+                <input type="text" id="rw-brand" class="input" value="${esc(item.brand || 'OEM')}" />
+              </div>
               <div class="form-group">
                 <label for="rw-oem">OEM Part # (MPN)</label>
                 <input type="text" id="rw-oem" class="input mono" value="${esc(item.oem_part_number)}" placeholder="Blank if unstamped" />
@@ -476,10 +485,6 @@
               <div class="form-group">
                 <label for="rw-hollander">Hollander / Interchange #</label>
                 <input type="text" id="rw-hollander" class="input mono" value="${esc(item.hollander_number || item.interchange_number)}" />
-              </div>
-              <div class="form-group">
-                <label for="rw-bin">Shop Bin / Yard Location</label>
-                <input type="text" id="rw-bin" class="input mono" value="${esc(item.bin_location)}" />
               </div>
             </div>
 
@@ -504,16 +509,16 @@
 
             <div class="grid-4">
               <div class="form-group">
-                <label for="rw-price">Part Price ($)</label>
-                <input type="number" step="0.01" id="rw-price" class="input mono" value="${Number(item.price_we_pull || 0)}" />
+                <label for="rw-price">Part Price ($) *</label>
+                <input type="number" step="0.01" min="0.01" id="rw-price" class="input mono" value="${Number(item.price_we_pull || 0)}" oninput="window.recalcRwBayInstall()" />
               </div>
               <div class="form-group">
-                <label for="rw-install">Bay Install ($)</label>
-                <input type="number" step="0.01" id="rw-install" class="input mono" value="${Number(item.price_pull_install || 0)}" />
+                <label for="rw-labor">Book Labor Hrs *</label>
+                <input type="number" step="0.25" min="0.25" id="rw-labor" class="input mono" value="${Number(item.labor_hours || item.install_labor_hours || 0)}" oninput="window.recalcRwBayInstall()" />
               </div>
               <div class="form-group">
-                <label for="rw-labor">Labor Hrs</label>
-                <input type="number" step="0.25" id="rw-labor" class="input mono" value="${Number(item.install_labor_hours || 1.5)}" />
+                <label for="rw-install">Bay Install Total ($ @ $174.99/hr)</label>
+                <input type="number" step="0.01" id="rw-install" class="input mono" value="${Number(item.bay_install_total || item.price_pull_install || 0).toFixed(2)}" readonly style="background:var(--bg-subtle);font-weight:800;" />
               </div>
               <div class="form-group">
                 <label for="rw-qty">Qty</label>
@@ -523,6 +528,10 @@
 
             <div class="grid-4">
               <div class="form-group">
+                <label for="rw-bin">Shop Bin / Yard Location</label>
+                <input type="text" id="rw-bin" class="input mono" value="${esc(item.bin_location)}" />
+              </div>
+              <div class="form-group">
                 <label for="rw-weight">Weight (lb)</label>
                 <input type="number" step="0.1" id="rw-weight" class="input mono" value="${Number(item.weight_lbs || 0)}" />
               </div>
@@ -531,12 +540,11 @@
                 <input type="number" id="rw-len" class="input mono" value="${Number(item.length_in || 0)}" />
               </div>
               <div class="form-group">
-                <label for="rw-wid">W (in)</label>
-                <input type="number" id="rw-wid" class="input mono" value="${Number(item.width_in || 0)}" />
-              </div>
-              <div class="form-group">
-                <label for="rw-hgt">H (in)</label>
-                <input type="number" id="rw-hgt" class="input mono" value="${Number(item.height_in || 0)}" />
+                <label for="rw-wid">W × H (in)</label>
+                <div style="display:flex;gap:0.25rem;">
+                  <input type="number" id="rw-wid" class="input mono" value="${Number(item.width_in || 0)}" title="Width (in)" />
+                  <input type="number" id="rw-hgt" class="input mono" value="${Number(item.height_in || 0)}" title="Height (in)" />
+                </div>
               </div>
             </div>
 
@@ -560,12 +568,17 @@
             </div>
 
             <div class="form-group">
-              <label for="rw-desc">Description</label>
+              <label for="rw-bay-disclaimer">Item-Specific Bay Installation Quote &amp; Condition Disclaimer (Embedded on Shopify/Google/Meta/Crosslist/CL; Auto-Stripped on eBay US)</label>
+              <textarea id="rw-bay-disclaimer" class="textarea" rows="3">${esc(item.bay_install_disclaimer || '')}</textarea>
+            </div>
+
+            <div class="form-group">
+              <label for="rw-desc">Universal Description</label>
               <textarea id="rw-desc" class="textarea" rows="3">${esc(item.description)}</textarea>
             </div>
 
             <div class="form-group">
-              <label for="rw-defect">Defect Disclosure / Inspection Note</label>
+              <label for="rw-defect">Defect Disclosure / Condition Inspection Note</label>
               <input type="text" id="rw-defect" class="input" value="${esc(item.defect_disclosure)}" />
             </div>
 
@@ -849,13 +862,54 @@
     rwState.syncShopifyOnSave = Boolean(checked);
   };
 
+  window.recalcRwBayInstall = function () {
+    const price = Number(document.getElementById('rw-price')?.value || 0);
+    const hrs = Number(document.getElementById('rw-labor')?.value || 0);
+    const instEl = document.getElementById('rw-install');
+    if (instEl) {
+      const total = price + hrs * 174.99;
+      instEl.value = Number.isFinite(total) ? total.toFixed(2) : '0.00';
+    }
+  };
+
+  window.runRwBackfillPricingLabor = async function () {
+    const btn = document.getElementById('btn-rw-backfill-pl');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Backfilling Pricing & Book Labor...'; }
+    try {
+      const res = await apiJson('/api/review-workspace/backfill-pricing-labor', {
+        method: 'POST',
+        body: JSON.stringify({ dry_run: false, sync_shopify: true, push_all_to_shopify: false })
+      });
+      toast(`✓ Backfilled ${res.updated_count}/${res.total_active_scanned} active SKUs (${res.core_items_count} cores) with item-specific market pricing, book labor & bay disclaimers!`, 'ok');
+      const cur = rwState.items[rwState.currentIndex]?.sku || null;
+      await loadReviewWorkspace(cur);
+    } catch (err) {
+      toast(`Backfill failed: ${err.message}`, 'err');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '💰 Backfill All SKUs Pricing & Labor'; }
+    }
+  };
+
   window.saveRwCurrentItem = async function (reviewStatus, advanceNext = true) {
     const item = rwState.items[rwState.currentIndex];
     if (!item) return;
+    const partPrice = Number(document.getElementById('rw-price')?.value || 0);
+    const laborHours = Number(document.getElementById('rw-labor')?.value || 0);
+    if (reviewStatus === 'approved') {
+      if (!Number.isFinite(partPrice) || partPrice <= 0) {
+        toast('Approval Blocked: Enter a verified item-specific Part Price (> $0) first.', 'err');
+        return;
+      }
+      if (!Number.isFinite(laborHours) || laborHours <= 0) {
+        toast('Approval Blocked: Enter verified item-specific Book Labor Hours (> 0) first.', 'err');
+        return;
+      }
+    }
     const payload = {
       title: document.getElementById('rw-title')?.value,
       category: document.getElementById('rw-category')?.value,
       condition: document.getElementById('rw-condition')?.value,
+      condition_grade: document.getElementById('rw-condition-grade')?.value,
       brand: document.getElementById('rw-brand')?.value,
       oem_part_number: document.getElementById('rw-oem')?.value,
       hollander_number: document.getElementById('rw-hollander')?.value,
@@ -864,9 +918,11 @@
       fitment_make: document.getElementById('rw-make')?.value,
       fitment_model: document.getElementById('rw-model')?.value,
       fitment_engine: document.getElementById('rw-engine')?.value,
-      price_we_pull: Number(document.getElementById('rw-price')?.value || 0),
-      price_pull_install: Number(document.getElementById('rw-install')?.value || 0),
-      install_labor_hours: Number(document.getElementById('rw-labor')?.value || 1.5),
+      price_we_pull: partPrice,
+      install_labor_hours: laborHours,
+      labor_hours: laborHours,
+      bay_install_disclaimer: document.getElementById('rw-bay-disclaimer')?.value || '',
+      pricing_labor_verified: partPrice > 0 && laborHours > 0,
       quantity: Number(document.getElementById('rw-qty')?.value ?? 1),
       weight_lbs: Number(document.getElementById('rw-weight')?.value || 0),
       length_in: Number(document.getElementById('rw-len')?.value || 0),

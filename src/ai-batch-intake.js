@@ -42,8 +42,16 @@ const {
   deriveSmartGroupKey,
   checkSoldOrderAndSrsBlocklist
 } = require('./dedupe');
+const { ensureStockPhotoDisclosure } = require('./stock-reference-photo');
+const {
+  SHOP_LABOR_RATE_STANDARD,
+  computeItemSpecificBookLabor,
+  computeItemSpecificMarketPricing,
+  buildItemSpecificBayInstallDisclaimer,
+  ensureBayInstallDisclaimerInDescription
+} = require('./item-pricing-labor-engine');
 
-const SHOP_LABOR_RATE_LOCKED = 174.99;
+const SHOP_LABOR_RATE_LOCKED = SHOP_LABOR_RATE_STANDARD;
 
 /* ==================== 1. IMAGE / VIDEO / ZIP MAGIC-BYTE VALIDATION ==================== */
 function detectBinaryFormat(buf, filenameHint = '') {
@@ -1185,15 +1193,21 @@ Return ONLY valid JSON with these exact keys:
   "part_name": "Exact specific OEM part component name (e.g., Front Left Driver Side Headlight Assembly, Alternator Assembly, Engine Control Module ECM/PCM) — NEVER write generic 'Auto Part' or 'Car Part'",
   "placement_on_vehicle": "Front Left (Driver Side) / Front Right (Passenger Side) / Rear / Engine Bay / Interior / Drivetrain / etc.",
   "oem_part_number": "Exact stamped or sticker OEM part number visibly readable in the photo(s), or empty string if none visible — NEVER invent or fabricate a part number",
-  "condition": "Used" | "Tested Used OEM" | "Reconditioned",
+  "condition": "Used" | "Tested Used OEM" | "Rebuildable Core",
+  "condition_grade": "used_tested_oem" | "core_rebuildable" | "new_oem",
   "condition_notes": "Unique, specific physical inspection note describing ONLY what is visually observable in these exact photos (tabs, connector pins, lens clarity, housing surface, paint color, wear/scuffs — NO phone numbers, addresses, URLs, or return policy text)",
   "estimated_weight_lbs": 12.0,
   "color": "Primary visual color (e.g. Black, Silver, White, Clear / Black, Metallic / Gray)",
   "material": "Primary material (e.g. Cast Aluminum, Forged Steel, Polycarbonate / ABS Plastic, OEM ABS)",
   "finish": "Surface finish (e.g. Painted / Gloss, Textured / Matte, Natural Cast, Machined, Clear OEM Lens)",
-  "suggested_price_usd": 125.00,
+  "suggested_price_usd": 0,
+  "install_labor_hours": 0,
+  "bay_install_disclaimer": "Item-specific, condition-edited certified bay installation disclaimer tailored to this exact Year/Make/Model/Engine/Part",
   "is_prohibited_safety_item": false
 }
+MANDATORY ITEM-SPECIFIC PRICING & BOOK LABOR RULES (ZERO HARDCODED DEFAULTS):
+- Research & return an item-specific, condition-specific suggested_price_usd (distinguishing rebuildable cores vs. tested working OEM parts — NEVER output a generic placeholder).
+- Return realistic Year/Make/Model/Engine/Part-specific Mitchell1/ALLDATA install_labor_hours (NEVER use a flat 1.5 hr or 12.0 hr default).
 MANDATORY ANTI-DUPLICATE PHOTO RULES:
 - Set "is_single_isolated_part": false and "photo_frame_type" to "multi_part_pile" (if multiple unrelated parts are pictured together), "wide_vehicle_overview" (if it shows an entire vehicle exterior/interior walkaround), "engine_bay_overview" (if it is a wide general under-hood overview rather than an isolated component), or "non_part_reference" (if VIN sticker, paper, U-Haul truck, or non-part).
 - Set "is_prohibited_safety_item": true ONLY if the photo shows a deployed/undeployed airbag, SRS module/sensor, clockspring, seat belt/pretensioner, or catalytic converter.`;
@@ -1253,6 +1267,23 @@ MANDATORY ANTI-DUPLICATE PHOTO RULES:
           const aiMpn = sanitizeVerifiedMpn(ai.oem_part_number || filenameMpn || '');
           const cleanAiMpn = isCounterfeitMpn(aiMpn) ? '' : aiMpn;
           if (aiPartName && aiPartName.length >= 3 && !/^(auto\s*part|car\s*part|oem\s*part|unknown)$/i.test(aiPartName)) {
+            const probe = {
+              title: `${session.year || ''} ${session.make || ''} ${session.model || ''} ${session.engine || ''} ${aiPartName}`.trim(),
+              part_name: aiPartName,
+              condition: String(ai.condition || 'Used').trim(),
+              condition_grade: String(ai.condition_grade || '').trim(),
+              defect_disclosure: String(ai.condition_notes || '').trim(),
+              fitment_years: String(session.year || ''),
+              fitment_make: session.make || '',
+              fitment_model: session.model || '',
+              fitment_engine: session.engine || '',
+              verified_vin: session.vin || '',
+              weight_lbs: Number(ai.estimated_weight_lbs || 0) || 0
+            };
+            const marketVal = computeItemSpecificMarketPricing(probe);
+            const laborVal = computeItemSpecificBookLabor(probe, SHOP_LABOR_RATE_LOCKED);
+            const aiPrice = Number(ai.suggested_price_usd || 0);
+            const aiHours = Number(ai.install_labor_hours || 0);
             return {
               ok: true,
               provider: `${attempt.model.replace(/[^a-z0-9]+/gi, '_')}_vision`,
@@ -1260,12 +1291,15 @@ MANDATORY ANTI-DUPLICATE PHOTO RULES:
               placement_on_vehicle: String(ai.placement_on_vehicle || extractPlacementFromHint(aiPartName) || 'Vehicle Specific').trim(),
               oem_part_number: cleanAiMpn,
               condition: String(ai.condition || 'Tested Used OEM').trim(),
+              condition_grade: String(ai.condition_grade || marketVal.condition_grade).trim(),
               condition_notes: stripOffPlatformViolations(String(ai.condition_notes || '').trim()),
               estimated_weight_lbs: Number(ai.estimated_weight_lbs || 0) || 0,
               color: String(ai.color || '').trim(),
               material: String(ai.material || '').trim(),
               finish: String(ai.finish || '').trim(),
-              suggested_price_usd: Math.max(25, Number(ai.suggested_price_usd || 115)),
+              suggested_price_usd: aiPrice > 0 ? Number(aiPrice.toFixed(2)) : marketVal.price,
+              install_labor_hours: aiHours > 0 ? aiHours : laborVal.hours,
+              bay_install_disclaimer: String(ai.bay_install_disclaimer || '').trim(),
               is_prohibited_safety_item: Boolean(ai.is_prohibited_safety_item)
             };
           }
@@ -1284,6 +1318,17 @@ MANDATORY ANTI-DUPLICATE PHOTO RULES:
     const fullPartName = placementPrefix && !matchedRule.name.toLowerCase().includes(placementPrefix.split(' ')[0].toLowerCase())
       ? `${placementPrefix} ${matchedRule.name}`
       : matchedRule.name;
+    const probe = {
+      title: `${session.year || ''} ${session.make || ''} ${session.model || ''} ${session.engine || ''} ${fullPartName}`.trim(),
+      part_name: fullPartName,
+      fitment_years: String(session.year || ''),
+      fitment_make: session.make || '',
+      fitment_model: session.model || '',
+      fitment_engine: session.engine || '',
+      verified_vin: session.vin || ''
+    };
+    const marketVal = computeItemSpecificMarketPricing(probe);
+    const laborVal = computeItemSpecificBookLabor(probe, SHOP_LABOR_RATE_LOCKED);
     return {
       ok: true,
       provider: 'smart_oem_batch_classifier',
@@ -1291,8 +1336,10 @@ MANDATORY ANTI-DUPLICATE PHOTO RULES:
       placement_on_vehicle: placementPrefix || matchedRule.placement,
       oem_part_number: filenameMpn,
       condition: 'Tested Used OEM',
+      condition_grade: marketVal.condition_grade,
       condition_notes: 'Pulled & inspected on-site from VIN-verified donor vehicle; connector pins, tabs & housing verified clean — see actual photos.',
-      suggested_price_usd: matchedRule.price,
+      suggested_price_usd: marketVal.price,
+      install_labor_hours: laborVal.hours,
       is_prohibited_safety_item: false
     };
   }
@@ -1317,9 +1364,17 @@ MANDATORY ANTI-DUPLICATE PHOTO RULES:
       .trim();
     if (cleanedPart.length >= 4 && /[A-Za-z]{3,}/.test(cleanedPart) && !/^(?:part|auto\s*part|car\s*part|trim|misc|unknown|front|rear|left|right)$/i.test(cleanedPart)) {
       const titleCased = cleanedPart.replace(/\b[a-z]/g, (c) => c.toUpperCase());
-      const estPrice = /roof\s*rack|driveshaft|pedal|cluster|fuse|console|cross\s*bar|differential|axle|bumper|door|hood|fender/i.test(titleCased)
-        ? 115
-        : (/horn|visor|switch|trim|bezel|kick\s*panel|weatherstrip|cover|manual|mirror|handle|latch/i.test(titleCased) ? 55 : 85);
+      const probe = {
+        title: `${session.year || ''} ${session.make || ''} ${session.model || ''} ${session.engine || ''} ${titleCased}`.trim(),
+        part_name: titleCased,
+        fitment_years: String(session.year || ''),
+        fitment_make: session.make || '',
+        fitment_model: session.model || '',
+        fitment_engine: session.engine || '',
+        verified_vin: session.vin || ''
+      };
+      const marketVal = computeItemSpecificMarketPricing(probe);
+      const laborVal = computeItemSpecificBookLabor(probe, SHOP_LABOR_RATE_LOCKED);
       return {
         ok: true,
         provider: 'descriptive_filename_extractor',
@@ -1327,8 +1382,10 @@ MANDATORY ANTI-DUPLICATE PHOTO RULES:
         placement_on_vehicle: extractPlacementFromHint(titleCased) || 'Vehicle Specific',
         oem_part_number: filenameMpn,
         condition: 'Tested Used OEM',
+        condition_grade: marketVal.condition_grade,
         condition_notes: 'Pulled & inspected on-site from VIN-verified donor vehicle; see actual shop photos.',
-        suggested_price_usd: estPrice,
+        suggested_price_usd: marketVal.price,
+        install_labor_hours: laborVal.hours,
         is_prohibited_safety_item: false
       };
     }
@@ -1674,10 +1731,42 @@ async function runAiMultiInputBatchIntake(payload = {}, staffUser = 'Shop Staff'
       vision_weight_lbs: ident.estimated_weight_lbs || 0
     });
 
-    const priceWePull = Number(Math.max(25, Number(ident.suggested_price_usd || 95)).toFixed(2));
-    const bookTime = resolveCategoryBookTimeLabor({ title: fullTitle, category: tax.partType }, laborRate);
-    const laborHours = Number(bookTime.hours || 0.75);
-    const pricePullInstall = Number((priceWePull + bookTime.labor_cost).toFixed(2));
+    const pricingProbe = {
+      sku,
+      title: fullTitle,
+      part_name: ident.part_name,
+      category: tax.partType,
+      condition: ident.condition || 'Used',
+      condition_grade: ident.condition_grade || '',
+      defect_disclosure: ident.condition_notes || '',
+      fitment_years: String(session.year),
+      fitment_make: session.make,
+      fitment_model: session.model,
+      fitment_engine: session.engine,
+      verified_vin: session.vin,
+      weight_lbs: dims.weight_lbs
+    };
+    const marketVal = computeItemSpecificMarketPricing(pricingProbe);
+    const bookTime = computeItemSpecificBookLabor(pricingProbe, laborRate);
+    const aiPrice = Number(ident.suggested_price_usd || 0);
+    const priceWePull = Number((aiPrice > 0 ? aiPrice : marketVal.price).toFixed(2));
+    const aiHours = Number(ident.install_labor_hours || 0);
+    const laborHours = aiHours > 0 ? aiHours : bookTime.hours;
+    const conditionGrade = ident.condition_grade || marketVal.condition_grade;
+    const bayInstallLabor = Number((laborHours * laborRate).toFixed(2));
+    const pricePullInstall = Number((priceWePull + bayInstallLabor).toFixed(2));
+    const bayInstallDisclaimer =
+      String(ident.bay_install_disclaimer || '').trim().length >= 30
+        ? String(ident.bay_install_disclaimer).trim()
+        : buildItemSpecificBayInstallDisclaimer(pricingProbe, {
+            condition_grade: conditionGrade,
+            part_price: priceWePull,
+            labor_hours: laborHours,
+            labor_rate: laborRate,
+            bay_install_labor: bayInstallLabor,
+            bay_install_total: pricePullInstall,
+            domain: bookTime.domain
+          });
     const shippingClass = dims.local_pickup_only
       ? 'local_pickup_only'
       : computeShippingClass(dims.weight_lbs, `${tax.partType} ${fullTitle}`, dims.length_in, dims.width_in, dims.height_in);
@@ -1699,6 +1788,7 @@ async function runAiMultiInputBatchIntake(payload = {}, staffUser = 'Shop Staff'
       title: fullTitle,
       category: tax.partType,
       condition: ident.condition || 'Used',
+      condition_grade: conditionGrade,
       brand: `${session.make} OEM`,
       oem_part_number: resolvedMpn,
       interchange_number: '',
@@ -1710,6 +1800,10 @@ async function runAiMultiInputBatchIntake(payload = {}, staffUser = 'Shop Staff'
       defect_disclosure: cleanDefectNote,
       price_we_pull: priceWePull,
       install_labor_hours: laborHours,
+      labor_rate: laborRate,
+      bay_install_labor: bayInstallLabor,
+      bay_install_total: pricePullInstall,
+      bay_install_disclaimer: bayInstallDisclaimer,
       weight_lbs: dims.weight_lbs,
       length_in: dims.length_in,
       width_in: dims.width_in,
@@ -1720,7 +1814,13 @@ async function runAiMultiInputBatchIntake(payload = {}, staffUser = 'Shop Staff'
       intake_source: 'vin_intake_pipeline'
     };
 
-    const description = buildRichStructuredDescription(candidate, settings);
+    const description = ensureStockPhotoDisclosure(
+      ensureBayInstallDisclaimerInDescription(
+        buildRichStructuredDescription(candidate, settings),
+        candidate,
+        { bay_install_disclaimer: bayInstallDisclaimer }
+      )
+    );
     const gate = validateInventoryItemForPublish({ ...candidate, description });
     if (!gate.valid) {
       skippedItems.push({
@@ -1737,7 +1837,8 @@ async function runAiMultiInputBatchIntake(payload = {}, staffUser = 'Shop Staff'
         fitment_years, fitment_make, fitment_model, fitment_engine, fitment_notes,
         description, defect_disclosure, bin_location, security_mark_code, security_mark_verified,
         photos_json, pull_status, allow_self_pull, price_self_pull, allow_we_pull, price_we_pull,
-        allow_pull_install, price_pull_install, install_labor_hours, quantity,
+        allow_pull_install, price_pull_install, install_labor_hours, labor_rate,
+        bay_install_labor, bay_install_total, bay_install_disclaimer, condition_grade, pricing_labor_verified, quantity,
         weight_lbs, length_in, width_in, height_in, shipping_class, handling_fee, handling_days,
         channels_json, status, verified_vin, intake_session_id, intake_source, created_at, updated_at
       ) VALUES (
@@ -1746,7 +1847,8 @@ async function runAiMultiInputBatchIntake(payload = {}, staffUser = 'Shop Staff'
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?, 1,
         ?, 'pulled_on_shelf', 0, 0, 1, ?,
-        ?, ?, ?, 1,
+        ?, ?, ?, ?,
+        ?, ?, ?, ?, 1, 1,
         ?, ?, ?, ?, ?, ?, ?,
         '{}', 'active', ?, ?, 'vin_intake_pipeline', ?, ?
       )
@@ -1756,7 +1858,8 @@ async function runAiMultiInputBatchIntake(payload = {}, staffUser = 'Shop Staff'
       String(session.year), session.make, session.model, session.engine, cleanNotes,
       description, candidate.defect_disclosure, binPrefix, secCode,
       JSON.stringify(savedPhotos), priceWePull,
-      laborHours > 0 ? 1 : 0, pricePullInstall, laborHours,
+      laborHours > 0 ? 1 : 0, pricePullInstall, laborHours, laborRate,
+      bayInstallLabor, pricePullInstall, bayInstallDisclaimer, conditionGrade,
       dims.weight_lbs, dims.length_in, dims.width_in, dims.height_in, shippingClass,
       Number(settings.handling_fee_default || 10), Number(settings.handling_days_default || 3),
       session.vin, session.session_code, now, now

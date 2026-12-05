@@ -17,6 +17,15 @@ const {
   insertStockPhotoAsPhoto2,
   isStockReferencePhotoUrl
 } = require('./stock-reference-photo');
+const {
+  SHOP_LABOR_RATE_STANDARD,
+  CANONICAL_ITEM_OVERRIDES,
+  detectConditionGrade,
+  resolveCanonicalPricingAndLabor,
+  buildItemSpecificBayInstallDisclaimer,
+  ensureBayInstallDisclaimerInDescription,
+  stripBayInstallBlocks
+} = require('./item-pricing-labor-engine');
 
 function hydrateInventoryItem(row) {
   if (!row) return null;
@@ -24,8 +33,24 @@ function hydrateInventoryItem(row) {
   let channels = {};
   try { photos = Array.isArray(row.photos) ? row.photos : JSON.parse(row.photos_json || '[]'); } catch (_) { photos = []; }
   try { channels = (typeof row.channels === 'object' && row.channels) ? row.channels : JSON.parse(row.channels_json || '{}'); } catch (_) { channels = {}; }
+  const laborHours = Number(row.install_labor_hours || 0);
+  const laborRate = Number(row.labor_rate || SHOP_LABOR_RATE_STANDARD) || SHOP_LABOR_RATE_STANDARD;
+  const partPrice = Number(row.price_we_pull || 0);
+  const bayLabor = Number(row.bay_install_labor || 0) > 0
+    ? Number(row.bay_install_labor)
+    : Number((laborHours * laborRate).toFixed(2));
+  const bayTotal = Number(row.bay_install_total || 0) > 0
+    ? Number(row.bay_install_total)
+    : (Number(row.price_pull_install || 0) > 0 ? Number(row.price_pull_install) : Number((partPrice + bayLabor).toFixed(2)));
   return {
     ...row,
+    labor_hours: laborHours,
+    labor_rate: laborRate,
+    bay_install_labor: bayLabor,
+    bay_install_total: bayTotal,
+    bay_install_disclaimer: String(row.bay_install_disclaimer || ''),
+    condition_grade: String(row.condition_grade || detectConditionGrade(row)),
+    pricing_labor_verified: Number(row.pricing_labor_verified || 0),
     photos: Array.isArray(photos) ? photos : [],
     channels: (typeof channels === 'object' && channels) ? channels : {}
   };
@@ -1009,6 +1034,9 @@ function verifyItemsAcrossAllFeeds(itemsList, settings, baseUrl = 'https://aldri
               const title = String(row.Title || row['*Title'] || '');
               const desc = String(row.Description || row['*Description'] || '');
               if (title.length > 80) errors.push(`eBay title exceeds 80 chars (${title.length})`);
+              if (/Optional\s+Certified\s+Bay\s+Installation|Certified\s+Shop\s+Bay\s+Installation\s+Estimate/i.test(desc)) {
+                errors.push('Bay installation service promo leaked into eBay US description');
+              }
               if (/https?:\/\/(?!i\.ebayimg|cdn\.shopify)/i.test(desc)) warnings.push('Check external URL in eBay description');
             }
           }
@@ -1076,12 +1104,24 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
   const settings = getSettings();
   const actor = String(body.reviewed_by || opts.actor || 'Chris Aldridge').trim();
   const now = new Date().toISOString();
+  const prevAudit = db.prepare('SELECT * FROM item_review_audits WHERE sku = ?').get(existingRow.sku);
+  const nextReviewStatus = VALID_REVIEW_STATUSES.has(body.review_status)
+    ? body.review_status
+    : (prevAudit?.review_status || 'approved');
+
+  const rawHoursInput = body.install_labor_hours !== undefined
+    ? body.install_labor_hours
+    : (body.labor_hours !== undefined ? body.labor_hours : undefined);
+  const rawPriceInput = body.price_we_pull !== undefined
+    ? body.price_we_pull
+    : (body.part_price !== undefined ? body.part_price : undefined);
 
   const candidate = {
     ...hydrateInventoryItem(existingRow),
     ...(body.title !== undefined ? { title: String(body.title).trim() } : {}),
     ...(body.category !== undefined ? { category: String(body.category).trim() } : {}),
     ...(body.condition !== undefined ? { condition: String(body.condition).trim() === 'New' ? 'New' : 'Used' } : {}),
+    ...(body.condition_grade !== undefined ? { condition_grade: String(body.condition_grade).trim() } : {}),
     ...(body.brand !== undefined ? { brand: String(body.brand).trim() } : {}),
     ...(body.oem_part_number !== undefined ? { oem_part_number: String(body.oem_part_number).trim() } : {}),
     ...(body.interchange_number !== undefined ? { interchange_number: String(body.interchange_number).trim() } : {}),
@@ -1095,9 +1135,9 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
     ...(body.description !== undefined ? { description: String(body.description) } : {}),
     ...(body.defect_disclosure !== undefined ? { defect_disclosure: String(body.defect_disclosure) } : {}),
     ...(body.bin_location !== undefined ? { bin_location: String(body.bin_location).trim() } : {}),
-    ...(body.price_we_pull !== undefined ? { price_we_pull: Number(body.price_we_pull) } : {}),
-    ...(body.price_pull_install !== undefined ? { price_pull_install: Number(body.price_pull_install) } : {}),
-    ...(body.install_labor_hours !== undefined ? { install_labor_hours: Number(body.install_labor_hours) } : {}),
+    ...(rawPriceInput !== undefined ? { price_we_pull: Number(rawPriceInput) } : {}),
+    ...(rawHoursInput !== undefined ? { install_labor_hours: Number(rawHoursInput), labor_hours: Number(rawHoursInput) } : {}),
+    ...(body.bay_install_disclaimer !== undefined ? { bay_install_disclaimer: String(body.bay_install_disclaimer).trim() } : {}),
     ...(body.weight_lbs !== undefined ? { weight_lbs: Number(body.weight_lbs) } : {}),
     ...(body.length_in !== undefined ? { length_in: Number(body.length_in) } : {}),
     ...(body.width_in !== undefined ? { width_in: Number(body.width_in) } : {}),
@@ -1106,6 +1146,67 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
     ...(body.quantity !== undefined ? { quantity: Math.max(0, Number(body.quantity)) } : {}),
     ...(body.status !== undefined ? { status: String(body.status) } : {})
   };
+
+  // v33.3 HARD APPROVAL GATE: Block live approval if part_price or labor_hours is missing, zero, or explicitly unverified!
+  const candidatePrice = Number(candidate.price_we_pull);
+  const candidateHours = Number(candidate.install_labor_hours);
+  const explicitlyUnverified = body.pricing_labor_verified === false || body.pricing_labor_verified === 0;
+  const isVerifiedAlready = Number(existingRow.pricing_labor_verified || 0) === 1;
+  const hasExplicitPositiveInputs =
+    (rawPriceInput !== undefined && Number(rawPriceInput) > 0) ||
+    (rawHoursInput !== undefined && Number(rawHoursInput) > 0);
+
+  if (nextReviewStatus === 'approved') {
+    if (!Number.isFinite(candidatePrice) || candidatePrice <= 0) {
+      const err = new Error('Approval Blocked: Item-specific market Part Price ($ > 0) is required before approving and pushing live.');
+      err.statusCode = 422;
+      throw err;
+    }
+    if (!Number.isFinite(candidateHours) || candidateHours <= 0) {
+      const err = new Error('Approval Blocked: Item-specific Book Labor Hours (> 0) are required before approving and pushing live (zero hardcoded defaults allowed).');
+      err.statusCode = 422;
+      throw err;
+    }
+    if (explicitlyUnverified || (!isVerifiedAlready && !hasExplicitPositiveInputs)) {
+      const err = new Error('Approval Blocked: Part price and book labor hours must be explicitly verified before live approval.');
+      err.statusCode = 422;
+      throw err;
+    }
+  }
+
+  // Recompute exact Bay Install math ($174.99/hr) and condition-edited disclaimer (ZERO 1.5 hr default!)
+  const laborRate = Number(body.labor_rate || settings.labor_rate_hourly || SHOP_LABOR_RATE_STANDARD) || SHOP_LABOR_RATE_STANDARD;
+  const safeHours = Number.isFinite(candidateHours) && candidateHours > 0 ? candidateHours : 0;
+  const safePrice = Number.isFinite(candidatePrice) && candidatePrice > 0 ? Number(candidatePrice.toFixed(2)) : 0;
+  candidate.condition_grade = candidate.condition_grade || detectConditionGrade(candidate);
+  candidate.labor_rate = Number(laborRate.toFixed(2));
+  candidate.install_labor_hours = safeHours;
+  candidate.labor_hours = safeHours;
+  candidate.bay_install_labor = Number((safeHours * candidate.labor_rate).toFixed(2));
+  candidate.bay_install_total = Number((safePrice + candidate.bay_install_labor).toFixed(2));
+  candidate.price_pull_install = candidate.bay_install_total;
+  candidate.pricing_labor_verified = !explicitlyUnverified && safePrice > 0 && safeHours > 0 ? 1 : 0;
+
+  if (!candidate.bay_install_disclaimer || candidate.bay_install_disclaimer.length < 25 || body.regenerate_disclaimer === true) {
+    if (safeHours > 0 && safePrice > 0) {
+      candidate.bay_install_disclaimer = buildItemSpecificBayInstallDisclaimer(candidate, {
+        condition_grade: candidate.condition_grade,
+        part_price: safePrice,
+        labor_hours: safeHours,
+        labor_rate: candidate.labor_rate,
+        bay_install_labor: candidate.bay_install_labor,
+        bay_install_total: candidate.bay_install_total,
+        forceRebuild: body.regenerate_disclaimer === true
+      });
+    }
+  }
+  if (candidate.bay_install_disclaimer) {
+    candidate.description = ensureStockPhotoDisclosure(
+      ensureBayInstallDisclaimerInDescription(candidate.description || '', candidate, {
+        bay_install_disclaimer: candidate.bay_install_disclaimer
+      })
+    );
+  }
 
   // Recompute shipping class if heavy threshold exceeded
   const heavyThreshold = Number(settings.freight_weight_threshold_lbs || 70);
@@ -1130,10 +1231,11 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
 
   // Compute human-readable diff between existingRow and finalItem
   const trackedFields = [
-    'title', 'category', 'condition', 'brand', 'oem_part_number', 'interchange_number',
+    'title', 'category', 'condition', 'condition_grade', 'brand', 'oem_part_number', 'interchange_number',
     'hollander_number', 'placement_on_vehicle', 'fitment_years', 'fitment_make',
     'fitment_model', 'fitment_engine', 'fitment_notes', 'description', 'defect_disclosure',
     'bin_location', 'price_we_pull', 'price_pull_install', 'install_labor_hours',
+    'labor_rate', 'bay_install_labor', 'bay_install_total', 'bay_install_disclaimer',
     'weight_lbs', 'length_in', 'width_in', 'height_in', 'shipping_class', 'quantity', 'status'
   ];
   const diffs = [];
@@ -1145,19 +1247,21 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
 
   db.prepare(`
     UPDATE inventory_items SET
-      title = ?, category = ?, condition = ?, condition_id = ?, brand = ?,
+      title = ?, category = ?, condition = ?, condition_id = ?, condition_grade = ?, brand = ?,
       oem_part_number = ?, interchange_number = ?, hollander_number = ?,
       placement_on_vehicle = ?, fitment_years = ?, fitment_make = ?, fitment_model = ?,
       fitment_engine = ?, fitment_notes = ?, description = ?, defect_disclosure = ?,
       bin_location = ?, price_we_pull = ?, price_pull_install = ?, install_labor_hours = ?,
-      weight_lbs = ?, length_in = ?, width_in = ?, height_in = ?, shipping_class = ?,
-      quantity = ?, status = ?, channels_json = ?, updated_at = ?
+      labor_rate = ?, bay_install_labor = ?, bay_install_total = ?, bay_install_disclaimer = ?,
+      pricing_labor_verified = ?, weight_lbs = ?, length_in = ?, width_in = ?, height_in = ?,
+      shipping_class = ?, quantity = ?, status = ?, channels_json = ?, updated_at = ?
     WHERE id = ?
   `).run(
     finalItem.title,
     finalItem.category,
     finalItem.condition || 'Used',
     finalItem.condition === 'New' ? 1000 : 3000,
+    finalItem.condition_grade || 'used_tested_oem',
     finalItem.brand || 'OEM',
     finalItem.oem_part_number || '',
     finalItem.interchange_number || '',
@@ -1172,8 +1276,13 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
     finalItem.defect_disclosure || '',
     finalItem.bin_location || '',
     Number(finalItem.price_we_pull || 0),
-    Number(finalItem.price_pull_install || 0),
-    Number(finalItem.install_labor_hours || 1.5),
+    Number(finalItem.bay_install_total || finalItem.price_pull_install || 0),
+    Number(finalItem.install_labor_hours || 0),
+    Number(finalItem.labor_rate || SHOP_LABOR_RATE_STANDARD),
+    Number(finalItem.bay_install_labor || 0),
+    Number(finalItem.bay_install_total || finalItem.price_pull_install || 0),
+    finalItem.bay_install_disclaimer || '',
+    Number(finalItem.pricing_labor_verified || 0),
     Number(finalItem.weight_lbs || 8),
     Number(finalItem.length_in || 14),
     Number(finalItem.width_in || 10),
@@ -1187,11 +1296,7 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
   );
 
   // Upsert review audit record with Root Cause tracking
-  const prevAudit = db.prepare('SELECT * FROM item_review_audits WHERE sku = ?').get(existingRow.sku);
   const prevLog = safeJsonParse(prevAudit?.change_log_json || '[]', []);
-  const nextReviewStatus = VALID_REVIEW_STATUSES.has(body.review_status)
-    ? body.review_status
-    : (prevAudit?.review_status || 'approved');
   const nextNotes = body.review_notes !== undefined
     ? String(body.review_notes)
     : (prevAudit?.review_notes || '');
@@ -1360,8 +1465,8 @@ async function propagateRulesAcrossCatalog(options = {}) {
         next.bin_location || '',
         next.placement_on_vehicle || '',
         Number(next.price_we_pull || 0),
-        Number(next.price_pull_install || 0),
-        Number(next.install_labor_hours || 1.5),
+        Number(next.bay_install_total || next.price_pull_install || 0),
+        Number(next.install_labor_hours || 0),
         Number(next.weight_lbs || 8),
         Number(next.length_in || 14),
         Number(next.width_in || 10),
@@ -1462,7 +1567,13 @@ function buildCanonicalRecord(rawItem, settings, baseUrl, auditMap, platformKey 
   const targetPlatform = platforms.find((p) => p.key === platformKey);
   const maxTitle = targetPlatform?.max_title_len || 255;
   const formattedTitle = String(ruledItem.title || '').slice(0, maxTitle).trim();
-  const safeDescription = ensureStockPhotoDisclosure(ruledItem.description || '');
+  const quote = resolveCanonicalPricingAndLabor(ruledItem, settings);
+  const isEbayChannel = platformKey === 'ebay_us';
+  const safeDescription = ensureStockPhotoDisclosure(
+    isEbayChannel
+      ? stripBayInstallBlocks(ruledItem.description || '')
+      : ensureBayInstallDisclaimerInDescription(ruledItem.description || '', ruledItem, quote)
+  );
 
   return {
     schema_version: 'aldridge_canonical_v1',
@@ -1474,6 +1585,7 @@ function buildCanonicalRecord(rawItem, settings, baseUrl, auditMap, platformKey 
     title_80_char: String(ruledItem.title || '').slice(0, 80).trim(),
     category: ruledItem.category,
     condition: ruledItem.condition || 'Used',
+    condition_grade: quote.condition_grade,
     condition_ebay_id: ruledItem.condition_id || 3000,
     brand: ruledItem.brand || 'OEM',
     oem_part_number: ruledItem.oem_part_number || '',
@@ -1488,9 +1600,15 @@ function buildCanonicalRecord(rawItem, settings, baseUrl, auditMap, platformKey 
     fitment_notes: ruledItem.fitment_notes || '',
     description: safeDescription,
     defect_disclosure: ruledItem.defect_disclosure || '',
-    price_usd: Number(ruledItem.price_we_pull || 0),
-    bay_install_turnkey_usd: Number(ruledItem.price_pull_install || 0),
-    install_labor_hours: Number(ruledItem.install_labor_hours || 1.5),
+    price_usd: quote.part_price,
+    labor_hours: quote.labor_hours,
+    install_labor_hours: quote.labor_hours,
+    labor_rate: quote.labor_rate,
+    bay_install_labor: quote.bay_install_labor,
+    bay_install_total: quote.bay_install_total,
+    bay_install_turnkey_usd: quote.bay_install_total,
+    bay_install_disclaimer: isEbayChannel ? '' : quote.bay_install_disclaimer,
+    pricing_labor_verified: Number(ruledItem.pricing_labor_verified || 0) === 1,
     weight_lbs: Number(ruledItem.weight_lbs || 0),
     weight_oz: Math.round(Number(ruledItem.weight_lbs || 0) * 16),
     length_in: Number(ruledItem.length_in || 0),
@@ -1539,9 +1657,9 @@ function generateUniversalCanonicalCsv(rawItems, settings, baseUrl, platformKey 
   const payload = generateUniversalCanonicalJson(rawItems, settings, baseUrl, platformKey);
   const headers = [
     'SKU', 'Status', 'Review_Status', 'Review_Notes', 'Qty', 'Title', 'Title_80_Char',
-    'Category', 'Condition', 'Brand', 'OEM_Part_Number', 'Hollander_Number', 'Interchange_Number',
+    'Category', 'Condition', 'Condition_Grade', 'Brand', 'OEM_Part_Number', 'Hollander_Number', 'Interchange_Number',
     'Verified_VIN', 'Fitment_Years', 'Fitment_Make', 'Fitment_Model', 'Fitment_Engine',
-    'Placement', 'Price_USD', 'Bay_Install_Turnkey_USD', 'Labor_Hours',
+    'Placement', 'Price_USD', 'Labor_Hours', 'Labor_Rate_USD', 'Bay_Install_Labor_USD', 'Bay_Install_Total_USD', 'Bay_Install_Disclaimer',
     'Weight_Lbs', 'Weight_Oz', 'Length_In', 'Width_In', 'Height_In',
     'Shipping_Class', 'Local_Pickup_Only', 'Handling_Fee_USD', 'Handling_Days',
     'Bin_Location', 'Security_Mark', 'Primary_Photo_URL', 'All_Clean_Photos',
@@ -1551,9 +1669,9 @@ function generateUniversalCanonicalCsv(rawItems, settings, baseUrl, platformKey 
   for (const r of payload.items) {
     lines.push([
       r.sku, r.status, r.review_status, r.review_notes, r.quantity, r.title, r.title_80_char,
-      r.category, r.condition, r.brand, r.oem_part_number, r.hollander_number, r.interchange_number,
+      r.category, r.condition, r.condition_grade, r.brand, r.oem_part_number, r.hollander_number, r.interchange_number,
       r.verified_vin, r.fitment_years, r.fitment_make, r.fitment_model, r.fitment_engine,
-      r.placement_on_vehicle, r.price_usd, r.bay_install_turnkey_usd, r.install_labor_hours,
+      r.placement_on_vehicle, r.price_usd, r.labor_hours, r.labor_rate, r.bay_install_labor, r.bay_install_total, r.bay_install_disclaimer,
       r.weight_lbs, r.weight_oz, r.length_in, r.width_in, r.height_in,
       r.shipping_class, r.local_pickup_only ? 'TRUE' : 'FALSE', r.handling_fee_usd, r.handling_days,
       r.bin_location, r.security_mark_code, r.clean_photos[0] || '', r.clean_photos.join(' | '),
@@ -2093,6 +2211,147 @@ async function batchAttachStockReferencePhotos(opts = {}) {
   };
 }
 
+/* ==================== v33.3 FULL-CATALOG ITEM-SPECIFIC PRICING, BOOK LABOR & BAY DISCLAIMER BACKFILL ==================== */
+async function backfillAllActiveSkusPricingAndLabor(opts = {}) {
+  const settings = getSettings();
+  const now = new Date().toISOString();
+  const actor = String(opts.actor || 'system_v33.3_backfill').trim();
+  const dryRun = opts.dryRun === true;
+  const syncShopify = opts.syncShopify === true && !dryRun;
+  const pushAllToShopify = opts.pushAllToShopify === true;
+
+  const activeRows = db.prepare("SELECT * FROM inventory_items WHERE status = 'active' ORDER BY price_we_pull DESC, id ASC").all();
+  let updatedCount = 0;
+  let coreItemsCount = 0;
+  const overrideUpdatedSkus = [];
+  const sampleUpdated = [];
+  const shopifyPushes = [];
+
+  const updateStmt = db.prepare(`
+    UPDATE inventory_items SET
+      title = ?,
+      condition = ?,
+      condition_grade = ?,
+      defect_disclosure = ?,
+      description = ?,
+      price_we_pull = ?,
+      price_pull_install = ?,
+      install_labor_hours = ?,
+      labor_rate = ?,
+      bay_install_labor = ?,
+      bay_install_total = ?,
+      bay_install_disclaimer = ?,
+      pricing_labor_verified = 1,
+      updated_at = ?
+    WHERE id = ?
+  `);
+
+  for (const row of activeRows) {
+    const skuUpper = String(row.sku || '').trim().toUpperCase();
+    const override = CANONICAL_ITEM_OVERRIDES[skuUpper] || null;
+    const quote = resolveCanonicalPricingAndLabor(row, settings);
+    const nextTitle = override?.title || row.title;
+    const nextCondition = override?.condition || row.condition || 'Used';
+    const nextDefect = override?.defect_disclosure || row.defect_disclosure || '';
+    const nextDesc = ensureStockPhotoDisclosure(
+      ensureBayInstallDisclaimerInDescription(row.description || '', { ...row, title: nextTitle }, quote)
+    );
+
+    if (quote.is_core) coreItemsCount++;
+
+    const changed =
+      nextTitle !== String(row.title || '') ||
+      nextCondition !== String(row.condition || '') ||
+      quote.condition_grade !== String(row.condition_grade || '') ||
+      nextDefect !== String(row.defect_disclosure || '') ||
+      nextDesc !== String(row.description || '') ||
+      Number(quote.part_price) !== Number(row.price_we_pull || 0) ||
+      Number(quote.labor_hours) !== Number(row.install_labor_hours || 0) ||
+      Number(quote.labor_rate) !== Number(row.labor_rate || 0) ||
+      Number(quote.bay_install_labor) !== Number(row.bay_install_labor || 0) ||
+      Number(quote.bay_install_total) !== Number(row.bay_install_total || 0) ||
+      quote.bay_install_disclaimer !== String(row.bay_install_disclaimer || '') ||
+      Number(row.pricing_labor_verified || 0) !== 1;
+
+    if (changed) {
+      updatedCount++;
+      if (override) overrideUpdatedSkus.push(row.sku);
+      if (sampleUpdated.length < 25) {
+        sampleUpdated.push({
+          sku: row.sku,
+          title: nextTitle,
+          condition_grade: quote.condition_grade,
+          part_price: quote.part_price,
+          labor_hours: quote.labor_hours,
+          bay_install_labor: quote.bay_install_labor,
+          bay_install_total: quote.bay_install_total,
+          is_override: Boolean(override)
+        });
+      }
+      if (!dryRun) {
+        updateStmt.run(
+          nextTitle,
+          nextCondition,
+          quote.condition_grade,
+          nextDefect,
+          nextDesc,
+          quote.part_price,
+          quote.bay_install_total,
+          quote.labor_hours,
+          quote.labor_rate,
+          quote.bay_install_labor,
+          quote.bay_install_total,
+          quote.bay_install_disclaimer,
+          now,
+          row.id
+        );
+      }
+    }
+  }
+
+  if (!dryRun && updatedCount > 0 && global.__aldridgeCrosslistZipCache && typeof global.__aldridgeCrosslistZipCache.clear === 'function') {
+    global.__aldridgeCrosslistZipCache.clear();
+  }
+
+  if (syncShopify && typeof opts.pushSingleItemFn === 'function') {
+    const skusToPush = pushAllToShopify
+      ? activeRows.map((r) => r.sku)
+      : [...new Set([...overrideUpdatedSkus, ...Object.keys(CANONICAL_ITEM_OVERRIDES)])];
+    for (const sku of skusToPush) {
+      try {
+        const freshRow = db.prepare("SELECT * FROM inventory_items WHERE UPPER(sku) = ? AND status = 'active'").get(sku.toUpperCase());
+        if (!freshRow) continue;
+        const pRes = await opts.pushSingleItemFn(hydrateInventoryItem(freshRow), settings, opts.uploadsDir);
+        shopifyPushes.push({ sku: freshRow.sku, pushed: Boolean(pRes?.pushed), shopify_product_id: pRes?.shopify_product_id || freshRow.shopify_product_id || '' });
+      } catch (err) {
+        shopifyPushes.push({ sku, pushed: false, error: err.message });
+      }
+    }
+  }
+
+  if (!dryRun) {
+    logSync(
+      'outbound',
+      'v33.3_pricing_labor_backfill',
+      'backfill_all_active_skus',
+      'ALL',
+      'success',
+      `v33.3 Backfill (${actor}): scanned=${activeRows.length}, updated=${updatedCount}, core_items=${coreItemsCount}, overrides=${overrideUpdatedSkus.join(',') || 'none'}, shopify_pushed=${shopifyPushes.filter((p) => p.pushed).length}.`
+    );
+  }
+
+  return {
+    ok: true,
+    dry_run: dryRun,
+    total_active_scanned: activeRows.length,
+    updated_count: updatedCount,
+    core_items_count: coreItemsCount,
+    override_skus_updated: overrideUpdatedSkus,
+    shopify_pushes: shopifyPushes,
+    sample_updated: sampleUpdated
+  };
+}
+
 module.exports = {
   ROOT_CAUSE_CATEGORIES,
   DEFAULT_PLATFORM_REGISTRY,
@@ -2114,6 +2373,7 @@ module.exports = {
   mergeDuplicateEnginesAndPurgeOverviews,
   attachStockReferencePhotoToItem,
   batchAttachStockReferencePhotos,
+  backfillAllActiveSkusPricingAndLabor,
   generateUniversalCanonicalJson,
   generateUniversalCanonicalCsv,
   generateReviewAuditCsv

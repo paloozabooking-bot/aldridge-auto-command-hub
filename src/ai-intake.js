@@ -15,6 +15,14 @@ const {
 const { isCounterfeitMpn } = require('./audit-sanitizer');
 const { applyGlobalRulesToItem, getIntakePolicyInstructionsBlock } = require('./review-workspace');
 const { ensureStockPhotoDisclosure } = require('./stock-reference-photo');
+const {
+  SHOP_LABOR_RATE_STANDARD,
+  detectConditionGrade,
+  computeItemSpecificBookLabor,
+  computeItemSpecificMarketPricing,
+  buildItemSpecificBayInstallDisclaimer,
+  ensureBayInstallDisclaimerInDescription
+} = require('./item-pricing-labor-engine');
 
 const MODEL_YEAR_MAP = {
   A: 2010, B: 2011, C: 2012, D: 2013, E: 2014, F: 2015, G: 2016, H: 2017,
@@ -332,9 +340,14 @@ async function analyzePartIntake({
 MANDATORY PHOTO QUALITY & ANTI-DUPLICATE GATE:
 - Photo 1 MUST depict ONE single isolated OEM part/assembly (never a pile of multiple unrelated parts, never a wide vehicle exterior walkaround, never a general full engine-bay overview shot).
 - Set "is_single_isolated_part": false and "photo_frame_type" to "multi_part_pile", "wide_vehicle_overview", "engine_bay_overview", or "non_part_reference" with a clear "photo_rejection_reason" if the image is NOT a single isolated sellable part.
+MANDATORY ITEM-SPECIFIC PRICING & BOOK LABOR RULES (ZERO GENERIC DEFAULTS):
+- Research & determine condition_grade ("used_tested_oem" | "core_rebuildable" | "new_oem") — distinguish rebuildable cores/non-running assemblies from tested working OEM parts.
+- Compute suggested_price_usd tailored specifically to this exact Year/Make/Model/Engine/Part and condition_grade (NEVER output a generic placeholder price).
+- Compute install_labor_hours using realistic Mitchell1/ALLDATA book time specifically for this exact Year/Make/Model/Engine/Part (e.g., 2010 Tundra 5.7L engine R&R = 20.0 hrs; NEVER use a flat 1.5 hr or 12.0 hr default!).
+- Provide an item-specific, condition-edited bay_install_disclaimer noting any rebuild/core/ancillary/programming/fluid/alignment requirements specific to this part.
 Donor Vehicle context: ${donor ? `${donor.year} ${donor.make} ${donor.model} ${donor.engine} (${donor.mileage} mi)` : 'Identify exact Year range, Make, Model, and Engine from OEM part number or part geometry'}.
 Technician notes: ${technicianHint || 'None'}. Stamped number hint: ${detectedOem || 'Read any visible stamped/sticker OEM part number, or return empty string if none is visible (NEVER invent numbers)'}.${standingDirectives}
-Return ONLY valid JSON with keys: is_single_isolated_part (boolean), photo_frame_type ("single_isolated_part"|"multi_part_pile"|"wide_vehicle_overview"|"engine_bay_overview"|"non_part_reference"), photo_rejection_reason (string), part_name, category, oem_part_number, interchange_number, fitment_years, fitment_make, fitment_model, fitment_engine, placement_on_vehicle, weight_lbs (number, packaged shipping weight), length_in (number), width_in (number), height_in (number), suggested_price_usd (number, fair market Used OEM price), install_labor_hours (number), condition_notes, fitment_notes.`;
+Return ONLY valid JSON with keys: is_single_isolated_part (boolean), photo_frame_type ("single_isolated_part"|"multi_part_pile"|"wide_vehicle_overview"|"engine_bay_overview"|"non_part_reference"), photo_rejection_reason (string), part_name, category, condition_grade ("used_tested_oem"|"core_rebuildable"|"new_oem"), oem_part_number, interchange_number, fitment_years, fitment_make, fitment_model, fitment_engine, placement_on_vehicle, weight_lbs (number, packaged shipping weight), length_in (number), width_in (number), height_in (number), suggested_price_usd (number, item-specific market & condition price), install_labor_hours (number, exact Y/M/M/Engine/Part book labor hours), bay_install_disclaimer (string), condition_notes, fitment_notes.`;
 
       const resp = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(settings.gemini_api_key)}`,
@@ -373,13 +386,30 @@ Return ONLY valid JSON with keys: is_single_isolated_part (boolean), photo_frame
   let profile = PART_CATALOG_PROFILES.find((p) => p.match.some((kw) => combinedText.includes(kw)));
   if (!profile) {
     profile = {
-      name: technicianHint ? technicianHint.trim().replace(/\b\w/g, (c) => c.toUpperCase()) : 'Tested OEM Automotive Assembly',
+      name: technicianHint ? technicianHint.trim().replace(/\b\w/g, (c) => c.toUpperCase()) : 'OEM Automotive Assembly',
       category: 'OEM Auto Parts & Assemblies',
       placement: 'Vehicle Assembly',
       weight_lbs: 11.0, length_in: 14, width_in: 10, height_in: 8,
-      base_price: 135, labor_hours: 1.5, hollander_prefix: '599'
+      base_price: 0, labor_hours: 0, hollander_prefix: '599'
     };
   }
+
+  // Compute item-specific market/condition price & exact Y/M/M/Engine/Part book labor (ZERO flat defaults)
+  const probeItem = {
+    title: `${donor?.year || ''} ${donor?.make || ''} ${donor?.model || ''} ${donor?.engine || ''} ${profile.name}`.trim(),
+    part_name: profile.name,
+    category: profile.category,
+    condition,
+    fitment_years: donor ? String(donor.year) : '',
+    fitment_make: donor?.make || '',
+    fitment_model: donor?.model || '',
+    fitment_engine: donor?.engine || '',
+    verified_vin: donor?.vin || '',
+    weight_lbs: profile.weight_lbs,
+    description: technicianHint
+  };
+  const marketEst = computeItemSpecificMarketPricing(probeItem);
+  const laborEst = computeItemSpecificBookLabor(probeItem, Number(settings.labor_rate_hourly || SHOP_LABOR_RATE_STANDARD));
 
   // Audit Rule: NEVER fabricate synthetic OEM part numbers when no real stamped number is read
   const oemCode = detectedOem || '';
@@ -389,6 +419,7 @@ Return ONLY valid JSON with keys: is_single_isolated_part (boolean), photo_frame
     ai: {
       part_name: profile.name,
       category: profile.category,
+      condition_grade: marketEst.condition_grade,
       oem_part_number: oemCode,
       interchange_number: hollander,
       hollander_number: hollander,
@@ -397,8 +428,8 @@ Return ONLY valid JSON with keys: is_single_isolated_part (boolean), photo_frame
       length_in: profile.length_in,
       width_in: profile.width_in,
       height_in: profile.height_in,
-      suggested_price_usd: profile.base_price,
-      install_labor_hours: profile.labor_hours,
+      suggested_price_usd: marketEst.price,
+      install_labor_hours: laborEst.hours,
       condition_notes: 'Connector pins, mounting tabs & housing inspected clean; see intake photos.',
       fitment_notes: 'Match MPN & photos prior to ordering (Returns Not Accepted for remorse/fitment); message us your valid 17-digit VIN to verify fitment.'
     },
@@ -444,16 +475,65 @@ function buildStructuredIntakeProposal({ ai, donor, pullStatus, condition, setti
   const weightLbs = Number(ai.weight_lbs || 10);
   const shippingClass = computeShippingClass(weightLbs, ai.category, ai.length_in, ai.width_in, ai.height_in);
 
-  const priceWePull = Math.round(Number(ai.suggested_price_usd || 145));
-  const laborHours = Number(ai.install_labor_hours || 1.5);
-  const hourlyRate = Number(settings.labor_rate_hourly || 174.99);
-  const pricePullInstall = Number((priceWePull + laborHours * hourlyRate).toFixed(2));
+  const hourlyRate = Number(settings.labor_rate_hourly || SHOP_LABOR_RATE_STANDARD) || SHOP_LABOR_RATE_STANDARD;
+  const pricingProbe = {
+    sku,
+    title: title80,
+    part_name: ai.part_name,
+    category: ai.category,
+    condition: normalizedCondition,
+    condition_grade: ai.condition_grade || '',
+    defect_disclosure: ai.condition_notes || '',
+    fitment_years: yearRange,
+    fitment_make: fitMake,
+    fitment_model: fitModel,
+    fitment_engine: fitEngine,
+    verified_vin: donor?.vin || '',
+    weight_lbs: weightLbs
+  };
+  const marketPricing = computeItemSpecificMarketPricing(pricingProbe);
+  const bookLabor = computeItemSpecificBookLabor(pricingProbe, hourlyRate);
+  const conditionGrade = ai.condition_grade || detectConditionGrade(pricingProbe);
+
+  const aiPrice = Number(ai.suggested_price_usd || 0);
+  const priceWePull = Number((aiPrice > 0 ? aiPrice : marketPricing.price).toFixed(2));
+  const aiHours = Number(ai.install_labor_hours || 0);
+  const laborHours = aiHours > 0 ? aiHours : bookLabor.hours;
+
+  if (priceWePull <= 0 || laborHours <= 0) {
+    const err = new Error('Item-specific market price and book labor hours are required (zero defaults prohibited).');
+    err.statusCode = 422;
+    throw err;
+  }
+
+  const bayInstallLabor = Number((laborHours * hourlyRate).toFixed(2));
+  const pricePullInstall = Number((priceWePull + bayInstallLabor).toFixed(2));
+  const bayInstallDisclaimer =
+    String(ai.bay_install_disclaimer || '').trim().length >= 30
+      ? String(ai.bay_install_disclaimer).trim()
+      : buildItemSpecificBayInstallDisclaimer(pricingProbe, {
+          condition_grade: conditionGrade,
+          part_price: priceWePull,
+          labor_hours: laborHours,
+          labor_rate: hourlyRate,
+          bay_install_labor: bayInstallLabor,
+          bay_install_total: pricePullInstall,
+          domain: bookLabor.domain
+        });
 
   const mileageNote = donor && donor.mileage ? ` Pulled from a ${donor.mileage.toLocaleString()}-mile ${donor.year} ${donor.make} ${donor.model} (${donor.engine}).` : '';
   const mpnLabel = cleanOem ? `MPN #${cleanOem}` : 'Match Photos / Connectors';
   const shipSummary = shippingClass === 'local_pickup_only'
     ? 'Local Pickup Only in University Place, WA 98467 (70+ lb / oversized / hazmat assembly).'
     : 'Ships Calculated Parcel + $10.00 handling buffer, or Free Counter Pickup in University Place, WA 98467.';
+
+  const baseDesc = ensureStockPhotoDisclosure(
+    ensureBayInstallDisclaimerInDescription(
+      `Inspected ${conditionGrade === 'core_rebuildable' ? 'Rebuildable OEM Core' : normalizedCondition} ${ai.part_name} (${mpnLabel}, 1-of-1 Single Unit).${mileageNote} ${shipSummary} Returns Not Accepted for remorse/fitment (Defect-Only).`,
+      pricingProbe,
+      { bay_install_disclaimer: bayInstallDisclaimer }
+    )
+  );
 
   const { resolvePartTaxonomyAndMetafields } = require('./taxonomy');
   const baseProposal = {
@@ -462,6 +542,7 @@ function buildStructuredIntakeProposal({ ai, donor, pullStatus, condition, setti
     title: title80,
     category: ai.category,
     condition: normalizedCondition,
+    condition_grade: conditionGrade,
     condition_id: normalizedCondition === 'New' ? 1000 : 3000,
     brand: donor ? `${donor.make}` : (fitMake || 'OEM'),
     oem_part_number: cleanOem,
@@ -475,7 +556,7 @@ function buildStructuredIntakeProposal({ ai, donor, pullStatus, condition, setti
     fitment_model: fitModel,
     fitment_engine: fitEngine,
     fitment_notes: ai.fitment_notes,
-    description: ensureStockPhotoDisclosure(`Inspected ${normalizedCondition} ${ai.part_name} (${mpnLabel}, 1-of-1 Single Unit).${mileageNote} ${shipSummary} Optional Certified Shop Installation in University Place, WA 98467: $${pricePullInstall.toFixed(2)} turnkey installed. Returns Not Accepted for remorse/fitment (Defect-Only).`),
+    description: baseDesc,
     defect_disclosure: ai.condition_notes,
     bin_location: shippingClass === 'local_pickup_only' ? 'LOCAL-PICKUP-98467' : 'RACK-A1-BIN-01',
     security_mark_code: securityMark,
@@ -487,6 +568,12 @@ function buildStructuredIntakeProposal({ ai, donor, pullStatus, condition, setti
     allow_pull_install: 1,
     price_pull_install: pricePullInstall,
     install_labor_hours: laborHours,
+    labor_hours: laborHours,
+    labor_rate: hourlyRate,
+    bay_install_labor: bayInstallLabor,
+    bay_install_total: pricePullInstall,
+    bay_install_disclaimer: bayInstallDisclaimer,
+    pricing_labor_verified: 1,
     quantity: 1,
     weight_lbs: weightLbs,
     length_in: Number(ai.length_in || 14),
