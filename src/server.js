@@ -100,6 +100,8 @@ const {
   getIntakePolicyInstructionsBlock,
   getReviewWorkspaceQueue,
   saveManualItemReview,
+  hardcodeFixIntoPipeline,
+  runMultiPlatformValidationGate,
   propagateRulesAcrossCatalog,
   generateUniversalCanonicalJson,
   generateUniversalCanonicalCsv,
@@ -812,7 +814,7 @@ const server = http.createServer(async (req, res) => {
         shopify_target: cfg.shopify_domain || 'aldridgesales.myshopify.com',
         ebay_target: `${cfg.ebay_seller_id || 'AABCAS'} (ebay.com US)`,
         shop_labor_rate_hourly: Number(cfg.shop_labor_rate || 174.99),
-        sw_version: 'v33.0',
+        sw_version: 'v33.1',
         top200_deployment_endpoint: '/api/deployment/top200',
         top200_deployment_kit_zip: '/api/exports/top200-deployment-kit.zip',
         crosslist_cleanup_script: '/crosslist-cleanup.user.js',
@@ -1262,13 +1264,14 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    /* ==================== v33.0 ITEM-BY-ITEM MANUAL REVIEW, GLOBAL CHANGE RULES & PLATFORM REGISTRY ==================== */
+    /* ==================== v33.1 ITEM-BY-ITEM MANUAL REVIEW, GLOBAL CHANGE RULES, HARD-CODE FIX & 20-50 VALIDATION GATE ==================== */
     if (method === 'GET' && pathname === '/api/review-workspace/queue') {
       const data = getReviewWorkspaceQueue({
         review_status: urlObj.searchParams.get('review_status') || 'all',
         tier: urlObj.searchParams.get('tier') || 'all',
         shipping_class: urlObj.searchParams.get('shipping_class') || 'all',
         vehicle: urlObj.searchParams.get('vehicle') || 'all',
+        sort: urlObj.searchParams.get('sort') || 'price_desc',
         search: urlObj.searchParams.get('search') || ''
       });
       sendJson(res, 200, {
@@ -1287,11 +1290,43 @@ const server = http.createServer(async (req, res) => {
         const result = await saveManualItemReview(skuOrId, body, {
           actor: body.reviewed_by || 'Chris Aldridge',
           pushSingleItemFn: pushSingleItemToShopify,
-          uploadsDir: UPLOADS_DIR
+          uploadsDir: UPLOADS_DIR,
+          baseUrl
         });
         sendJson(res, 200, result);
       } catch (err) {
         sendJson(res, err.statusCode || 400, { ok: false, error: err.message || 'Failed to save manual review.' });
+      }
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/review-workspace/hardcode-fix') {
+      try {
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const result = await hardcodeFixIntoPipeline(body, {
+          actor: body.created_by || 'Chris Aldridge',
+          pushSingleItemFn: pushSingleItemToShopify,
+          uploadsDir: UPLOADS_DIR
+        });
+        sendJson(res, 201, result);
+      } catch (err) {
+        sendJson(res, err.statusCode || 400, { ok: false, error: err.message || 'Failed to hard-code fix into pipeline.' });
+      }
+      return;
+    }
+
+    if ((method === 'GET' || method === 'POST') && pathname === '/api/review-workspace/validation-gate') {
+      try {
+        const body = method === 'POST' ? JSON.parse((await readRawBody(req)) || '{}') : {};
+        const report = await runMultiPlatformValidationGate({
+          limit: body.limit || urlObj.searchParams.get('limit') || 50,
+          min_target: body.min_target || urlObj.searchParams.get('min_target') || 20,
+          include_preview: body.include_preview !== false,
+          baseUrl
+        });
+        sendJson(res, 200, report);
+      } catch (err) {
+        sendJson(res, err.statusCode || 500, { ok: false, error: err.message || 'Validation gate run failed.' });
       }
       return;
     }
