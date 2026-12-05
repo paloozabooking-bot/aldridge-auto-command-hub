@@ -106,11 +106,17 @@ const {
   mergeDuplicateEnginesAndPurgeOverviews,
   attachStockReferencePhotoToItem,
   batchAttachStockReferencePhotos,
+  backfillAllActiveSkusPricingAndLabor,
   generateUniversalCanonicalJson,
   generateUniversalCanonicalCsv,
   generateReviewAuditCsv
 } = require('./review-workspace');
 const { ensureStockPhotoDisclosure } = require('./stock-reference-photo');
+const {
+  SHOP_LABOR_RATE_STANDARD,
+  resolveCanonicalPricingAndLabor,
+  ensureBayInstallDisclaimerInDescription
+} = require('./item-pricing-labor-engine');
 const { renderExecutiveBusinessPlanHtml } = require('./business-plan');
 const {
   MEMBERSHIP_TIERS,
@@ -388,18 +394,24 @@ function hydrateInventoryItem(row, donorMap = null) {
   const cleanPhotos = allPhotos.filter((p) => p && !isQrCardUrl(p));
   const qrFileName = `${safeSku}.qr.png`;
   const tax = resolvePartTaxonomyAndMetafields(row);
-  const laborRate = Number(getSettings()?.labor_rate_hourly || 174.99);
-  const bookTime = resolveCategoryBookTimeLabor({ title: row.title, category: row.category || tax.partType }, laborRate);
-  const partPrice = Number(row.price_we_pull || 0);
-  const computedPullInstall = Number((partPrice + bookTime.labor_cost).toFixed(2));
+  const cfgNow = getSettings();
+  const quote = resolveCanonicalPricingAndLabor(row, cfgNow);
+  const bookTime = resolveCategoryBookTimeLabor(row, quote.labor_rate);
   return {
     ...row,
-    install_labor_hours: bookTime.hours,
+    condition_grade: quote.condition_grade,
+    install_labor_hours: quote.labor_hours,
+    labor_hours: quote.labor_hours,
+    labor_rate: quote.labor_rate,
+    bay_install_labor: quote.bay_install_labor,
+    bay_install_total: quote.bay_install_total,
+    bay_install_disclaimer: quote.bay_install_disclaimer,
+    pricing_labor_verified: Number(row.pricing_labor_verified || 0),
     install_labor_range: bookTime.range,
-    install_labor_cost: bookTime.labor_cost,
-    install_labor_label: bookTime.label,
+    install_labor_cost: quote.bay_install_labor,
+    install_labor_label: `Est. ${quote.labor_hours} book hrs @ $${quote.labor_rate.toFixed(2)}/hr ($${quote.bay_install_labor.toFixed(2)} labor)`,
     install_is_major_drivetrain: bookTime.is_major_drivetrain,
-    price_pull_install: computedPullInstall,
+    price_pull_install: quote.bay_install_total,
     photos: cleanPhotos,
     qr_card_url: `/uploads/${qrFileName}`,
     qr_card_ready: fs.existsSync(path.join(UPLOADS_DIR, qrFileName)),
@@ -818,7 +830,7 @@ const server = http.createServer(async (req, res) => {
         shopify_target: cfg.shopify_domain || 'aldridgesales.myshopify.com',
         ebay_target: `${cfg.ebay_seller_id || 'AABCAS'} (ebay.com US)`,
         shop_labor_rate_hourly: Number(cfg.shop_labor_rate || 174.99),
-        sw_version: 'v33.2',
+        sw_version: 'v33.3',
         top200_deployment_endpoint: '/api/deployment/top200',
         top200_deployment_kit_zip: '/api/exports/top200-deployment-kit.zip',
         crosslist_cleanup_script: '/crosslist-cleanup.user.js',
@@ -899,8 +911,9 @@ const server = http.createServer(async (req, res) => {
           cl_title: clTitle,
           price: Number(i.price_we_pull || 0),
           price_int: priceInt,
-          install_price: Number(i.price_pull_install || i.price_we_pull || 0),
-          install_labor_hours: Number(i.install_labor_hours || 0.75),
+          install_price: Number(i.bay_install_total || i.price_pull_install || i.price_we_pull || 0),
+          install_labor_hours: Number(i.labor_hours || i.install_labor_hours || 0),
+          bay_install_disclaimer: String(i.bay_install_disclaimer || ''),
           condition: condNorm,
           condition_raw: i.condition || 'Used',
           brand: tax.brand || i.brand || 'OEM',
@@ -1392,6 +1405,24 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (method === 'POST' && pathname === '/api/review-workspace/backfill-pricing-labor') {
+      try {
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const result = await backfillAllActiveSkusPricingAndLabor({
+          dryRun: Boolean(body.dry_run),
+          syncShopify: body.sync_shopify !== false,
+          pushAllToShopify: Boolean(body.push_all_to_shopify),
+          actor: body.actor || 'Chris Aldridge',
+          pushSingleItemFn: pushSingleItemToShopify,
+          uploadsDir: UPLOADS_DIR
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, err.statusCode || 500, { ok: false, error: err.message || 'Pricing & book labor backfill failed.' });
+      }
+      return;
+    }
+
     if (method === 'GET' && pathname === '/api/review-workspace/export.csv') {
       res.writeHead(200, {
         'Content-Type': 'text/csv; charset=utf-8',
@@ -1565,28 +1596,34 @@ const server = http.createServer(async (req, res) => {
 
       const r = db.prepare(`
         INSERT INTO inventory_items (
-          sku, title, category, condition, condition_id, brand, oem_part_number,
+          sku, title, category, condition, condition_id, condition_grade, brand, oem_part_number,
           interchange_number, hollander_number, placement_on_vehicle, donor_vehicle_id,
           fitment_years, fitment_make, fitment_model, fitment_engine, fitment_notes,
           description, defect_disclosure, bin_location, security_mark_code, security_mark_verified,
           security_mark_photo, photos_json, pull_status, allow_self_pull, price_self_pull,
           allow_we_pull, price_we_pull, allow_pull_install, price_pull_install, install_labor_hours,
+          labor_rate, bay_install_labor, bay_install_total, bay_install_disclaimer, pricing_labor_verified,
           cost_basis, quantity, weight_lbs, length_in, width_in, height_in, shipping_class,
           handling_fee, handling_days, channels_json, status, verified_vin, intake_session_id,
           intake_source, created_at, updated_at
         ) VALUES (
-          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1,
-          '', ?, 'pulled_shelved', 0, 0, 1, ?, 1, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, 'vin_intake_pipeline', ?, ?
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1,
+          '', ?, 'pulled_shelved', 0, 0, 1, ?, 1, ?, ?, ?, ?, ?, ?, 1, 0, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, 'vin_intake_pipeline', ?, ?
         )
       `).run(
-        sku, proposal.title, proposal.category, proposal.condition, proposal.condition_id,
+        sku, proposal.title, proposal.category, proposal.condition, proposal.condition_id, proposal.condition_grade || 'used_tested_oem',
         proposal.brand, proposal.oem_part_number || '', proposal.interchange_number || '', proposal.hollander_number || '',
         proposal.placement_on_vehicle || '', proposal.donor_vehicle_id || vinSession.donor_vehicle_id || null,
         proposal.fitment_years || '', proposal.fitment_make || '', proposal.fitment_model || '', proposal.fitment_engine || '', proposal.fitment_notes || '',
         ensureStockPhotoDisclosure(proposal.description || ''), proposal.defect_disclosure || 'Inspected & verified.', proposal.bin_location,
         secCode, JSON.stringify(savedPhotos),
         Number(proposal.price_we_pull || 0),
-        Number(proposal.price_pull_install || 0), Number(proposal.install_labor_hours || 1.5),
+        Number(proposal.bay_install_total || proposal.price_pull_install || 0),
+        Number(proposal.install_labor_hours || 0),
+        Number(proposal.labor_rate || SHOP_LABOR_RATE_STANDARD),
+        Number(proposal.bay_install_labor || 0),
+        Number(proposal.bay_install_total || proposal.price_pull_install || 0),
+        proposal.bay_install_disclaimer || '',
         Number(proposal.weight_lbs || 10), Number(proposal.length_in || 14), Number(proposal.width_in || 10), Number(proposal.height_in || 8),
         proposal.shipping_class, Number(settings.handling_fee_default ?? 10), Number(settings.handling_days_default ?? 3),
         JSON.stringify(channels), vinSession.vin, vinSession.session_code, now, now
@@ -1835,15 +1872,42 @@ const server = http.createServer(async (req, res) => {
         const condId = condStr === 'New' ? 1000 : 3000;
         const rawMpn = String(b.oem_part_number || '').trim();
         const cleanOem = (!rawMpn || /^does\s+not\s+apply$/i.test(rawMpn) || isCounterfeitMpn(rawMpn)) ? '' : rawMpn;
-        const pricePart = Number(b.price_we_pull || 0);
-        const laborHours = Number(b.install_labor_hours || 1.5);
-        const priceInstallInfo = Number(b.price_pull_install || Number((pricePart + laborHours * Number(settings.labor_rate_hourly || 174.99)).toFixed(2)));
         const cleanTitle = String(b.title || '').trim();
         const cleanCategory = String(b.category || '').trim();
+        const postQuote = resolveCanonicalPricingAndLabor(
+          {
+            sku,
+            title: cleanTitle,
+            category: cleanCategory,
+            condition: condStr,
+            condition_grade: b.condition_grade || '',
+            defect_disclosure: b.defect_disclosure || '',
+            fitment_years: b.fitment_years || String(lockedSession.year || ''),
+            fitment_make: b.fitment_make || lockedSession.make || '',
+            fitment_model: b.fitment_model || lockedSession.model || '',
+            fitment_engine: b.fitment_engine || lockedSession.engine || '',
+            verified_vin: lockedSession.vin,
+            weight_lbs: weightLbs,
+            price_we_pull: Number(b.price_we_pull || 0),
+            install_labor_hours: Number(b.install_labor_hours || b.labor_hours || 0),
+            bay_install_disclaimer: String(b.bay_install_disclaimer || '').trim(),
+            pricing_labor_verified: Number(b.install_labor_hours || b.labor_hours || 0) > 0 ? 1 : 0
+          },
+          settings
+        );
+        const pricePart = postQuote.part_price;
+        const laborHours = postQuote.labor_hours;
+        const priceInstallInfo = postQuote.bay_install_total;
 
         // 5. PERMANENT ANTI-PLACEHOLDER VALIDATION GATE: Force incomplete/placeholder SKUs into pending_verification
         const safePostFitNotes = stripDriveUrlsFromPublicText(b.fitment_notes || '');
-        const safeDesc = ensureStockPhotoDisclosure(stripDriveUrlsFromPublicText(b.description || ''));
+        const safeDesc = ensureStockPhotoDisclosure(
+          ensureBayInstallDisclaimerInDescription(
+            stripDriveUrlsFromPublicText(b.description || ''),
+            { sku, title: cleanTitle },
+            postQuote
+          )
+        );
         const pubGate = validateInventoryItemForPublish({
           title: cleanTitle,
           category: cleanCategory,
@@ -1866,21 +1930,22 @@ const server = http.createServer(async (req, res) => {
 
         const r = db.prepare(`
           INSERT INTO inventory_items (
-            sku, title, category, condition, condition_id, brand, oem_part_number,
+            sku, title, category, condition, condition_id, condition_grade, brand, oem_part_number,
             interchange_number, hollander_number, placement_on_vehicle, donor_vehicle_id,
             fitment_years, fitment_make, fitment_model, fitment_engine, fitment_notes,
             description, defect_disclosure, bin_location, security_mark_code, security_mark_verified,
             security_mark_photo, photos_json, pull_status, allow_self_pull, price_self_pull,
             allow_we_pull, price_we_pull, allow_pull_install, price_pull_install, install_labor_hours,
+            labor_rate, bay_install_labor, bay_install_total, bay_install_disclaimer, pricing_labor_verified,
             cost_basis, quantity, weight_lbs, length_in, width_in, height_in, shipping_class,
             handling_fee, handling_days, channels_json, status, verified_vin, intake_session_id,
             intake_source, created_at, updated_at
           ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, 'pulled_shelved', 0, 0, 1, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'vin_intake_pipeline', ?, ?
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, 'pulled_shelved', 0, 0, 1, ?, 1, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'vin_intake_pipeline', ?, ?
           )
         `).run(
-          sku, cleanTitle, cleanCategory, condStr, condId,
+          sku, cleanTitle, cleanCategory, condStr, condId, postQuote.condition_grade,
           b.brand || 'OEM', cleanOem, b.interchange_number || '', b.hollander_number || '',
           b.placement_on_vehicle || '', b.donor_vehicle_id ? Number(b.donor_vehicle_id) : (lockedSession.donor_vehicle_id || null),
           b.fitment_years || String(lockedSession.year || ''), b.fitment_make || lockedSession.make || '', b.fitment_model || lockedSession.model || '', b.fitment_engine || lockedSession.engine || '', finalFitmentNotes,
@@ -1889,6 +1954,7 @@ const server = http.createServer(async (req, res) => {
           JSON.stringify(photos),
           pricePart,
           priceInstallInfo, laborHours,
+          postQuote.labor_rate, postQuote.bay_install_labor, priceInstallInfo, postQuote.bay_install_disclaimer,
           Number(b.cost_basis || 0), initialQty,
           weightLbs, lengthIn, widthIn, heightIn, shippingClass,
           Number(b.handling_fee ?? settings.handling_fee_default ?? 10),
@@ -1912,7 +1978,7 @@ const server = http.createServer(async (req, res) => {
           `).run(
             ri.title, ri.category, ri.condition || 'Used', ri.brand || 'OEM', ri.fitment_notes || '',
             ri.description || '', ri.defect_disclosure || '', ri.bin_location || '', ri.placement_on_vehicle || '',
-            Number(ri.price_we_pull || 0), Number(ri.price_pull_install || 0), Number(ri.install_labor_hours || 1.5),
+            Number(ri.price_we_pull || 0), Number(ri.bay_install_total || ri.price_pull_install || 0), Number(ri.install_labor_hours || 0),
             Number(ri.weight_lbs || 8), Number(ri.length_in || 14), Number(ri.width_in || 10), Number(ri.height_in || 8),
             ri.shipping_class || 'parcel_calculated', Number(ri.handling_fee ?? settings.handling_fee_default ?? 10),
             Number(ri.handling_days ?? settings.handling_days_default ?? 3),
@@ -3279,7 +3345,7 @@ const server = http.createServer(async (req, res) => {
               `).run(
                 ri.title, ri.category, ri.condition || 'Used', ri.brand || 'OEM', ri.fitment_notes || '',
                 ri.description || '', ri.defect_disclosure || '', ri.bin_location || '', ri.placement_on_vehicle || '',
-                Number(ri.price_we_pull || 0), Number(ri.price_pull_install || 0), Number(ri.install_labor_hours || 1.5),
+                Number(ri.price_we_pull || 0), Number(ri.bay_install_total || ri.price_pull_install || 0), Number(ri.install_labor_hours || 0),
                 Number(ri.weight_lbs || 8), Number(ri.length_in || 14), Number(ri.width_in || 10), Number(ri.height_in || 8),
                 ri.shipping_class || 'parcel_calculated', Number(ri.handling_fee ?? cfgNow.handling_fee_default ?? 10),
                 Number(ri.handling_days ?? cfgNow.handling_days_default ?? 3),
@@ -4984,6 +5050,24 @@ async function autoSyncKeepItemsOnStartup() {
       );
     } catch (cleanErr) {
       console.error('[Startup v33.2 Cleanup Error]', cleanErr.message || cleanErr);
+    }
+
+    // 4c. v33.3 FULL-CATALOG BACKFILL: Re-compute item-specific market/condition pricing, exact Y/M/M/Engine/Part book labor,
+    // bay install totals, and condition-edited installation disclaimers across all active SKUs (including Item #1 EA9E Core override -> live Shopify!)
+    try {
+      const bf = await backfillAllActiveSkusPricingAndLabor({
+        dryRun: false,
+        syncShopify: true,
+        pushAllToShopify: false,
+        actor: 'startup_v33.3_backfill',
+        pushSingleItemFn: pushSingleItemToShopify,
+        uploadsDir: UPLOADS_DIR
+      });
+      console.log(
+        `[Startup v33.3 Backfill] scanned=${bf.total_active_scanned} | updated=${bf.updated_count} | cores=${bf.core_items_count} | overrides=${bf.override_skus_updated.join(',') || 'none'} | shopify_pushed=${bf.shopify_pushes.filter((p) => p.pushed).length}`
+      );
+    } catch (bfErr) {
+      console.error('[Startup v33.3 Backfill Error]', bfErr.message || bfErr);
     }
 
     // 5. Push any newly verified VIN-intake SKUs that have not synced to Shopify yet

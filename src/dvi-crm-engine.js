@@ -513,7 +513,9 @@ function findMatchingInventoryParts({ query = '', year = 0, make = '', model = '
         option_a_used_oem_price: optionAPrice,
         option_b_new_order_price: optionBPrice,
         savings_amount: Number((optionBPrice - optionAPrice).toFixed(2)),
-        install_labor_hours: Number(row.install_labor_hours || 1.0),
+        install_labor_hours: Number(row.install_labor_hours || 0) > 0
+          ? Number(row.install_labor_hours)
+          : require('./item-pricing-labor-engine').computeItemSpecificBookLabor(row).hours,
         primary_photo: cleanPhotos[0],
         photos: cleanPhotos,
         match_score: score,

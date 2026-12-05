@@ -80,7 +80,13 @@ db.exec(`
     price_we_pull REAL NOT NULL DEFAULT 0,
     allow_pull_install INTEGER DEFAULT 1,
     price_pull_install REAL DEFAULT 0,
-    install_labor_hours REAL DEFAULT 1.5,
+    install_labor_hours REAL DEFAULT 0,
+    labor_rate REAL DEFAULT 174.99,
+    bay_install_labor REAL DEFAULT 0,
+    bay_install_total REAL DEFAULT 0,
+    bay_install_disclaimer TEXT DEFAULT '',
+    condition_grade TEXT DEFAULT 'used_tested_oem',
+    pricing_labor_verified INTEGER DEFAULT 0,
     cost_basis REAL DEFAULT 0,
     quantity INTEGER NOT NULL DEFAULT 1,
     reserved_qty INTEGER NOT NULL DEFAULT 0,
@@ -714,6 +720,12 @@ ensureColumnExists('work_orders', 'shop_supply_fee', 'REAL DEFAULT 0');
 ensureColumnExists('work_orders', 'tax_amount', 'REAL DEFAULT 0');
 ensureColumnExists('work_orders', 'deposit_paid', 'REAL DEFAULT 0');
 ensureColumnExists('work_orders', 'amount_paid', 'REAL DEFAULT 0');
+ensureColumnExists('inventory_items', 'labor_rate', 'REAL DEFAULT 174.99');
+ensureColumnExists('inventory_items', 'bay_install_labor', 'REAL DEFAULT 0');
+ensureColumnExists('inventory_items', 'bay_install_total', 'REAL DEFAULT 0');
+ensureColumnExists('inventory_items', 'bay_install_disclaimer', "TEXT DEFAULT ''");
+ensureColumnExists('inventory_items', 'condition_grade', "TEXT DEFAULT 'used_tested_oem'");
+ensureColumnExists('inventory_items', 'pricing_labor_verified', 'INTEGER DEFAULT 0');
 
 // Backfill phone_normalized for existing CRM customers to prevent future duplicates
 (() => {
