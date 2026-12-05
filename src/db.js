@@ -743,8 +743,8 @@ const DEFAULT_SETTINGS = {
   zip: '98467',
   country: 'US',
   tax_rate: 0.101,
-  hours_weekday: 'Mon–Fri: 12:00 PM – 7:00 PM (U-Haul: 12 PM – 6 PM)',
-  hours_weekend: 'Sat: 12:00 PM – 6:00 PM • Sun: 1:00 PM – 4:00 PM (U-Haul Sat–Sun: 2–5 PM + 24hr Return)',
+  hours_weekday: 'Mon–Fri: 12:00 PM – 6:00 PM',
+  hours_weekend: 'Sat–Sun: 2:00 PM – 5:00 PM (24hr U-Haul Return)',
   logo_url: '/assets/aldridge-crest.jpg?v=11',
   theme_preset: 'pnw_navy_orange',
   labor_rate_hourly: 174.99,
@@ -969,12 +969,20 @@ function getSettings() {
   const lockedLaborRate = (!savedLabor || savedLabor === 135 || savedLabor === 125)
     ? 174.99
     : savedLabor;
+  const mergedHoursWeekday = (!saved.hours_weekday || /12:00 PM\s*[–-]\s*7:00 PM/i.test(saved.hours_weekday))
+    ? DEFAULT_SETTINGS.hours_weekday
+    : saved.hours_weekday;
+  const mergedHoursWeekend = (!saved.hours_weekend || /Sun:\s*1:00 PM/i.test(saved.hours_weekend))
+    ? DEFAULT_SETTINGS.hours_weekend
+    : saved.hours_weekend;
   return applyEnvOverrides({
     ...DEFAULT_SETTINGS,
     ...saved,
     email: mergedEmail,
     google_listing_name: mergedListingName,
     logo_url: mergedLogo,
+    hours_weekday: mergedHoursWeekday,
+    hours_weekend: mergedHoursWeekend,
     labor_rate_hourly: lockedLaborRate,
     blank_mpn_fallback: '',
     single_variant_only: true,

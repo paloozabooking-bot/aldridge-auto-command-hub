@@ -400,8 +400,8 @@ function renderCraigslistDescription(item, settings, baseUrl = '') {
   const street = settings?.street_address || '5115 66th St W, Bldg B';
   const cityStateZip = `University Place, ${settings?.state || 'WA'} ${settings?.zip || '98467'}`;
   const phone = settings?.phone || '(253) 245-4206';
-  const weekdayHrs = settings?.hours_weekday || 'Mon–Fri: 12:00 PM – 7:00 PM';
-  const weekendHrs = settings?.hours_weekend || 'Sat: 12:00 PM – 6:00 PM • Sun: 1:00 PM – 4:00 PM';
+  const weekdayHrs = settings?.hours_weekday || 'Mon–Fri: 12:00 PM – 6:00 PM';
+  const weekendHrs = settings?.hours_weekend || 'Sat–Sun: 2:00 PM – 5:00 PM';
   const directUrl = `${pwaUrl}/?sku=${encodeURIComponent(item.sku || '')}`;
 
   const lines = [
