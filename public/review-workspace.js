@@ -184,13 +184,15 @@
       <div class="surface-card" style="margin-bottom:1.1rem;border-left:4px solid #2563eb;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:0.8rem;">
           <div>
-            <div class="eyebrow-label" style="color:#2563eb;">HIGHEST-PRICE FIRST • IMMEDIATE LIVE SHOPIFY + 16-FEED PUSH • ROOT-CAUSE HARD-CODING • 20–50 VALIDATION GATE</div>
-            <h3 style="margin:0.15rem 0 0.3rem;">Item-by-Item Manual Review &amp; Global Workflow Propagation Studio (v33.1)</h3>
+            <div class="eyebrow-label" style="color:#2563eb;">HIGHEST-PRICE FIRST • IMMEDIATE LIVE SHOPIFY + 16-FEED PUSH • PHOTO 2 STOCK REF • STRICT VIN &amp; SINGLE-PART GATE</div>
+            <h3 style="margin:0.15rem 0 0.3rem;">Item-by-Item Manual Review &amp; Global Workflow Propagation Studio (v33.2)</h3>
             <p style="margin:0;font-size:0.82rem;color:var(--text-secondary);">
-              Sorted <strong>Highest Price → Lowest Price</strong> (Top 200 Active default). Every Save/Approve pushes live to Shopify and verifies all 16-platform feeds immediately. Lock any root cause straight into Intake, Gemini Vision &amp; Exports in 1 click.
+              Sorted <strong>Highest Price → Lowest Price</strong> (Top 200 Active default). Photo 1 is always our actual physical part; Photo 2 stamps a verified Stock Reference illustration with Universal Photo 2 Disclosure across all 16 platforms.
             </p>
           </div>
           <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-rw-purge-overviews" onclick="window.runRwPurgeOverviews()">🧹 Merge Dup Engine &amp; Purge Overviews</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-rw-batch-photo2" onclick="window.runRwBatchStockPhoto2()">🖼 Batch Stamp Photo 2 (Top 25)</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="window.refreshReviewWorkspace()">🔄 Refresh Queue</button>
             <a href="/api/review-workspace/export.csv" download="aldridge-manual-review-audit-report.csv" class="btn btn-outline btn-sm">⬇ Review Report CSV</a>
             <a href="/api/review-workspace/export.json" download="aldridge-manual-review-backup.json" class="btn btn-dark btn-sm">⬇ Full Backup JSON</a>
@@ -375,17 +377,31 @@
               ${activePhoto
                 ? `<img src="${esc(activePhoto)}" alt="${esc(item.title)}" style="max-width:100%;max-height:360px;object-fit:contain;" />`
                 : `<div style="color:#94a3b8;padding:2rem;text-align:center;">No clean part photo attached yet</div>`}
+              <div style="position:absolute;top:8px;left:8px;background:${/\.ref2\.(jpe?g|png)(\?|$)/i.test(activePhoto) ? 'rgba(217,119,6,0.94)' : 'rgba(22,163,74,0.92)'};color:#fff;font-size:0.71rem;font-weight:800;padding:0.2rem 0.55rem;border-radius:4px;">
+                ${/\.ref2\.(jpe?g|png)(\?|$)/i.test(activePhoto) ? 'PHOTO 2 — STOCK / REFERENCE ILLUSTRATION' : `PHOTO ${rwState.selectedPhotoIdx + 1} — ACTUAL PHYSICAL PART`}
+              </div>
               <div style="position:absolute;bottom:8px;right:8px;background:rgba(15,23,42,0.82);color:#fff;font-size:0.72rem;padding:0.2rem 0.5rem;border-radius:4px;">
                 ${photos.length} clean photo(s) • Security: ${esc(item.security_mark_code || 'N/A')}
               </div>
             </div>
 
-            ${photos.length > 1 ? `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
               <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
-                ${photos.map((u, idx) => `
-                  <img src="${esc(u)}" onclick="window.selectRwPhoto(${idx})" style="width:62px;height:62px;object-fit:cover;border-radius:6px;cursor:pointer;border:2px solid ${idx === rwState.selectedPhotoIdx ? '#2563eb' : 'transparent'};" />
-                `).join('')}
-              </div>` : ''}
+                ${photos.map((u, idx) => {
+                  const isRef2 = /\.ref2\.(jpe?g|png)(\?|$)/i.test(String(u));
+                  return `
+                    <div onclick="window.selectRwPhoto(${idx})" style="position:relative;cursor:pointer;">
+                      <img src="${esc(u)}" style="width:62px;height:62px;object-fit:cover;border-radius:6px;border:2px solid ${idx === rwState.selectedPhotoIdx ? '#2563eb' : (isRef2 ? '#d97706' : 'transparent')};" />
+                      <span style="position:absolute;bottom:2px;left:2px;right:2px;text-align:center;font-size:0.58rem;font-weight:800;border-radius:3px;padding:1px 2px;background:${isRef2 ? 'rgba(217,119,6,0.92)' : 'rgba(15,23,42,0.82)'};color:#fff;">
+                        ${isRef2 ? 'P2 REF' : (idx === 0 ? 'P1 REAL' : `P${idx + 1}`)}
+                      </span>
+                    </div>`;
+                }).join('')}
+              </div>
+              <button type="button" class="btn ${item.has_stock_photo_2 ? 'btn-outline' : 'btn-primary'} btn-sm" id="btn-rw-attach-photo2" onclick="window.attachRwStockPhoto2()">
+                ${item.has_stock_photo_2 ? '✓ Photo 2 Stamped — Refresh Stock Ref' : '🖼 Fetch & Stamp Photo 2 (Stock Ref)'}
+              </button>
+            </div>
 
             <div style="padding:0.75rem;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-light);font-size:0.78rem;">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.45rem;">
@@ -1094,6 +1110,65 @@
       await loadReviewWorkspace();
     } catch (err) {
       toast(err.message, 'err');
+    }
+  };
+
+  window.attachRwStockPhoto2 = async function () {
+    const item = rwState.items[rwState.currentIndex];
+    if (!item) return;
+    const btn = document.getElementById('btn-rw-attach-photo2');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Fetching & Stamping Photo 2...'; }
+    try {
+      const res = await apiJson(`/api/review-workspace/item/${encodeURIComponent(item.sku)}/attach-stock-photo`, {
+        method: 'POST',
+        body: JSON.stringify({ sync_shopify: rwState.syncShopifyOnSave })
+      });
+      rwState.lastLiveSyncReport = { sku: item.sku, ...(res.live_sync_report || {}) };
+      toast(`✓ Stamped Photo 2 (${res.photo_2_stock_reference?.source || 'reference'}) attached to ${item.sku} — Photo 1 untouched!`, 'ok');
+      await loadReviewWorkspace(item.sku);
+      rwState.selectedPhotoIdx = 1;
+      renderWorkspace();
+    } catch (err) {
+      toast(`Photo 2 failed: ${err.message}`, 'err');
+      if (btn) { btn.disabled = false; btn.textContent = '🖼 Fetch & Stamp Photo 2 (Stock Ref)'; }
+    }
+  };
+
+  window.runRwBatchStockPhoto2 = async function () {
+    const btn = document.getElementById('btn-rw-batch-photo2');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Stamping Top 25 Photo 2s...'; }
+    try {
+      const res = await apiJson('/api/review-workspace/batch-attach-stock-photos', {
+        method: 'POST',
+        body: JSON.stringify({ limit: 25, tier: rwState.filters.tier || 'top200', only_missing: true, sync_shopify: rwState.syncShopifyOnSave })
+      });
+      toast(`✓ Stamped Photo 2 on ${res.attached_count}/${res.processed} SKUs (Photo 1 preserved on every item)!`, 'ok');
+      const cur = rwState.items[rwState.currentIndex]?.sku || null;
+      await loadReviewWorkspace(cur);
+    } catch (err) {
+      toast(`Batch Photo 2 failed: ${err.message}`, 'err');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '🖼 Batch Stamp Photo 2 (Top 25)'; }
+    }
+  };
+
+  window.runRwPurgeOverviews = async function () {
+    const btn = document.getElementById('btn-rw-purge-overviews');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Merging & Scanning...'; }
+    try {
+      const res = await apiJson('/api/review-workspace/purge-multi-part-overviews', {
+        method: 'POST',
+        body: JSON.stringify({ dry_run: false, sync_shopify: true })
+      });
+      toast(
+        `✓ Merged ${res.merged_duplicates?.length || 0} duplicate engine(s), quarantined ${res.quarantined_overviews?.length || 0} multi-part/overview shot(s), & propagated Photo 2 disclosure to ${res.disclosure_propagated_count || 0} SKU(s)!`,
+        'ok'
+      );
+      await loadReviewWorkspace();
+    } catch (err) {
+      toast(`Cleanup failed: ${err.message}`, 'err');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '🧹 Merge Dup Engine & Purge Overviews'; }
     }
   };
 

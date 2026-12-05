@@ -8,11 +8,13 @@ const {
   isVinCheckDigitValid,
   registerNhtsaVerifiedVin,
   validateVinStrict,
+  isAllowedActiveDonorVehicle,
   validatePartCompliance,
   logSync
 } = require('./db');
 const { isCounterfeitMpn } = require('./audit-sanitizer');
 const { applyGlobalRulesToItem, getIntakePolicyInstructionsBlock } = require('./review-workspace');
+const { ensureStockPhotoDisclosure } = require('./stock-reference-photo');
 
 const MODEL_YEAR_MAP = {
   A: 2010, B: 2011, C: 2012, D: 2013, E: 2014, F: 2015, G: 2016, H: 2017,
@@ -215,10 +217,22 @@ const PART_CATALOG_PROFILES = [
   }
 ];
 
-async function analyzePartIntake({ imageBase64 = '', imagesBase64 = [], donorVehicleId = null, technicianHint = '', stampedNumber = '', pullStatus = 'pulled_shelved', condition = 'Used' }) {
+async function analyzePartIntake({
+  imageBase64 = '',
+  imagesBase64 = [],
+  donorVehicleId = null,
+  donor_vin = '',
+  verified_vin = '',
+  session_code = '',
+  intake_session_id = '',
+  technicianHint = '',
+  stampedNumber = '',
+  pullStatus = 'pulled_shelved',
+  condition = 'Used'
+}) {
   const settings = getSettings();
 
-  // Hard block SRS/airbag/clockspring/pretensioner & catalytic converter items immediately on intake!
+  // Hard block SRS/airbag/clockspring/pretensioner, catalytic converters, and multi-part/overview shots immediately on intake!
   const entryCompliance = validatePartCompliance({ technicianHint, title: technicianHint });
   if (!entryCompliance.compliant) {
     const err = new Error(entryCompliance.reason);
@@ -227,16 +241,67 @@ async function analyzePartIntake({ imageBase64 = '', imagesBase64 = [], donorVeh
   }
 
   let donor = null;
-  if (donorVehicleId) {
-    donor = db.prepare('SELECT * FROM donor_vehicles WHERE id = ?').get(Number(donorVehicleId));
-    if (donor && donor.vin) {
-      const vinCheck = validateVinStrict(donor.vin);
-      if (!vinCheck.valid) {
-        const err = new Error(`Donor vehicle VIN blocked: ${vinCheck.reason}`);
-        err.statusCode = 422;
-        throw err;
+  let resolvedVin = String(verified_vin || donor_vin || '').trim().toUpperCase();
+  const sessCode = String(session_code || intake_session_id || '').trim().toUpperCase();
+  if (sessCode) {
+    const sess = db.prepare('SELECT * FROM vin_intake_sessions WHERE UPPER(session_code) = ?').get(sessCode);
+    if (sess && sess.vin) {
+      resolvedVin = String(sess.vin).trim().toUpperCase();
+      if (!donor && sess.donor_vehicle_id) {
+        donor = db.prepare('SELECT * FROM donor_vehicles WHERE id = ?').get(Number(sess.donor_vehicle_id));
+      }
+      if (!donor) {
+        donor = {
+          id: sess.donor_vehicle_id || null,
+          vin: resolvedVin,
+          year: sess.year,
+          make: sess.make,
+          model: sess.model,
+          engine: sess.engine,
+          mileage: sess.mileage || 0
+        };
       }
     }
+  }
+  if (!donor && donorVehicleId) {
+    donor = db.prepare('SELECT * FROM donor_vehicles WHERE id = ?').get(Number(donorVehicleId));
+    if (donor && donor.vin) {
+      resolvedVin = String(donor.vin).trim().toUpperCase();
+    }
+  }
+  if (!donor && resolvedVin.length === 17) {
+    donor = db.prepare('SELECT * FROM donor_vehicles WHERE UPPER(vin) = ?').get(resolvedVin) || null;
+  }
+
+  // MANDATORY 17-CHARACTER VERIFIED DONOR VIN GATE (v33.2)
+  if (!resolvedVin || resolvedVin.length !== 17) {
+    const err = new Error(
+      'Mandatory 17-Character Verified Donor VIN Gate: Select a verified donor vehicle or lock a valid 17-character VIN before analyzing or cataloging any part.'
+    );
+    err.statusCode = 422;
+    throw err;
+  }
+  const vinCheck = validateVinStrict(resolvedVin);
+  if (!vinCheck.valid) {
+    const err = new Error(`Donor vehicle VIN blocked: ${vinCheck.reason}`);
+    err.statusCode = 422;
+    throw err;
+  }
+  const allowCheck = isAllowedActiveDonorVehicle({
+    vin: vinCheck.vin,
+    year: donor?.year,
+    make: donor?.make,
+    model: donor?.model
+  });
+  if (!allowCheck.allowed) {
+    const err = new Error(`ACTIVE DONOR ALLOWLIST FIREWALL BLOCKED: ${allowCheck.reason}`);
+    err.statusCode = 422;
+    throw err;
+  }
+  if (!donor) {
+    donor = { id: null, vin: vinCheck.vin, year: MODEL_YEAR_MAP[vinCheck.vin[9]] || 2010, make: '', model: '', engine: '', mileage: 0 };
+  } else {
+    donor = { ...donor, vin: vinCheck.vin };
   }
 
   // Extract any stamped OEM-like alphanumeric code from technician notes if not explicitly supplied
@@ -264,9 +329,12 @@ async function analyzePartIntake({ imageBase64 = '', imagesBase64 = [], donorVeh
       });
       const standingDirectives = getIntakePolicyInstructionsBlock();
       const prompt = `You are an expert automotive OEM salvage parts cataloger for Aldridge Auto's (University Place, WA 98467). Inspect all ${inlineParts.length} photo angle(s) of this part (including any stamped/sticker OEM part numbers).
+MANDATORY PHOTO QUALITY & ANTI-DUPLICATE GATE:
+- Photo 1 MUST depict ONE single isolated OEM part/assembly (never a pile of multiple unrelated parts, never a wide vehicle exterior walkaround, never a general full engine-bay overview shot).
+- Set "is_single_isolated_part": false and "photo_frame_type" to "multi_part_pile", "wide_vehicle_overview", "engine_bay_overview", or "non_part_reference" with a clear "photo_rejection_reason" if the image is NOT a single isolated sellable part.
 Donor Vehicle context: ${donor ? `${donor.year} ${donor.make} ${donor.model} ${donor.engine} (${donor.mileage} mi)` : 'Identify exact Year range, Make, Model, and Engine from OEM part number or part geometry'}.
 Technician notes: ${technicianHint || 'None'}. Stamped number hint: ${detectedOem || 'Read any visible stamped/sticker OEM part number, or return empty string if none is visible (NEVER invent numbers)'}.${standingDirectives}
-Return ONLY valid JSON with keys: part_name, category, oem_part_number, interchange_number, fitment_years, fitment_make, fitment_model, fitment_engine, placement_on_vehicle, weight_lbs (number, packaged shipping weight), length_in (number), width_in (number), height_in (number), suggested_price_usd (number, fair market Used OEM price), install_labor_hours (number), condition_notes, fitment_notes.`;
+Return ONLY valid JSON with keys: is_single_isolated_part (boolean), photo_frame_type ("single_isolated_part"|"multi_part_pile"|"wide_vehicle_overview"|"engine_bay_overview"|"non_part_reference"), photo_rejection_reason (string), part_name, category, oem_part_number, interchange_number, fitment_years, fitment_make, fitment_model, fitment_engine, placement_on_vehicle, weight_lbs (number, packaged shipping weight), length_in (number), width_in (number), height_in (number), suggested_price_usd (number, fair market Used OEM price), install_labor_hours (number), condition_notes, fitment_notes.`;
 
       const resp = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(settings.gemini_api_key)}`,
@@ -346,7 +414,10 @@ function buildStructuredIntakeProposal({ ai, donor, pullStatus, condition, setti
   const outCompliance = validatePartCompliance({
     title: ai.part_name,
     category: ai.category,
-    description: ai.condition_notes
+    description: ai.condition_notes,
+    is_single_isolated_part: ai.is_single_isolated_part,
+    photo_frame_type: ai.photo_frame_type,
+    photo_rejection_reason: ai.photo_rejection_reason
   });
   if (!outCompliance.compliant) {
     const err = new Error(outCompliance.reason);
@@ -398,12 +469,13 @@ function buildStructuredIntakeProposal({ ai, donor, pullStatus, condition, setti
     hollander_number: ai.hollander_number || ai.interchange_number || '',
     placement_on_vehicle: ai.placement_on_vehicle || '',
     donor_vehicle_id: donor ? donor.id : null,
+    verified_vin: donor?.vin || '',
     fitment_years: yearRange,
     fitment_make: fitMake,
     fitment_model: fitModel,
     fitment_engine: fitEngine,
     fitment_notes: ai.fitment_notes,
-    description: `Inspected ${normalizedCondition} ${ai.part_name} (${mpnLabel}, 1-of-1 Single Unit).${mileageNote} ${shipSummary} Optional Certified Shop Installation in University Place, WA 98467: $${pricePullInstall.toFixed(2)} turnkey installed. Returns Not Accepted for remorse/fitment (Defect-Only).`,
+    description: ensureStockPhotoDisclosure(`Inspected ${normalizedCondition} ${ai.part_name} (${mpnLabel}, 1-of-1 Single Unit).${mileageNote} ${shipSummary} Optional Certified Shop Installation in University Place, WA 98467: $${pricePullInstall.toFixed(2)} turnkey installed. Returns Not Accepted for remorse/fitment (Defect-Only).`),
     defect_disclosure: ai.condition_notes,
     bin_location: shippingClass === 'local_pickup_only' ? 'LOCAL-PICKUP-98467' : 'RACK-A1-BIN-01',
     security_mark_code: securityMark,

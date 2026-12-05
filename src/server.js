@@ -103,10 +103,14 @@ const {
   hardcodeFixIntoPipeline,
   runMultiPlatformValidationGate,
   propagateRulesAcrossCatalog,
+  mergeDuplicateEnginesAndPurgeOverviews,
+  attachStockReferencePhotoToItem,
+  batchAttachStockReferencePhotos,
   generateUniversalCanonicalJson,
   generateUniversalCanonicalCsv,
   generateReviewAuditCsv
 } = require('./review-workspace');
+const { ensureStockPhotoDisclosure } = require('./stock-reference-photo');
 const { renderExecutiveBusinessPlanHtml } = require('./business-plan');
 const {
   MEMBERSHIP_TIERS,
@@ -814,7 +818,7 @@ const server = http.createServer(async (req, res) => {
         shopify_target: cfg.shopify_domain || 'aldridgesales.myshopify.com',
         ebay_target: `${cfg.ebay_seller_id || 'AABCAS'} (ebay.com US)`,
         shop_labor_rate_hourly: Number(cfg.shop_labor_rate || 174.99),
-        sw_version: 'v33.1',
+        sw_version: 'v33.2',
         top200_deployment_endpoint: '/api/deployment/top200',
         top200_deployment_kit_zip: '/api/exports/top200-deployment-kit.zip',
         crosslist_cleanup_script: '/crosslist-cleanup.user.js',
@@ -1331,6 +1335,63 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (method === 'POST' && pathname === '/api/review-workspace/purge-multi-part-overviews') {
+      try {
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const result = await mergeDuplicateEnginesAndPurgeOverviews({
+          dryRun: Boolean(body.dry_run),
+          syncShopify: body.sync_shopify !== false,
+          actor: body.actor || 'Chris Aldridge',
+          archiveShopifyFn: archiveSkusOnShopifyAndDb,
+          pushSingleItemFn: pushSingleItemToShopify,
+          uploadsDir: UPLOADS_DIR
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, err.statusCode || 500, { ok: false, error: err.message || 'Duplicate engine merge & overview purge failed.' });
+      }
+      return;
+    }
+
+    const revStockPhotoMatch = pathname.match(/^\/api\/review-workspace\/item\/([^/]+)\/attach-stock-photo$/);
+    if (method === 'POST' && revStockPhotoMatch) {
+      try {
+        const skuOrId = decodeURIComponent(revStockPhotoMatch[1]);
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const result = await attachStockReferencePhotoToItem(skuOrId, {
+          uploadsDir: UPLOADS_DIR,
+          baseUrl,
+          syncShopify: body.sync_shopify !== false,
+          skipOnlineLookup: Boolean(body.skip_online_lookup),
+          pushSingleItemFn: pushSingleItemToShopify
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, err.statusCode || 400, { ok: false, error: err.message || 'Failed to attach stock reference Photo 2.' });
+      }
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/review-workspace/batch-attach-stock-photos') {
+      try {
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const result = await batchAttachStockReferencePhotos({
+          limit: body.limit || 25,
+          tier: body.tier || 'top200',
+          onlyMissing: body.only_missing !== false,
+          syncShopify: body.sync_shopify === true,
+          skipOnlineLookup: Boolean(body.skip_online_lookup),
+          uploadsDir: UPLOADS_DIR,
+          baseUrl,
+          pushSingleItemFn: pushSingleItemToShopify
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, err.statusCode || 500, { ok: false, error: err.message || 'Batch Photo 2 attachment failed.' });
+      }
+      return;
+    }
+
     if (method === 'GET' && pathname === '/api/review-workspace/export.csv') {
       res.writeHead(200, {
         'Content-Type': 'text/csv; charset=utf-8',
@@ -1476,7 +1537,9 @@ const server = http.createServer(async (req, res) => {
       const proposal = await analyzePartIntake({
         imageBase64: rawPhotos[0] || '',
         imagesBase64: rawPhotos,
-        donorVehicleId: body.donorVehicleId || null,
+        donorVehicleId: body.donorVehicleId || vinSession.donor_vehicle_id || null,
+        session_code: vinSession.session_code,
+        verified_vin: vinSession.vin,
         technicianHint: body.technicianHint || '',
         stampedNumber: body.stampedNumber || '',
         pullStatus: 'pulled_shelved',
@@ -1509,24 +1572,37 @@ const server = http.createServer(async (req, res) => {
           security_mark_photo, photos_json, pull_status, allow_self_pull, price_self_pull,
           allow_we_pull, price_we_pull, allow_pull_install, price_pull_install, install_labor_hours,
           cost_basis, quantity, weight_lbs, length_in, width_in, height_in, shipping_class,
-          handling_fee, handling_days, channels_json, status, created_at, updated_at
+          handling_fee, handling_days, channels_json, status, verified_vin, intake_session_id,
+          intake_source, created_at, updated_at
         ) VALUES (
           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1,
-          '', ?, 'pulled_shelved', 0, 0, 1, ?, 1, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?
+          '', ?, 'pulled_shelved', 0, 0, 1, ?, 1, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, 'vin_intake_pipeline', ?, ?
         )
       `).run(
         sku, proposal.title, proposal.category, proposal.condition, proposal.condition_id,
         proposal.brand, proposal.oem_part_number || '', proposal.interchange_number || '', proposal.hollander_number || '',
-        proposal.placement_on_vehicle || '', proposal.donor_vehicle_id || null,
+        proposal.placement_on_vehicle || '', proposal.donor_vehicle_id || vinSession.donor_vehicle_id || null,
         proposal.fitment_years || '', proposal.fitment_make || '', proposal.fitment_model || '', proposal.fitment_engine || '', proposal.fitment_notes || '',
-        proposal.description || '', proposal.defect_disclosure || 'Inspected & verified.', proposal.bin_location,
+        ensureStockPhotoDisclosure(proposal.description || ''), proposal.defect_disclosure || 'Inspected & verified.', proposal.bin_location,
         secCode, JSON.stringify(savedPhotos),
         Number(proposal.price_we_pull || 0),
         Number(proposal.price_pull_install || 0), Number(proposal.install_labor_hours || 1.5),
         Number(proposal.weight_lbs || 10), Number(proposal.length_in || 14), Number(proposal.width_in || 10), Number(proposal.height_in || 8),
         proposal.shipping_class, Number(settings.handling_fee_default ?? 10), Number(settings.handling_days_default ?? 3),
-        JSON.stringify(channels), now, now
+        JSON.stringify(channels), vinSession.vin, vinSession.session_code, now, now
       );
+
+      let stockPhoto2 = null;
+      if (body.attach_stock_photo !== false) {
+        try {
+          stockPhoto2 = await attachStockReferencePhotoToItem(sku, {
+            uploadsDir: UPLOADS_DIR,
+            baseUrl,
+            syncShopify: false,
+            skipOnlineLookup: Boolean(body.skip_online_lookup)
+          });
+        } catch (_) {}
+      }
 
       let created = hydrateInventoryItem(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(r.lastInsertRowid));
       const qrCard = generatePartQrCardPng(created, settings, UPLOADS_DIR);
@@ -1537,6 +1613,7 @@ const server = http.createServer(async (req, res) => {
         single_variant_only: true,
         qr_card_attached_shopify_final: true,
         qr_tracking_url: qrCard.trackingUrl,
+        stock_photo_2: stockPhoto2?.photo_2_stock_reference || null,
         ebay_google_photos_clean: true,
         shopify_live_sync: shopifySync,
         ebay_queued: true
@@ -1693,12 +1770,15 @@ const server = http.createServer(async (req, res) => {
           });
         }
 
-        // 1. Hard Compliance Block on SRS/Airbags/Clocksprings/Pretensioners & Catalytic Converters
+        // 1. Hard Compliance Block on SRS/Airbags/Clocksprings/Pretensioners, Catalytic Converters & Multi-Part/Overview Shots
         const comp = validatePartCompliance({
           title: b.title,
           category: b.category,
           description: b.description,
-          technicianHint: b.technicianHint
+          technicianHint: b.technicianHint,
+          is_single_isolated_part: b.is_single_isolated_part,
+          photo_frame_type: b.photo_frame_type,
+          photo_rejection_reason: b.photo_rejection_reason
         });
         if (!comp.compliant) {
           return sendJson(res, 422, { error: comp.reason });
@@ -1763,6 +1843,7 @@ const server = http.createServer(async (req, res) => {
 
         // 5. PERMANENT ANTI-PLACEHOLDER VALIDATION GATE: Force incomplete/placeholder SKUs into pending_verification
         const safePostFitNotes = stripDriveUrlsFromPublicText(b.fitment_notes || '');
+        const safeDesc = ensureStockPhotoDisclosure(stripDriveUrlsFromPublicText(b.description || ''));
         const pubGate = validateInventoryItemForPublish({
           title: cleanTitle,
           category: cleanCategory,
@@ -1771,7 +1852,7 @@ const server = http.createServer(async (req, res) => {
           fitment_make: b.fitment_make || '',
           fitment_model: b.fitment_model || '',
           fitment_notes: safePostFitNotes,
-          description: stripDriveUrlsFromPublicText(b.description || ''),
+          description: safeDesc,
           weight_lbs: weightLbs,
           length_in: lengthIn,
           width_in: widthIn,
@@ -1792,17 +1873,18 @@ const server = http.createServer(async (req, res) => {
             security_mark_photo, photos_json, pull_status, allow_self_pull, price_self_pull,
             allow_we_pull, price_we_pull, allow_pull_install, price_pull_install, install_labor_hours,
             cost_basis, quantity, weight_lbs, length_in, width_in, height_in, shipping_class,
-            handling_fee, handling_days, channels_json, status, created_at, updated_at
+            handling_fee, handling_days, channels_json, status, verified_vin, intake_session_id,
+            intake_source, created_at, updated_at
           ) VALUES (
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, 'pulled_shelved', 0, 0, 1, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, 'pulled_shelved', 0, 0, 1, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'vin_intake_pipeline', ?, ?
           )
         `).run(
           sku, cleanTitle, cleanCategory, condStr, condId,
           b.brand || 'OEM', cleanOem, b.interchange_number || '', b.hollander_number || '',
-          b.placement_on_vehicle || '', b.donor_vehicle_id ? Number(b.donor_vehicle_id) : null,
-          b.fitment_years || '', b.fitment_make || '', b.fitment_model || '', b.fitment_engine || '', finalFitmentNotes,
-          b.description || '', b.defect_disclosure || 'Inspected & verified.', b.bin_location || (shippingClass === 'local_pickup_only' ? 'LOCAL-PICKUP-98467' : 'RACK-A1'),
+          b.placement_on_vehicle || '', b.donor_vehicle_id ? Number(b.donor_vehicle_id) : (lockedSession.donor_vehicle_id || null),
+          b.fitment_years || String(lockedSession.year || ''), b.fitment_make || lockedSession.make || '', b.fitment_model || lockedSession.model || '', b.fitment_engine || lockedSession.engine || '', finalFitmentNotes,
+          safeDesc, b.defect_disclosure || 'Inspected & verified.', b.bin_location || (shippingClass === 'local_pickup_only' ? 'LOCAL-PICKUP-98467' : 'RACK-A1'),
           secCode, b.security_mark_verified ? 1 : 1, b.security_mark_photo || '',
           JSON.stringify(photos),
           pricePart,
@@ -1811,7 +1893,7 @@ const server = http.createServer(async (req, res) => {
           weightLbs, lengthIn, widthIn, heightIn, shippingClass,
           Number(b.handling_fee ?? settings.handling_fee_default ?? 10),
           Number(b.handling_days ?? settings.handling_days_default ?? 3),
-          JSON.stringify(channels), initialStatus, now, now
+          JSON.stringify(channels), initialStatus, lockedSession.vin, lockedSession.session_code, now, now
         );
 
         let created = hydrateInventoryItem(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(r.lastInsertRowid));
@@ -1839,12 +1921,24 @@ const server = http.createServer(async (req, res) => {
           );
           created = hydrateInventoryItem(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(r.lastInsertRowid));
         }
+        let stockPhoto2 = null;
+        if (b.attach_stock_photo !== false && initialStatus === 'active' && photos.length > 0) {
+          try {
+            stockPhoto2 = await attachStockReferencePhotoToItem(sku, {
+              uploadsDir: UPLOADS_DIR,
+              baseUrl,
+              syncShopify: false,
+              skipOnlineLookup: Boolean(b.skip_online_lookup)
+            });
+            created = hydrateInventoryItem(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(r.lastInsertRowid));
+          } catch (_) {}
+        }
         const qrCard = generatePartQrCardPng(created, settings, UPLOADS_DIR);
         const shopifySync = (b.auto_push_shopify === false || initialStatus !== 'active')
           ? { pushed: false, skipped: true, reason: initialStatus !== 'active' ? `Quarantined (${initialStatus}): ${pubGate.reasons.join('; ')}` : 'auto_push_disabled' }
           : await pushSingleItemToShopify(created, settings, UPLOADS_DIR);
         created = hydrateInventoryItem(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(r.lastInsertRowid));
-        logSync('outbound', 'all_channels', 'intake_publish_sku', sku, initialStatus === 'active' ? 'success' : 'staged', `Camera Intake saved Single-Variant ${sku} (${created.title}) [status=${initialStatus}, ${photos.length} clean photo(s) + ${qrCard.fileName} Shopify final QR card, ${condStr}, MPN: ${cleanOem || 'unstamped'}, ${shippingClass}, ShopInstallCallout=$${priceInstallInfo.toFixed(2)}, Shopify Live=${Boolean(shopifySync.pushed)}] with Security ID ${secCode}.`);
+        logSync('outbound', 'all_channels', 'intake_publish_sku', sku, initialStatus === 'active' ? 'success' : 'staged', `Camera Intake saved Single-Variant ${sku} (${created.title}) [status=${initialStatus}, ${created.photos.length} clean photo(s) + ${qrCard.fileName} Shopify final QR card, ${condStr}, MPN: ${cleanOem || 'unstamped'}, ${shippingClass}, ShopInstallCallout=$${priceInstallInfo.toFixed(2)}, Shopify Live=${Boolean(shopifySync.pushed)}] with Security ID ${secCode}.`);
         sendJson(res, 201, {
           ...created,
           single_variant_only: true,
@@ -1852,6 +1946,7 @@ const server = http.createServer(async (req, res) => {
           validation_reasons: pubGate.reasons,
           qr_card_attached_shopify_final: true,
           qr_tracking_url: qrCard.trackingUrl,
+          stock_photo_2: stockPhoto2?.photo_2_stock_reference || null,
           ebay_google_photos_clean: true,
           shopify_live_sync: shopifySync,
           ebay_queued: initialStatus === 'active'
@@ -3193,6 +3288,18 @@ const server = http.createServer(async (req, res) => {
               );
               result.item = hydrateInventoryItem(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(result.item.id));
               result.applied_global_rules = ruled.appliedRules;
+            }
+            if (b.attach_stock_photo !== false) {
+              try {
+                const sp2 = await attachStockReferencePhotoToItem(result.item.sku, {
+                  uploadsDir: UPLOADS_DIR,
+                  baseUrl,
+                  syncShopify: false,
+                  skipOnlineLookup: Boolean(b.skip_online_lookup)
+                });
+                result.item = hydrateInventoryItem(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(result.item.id));
+                result.stock_photo_2 = sp2.photo_2_stock_reference;
+              } catch (_) {}
             }
           }
           let shopifyPush = null;
@@ -4860,6 +4967,24 @@ async function autoSyncKeepItemsOnStartup() {
       }
     }
     updateSettings({ shopify_clean_slate_purge_v1: getSettings().shopify_clean_slate_purge_v1 || new Date().toISOString() });
+
+    // 4b. v33.2 AUTO-CLEANUP: Merge duplicate Tundra engine (74BD -> EA9E), archive on Shopify,
+    // quarantine multi-part/overview shots, and propagate Universal Stock Photo Disclosure across all active SKUs!
+    try {
+      const cleanup = await mergeDuplicateEnginesAndPurgeOverviews({
+        dryRun: false,
+        syncShopify: true,
+        actor: 'startup_v33.2_cleanup',
+        archiveShopifyFn: archiveSkusOnShopifyAndDb,
+        pushSingleItemFn: pushSingleItemToShopify,
+        uploadsDir: UPLOADS_DIR
+      });
+      console.log(
+        `[Startup v33.2 Cleanup] merged_dupes=${cleanup.merged_duplicates.length} | quarantined_overviews=${cleanup.quarantined_overviews.length} | disclosure_propagated=${cleanup.disclosure_propagated_count}`
+      );
+    } catch (cleanErr) {
+      console.error('[Startup v33.2 Cleanup Error]', cleanErr.message || cleanErr);
+    }
 
     // 5. Push any newly verified VIN-intake SKUs that have not synced to Shopify yet
     const unsyncedVinCount = db.prepare(`

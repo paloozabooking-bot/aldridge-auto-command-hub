@@ -46,6 +46,7 @@ const {
   sanitizeHtmlBody,
   healWeightAndShipping
 } = require('./audit-sanitizer');
+const { ensureStockPhotoDisclosure } = require('./stock-reference-photo');
 
 function extractRawPhotoArray(item) {
   return Array.isArray(item?.photos)
@@ -313,11 +314,12 @@ function buildCleanPlainListingDesc(item, settings) {
   const donorVin = String(item.verified_vin || '').trim().toUpperCase();
   const summary = buildCleanInspectionSummary(item);
   const shipText = heavyPickupOnly ? 'Local Pickup Only' : 'Calculated Parcel Shipping';
-  return dedupeSentences(
+  const plainBody = dedupeSentences(
     stripOffPlatformViolations(
       `${title80}. ${summary} OEM MPN: ${tax.mpn}. Donor Fitment: ${fitmentLine || tax.customLabel0}${donorVin.length === 17 ? ` (VIN ${donorVin})` : ''}. Condition: ${normalizeExportCondition(item.condition)} OEM. Packed Spec: ${dims.weight_lbs} lbs (${dims.length_in}x${dims.width_in}x${dims.height_in} in) - ${shipText}. Origin: ${tax.countryCodeOfOrigin}.`
     )
   );
+  return ensureStockPhotoDisclosure(plainBody);
 }
 
 function renderCleanOemSpecHtml(item, settings, templateKey = 'shopify_direct_html_template') {
@@ -340,7 +342,7 @@ function renderCleanOemSpecHtml(item, settings, templateKey = 'shopify_direct_ht
   const shipLabel = heavyPickupOnly ? 'Local Pickup Only' : 'Calculated Parcel Shipping';
   const inspectionSummary = buildCleanInspectionSummary(item);
 
-  return tpl
+  const renderedHtml = tpl
     .replaceAll('{{SKU}}', item.sku || '')
     .replaceAll('{{TITLE}}', title80)
     .replaceAll('{{OEM_PART_NUMBER}}', tax.mpn)
@@ -355,6 +357,7 @@ function renderCleanOemSpecHtml(item, settings, templateKey = 'shopify_direct_ht
     .replaceAll('{{DIMENSIONS_IN}}', `${dims.length_in} x ${dims.width_in} x ${dims.height_in}`)
     .replaceAll('{{SHIPPING_SUMMARY_LABEL}}', shipLabel)
     .replaceAll('{{COUNTRY_OF_ORIGIN}}', tax.countryCodeOfOrigin);
+  return ensureStockPhotoDisclosure(renderedHtml, { html: true });
 }
 
 function renderShopifyHtml(item, settings) {
@@ -376,7 +379,7 @@ function renderLocalMarketplacePacket(item, settings) {
     .filter(Boolean)
     .join(' ') || tax.customLabel0;
 
-  return tpl
+  const renderedLocal = tpl
     .replaceAll('{{TITLE}}', title80)
     .replaceAll('{{OEM_PART_NUMBER}}', tax.mpn)
     .replaceAll('{{SKU}}', item.sku || '')
@@ -388,6 +391,7 @@ function renderLocalMarketplacePacket(item, settings) {
     .replaceAll('{{DIMENSIONS_IN}}', `${dims.length_in}x${dims.width_in}x${dims.height_in}`)
     .replaceAll('{{SHIPPING_SUMMARY_LABEL}}', heavyPickupOnly ? 'Local Pickup Only' : 'Calculated Parcel Shipping')
     .replaceAll('{{BIN_LOCATION}}', item.bin_location || 'BAY-B');
+  return ensureStockPhotoDisclosure(renderedLocal);
 }
 
 function renderCraigslistDescription(item, settings, baseUrl = '') {
@@ -946,6 +950,12 @@ function generateGoogleMerchantXml(items, settings, baseUrl) {
     const tax = resolvePartTaxonomyAndMetafields({ ...item, title: title80, weight_lbs: dims.weight_lbs }, settings);
     const photos = getValidPhotos(item);
     const imgUrl = resolveExportPhotoUrl(photos[0], baseUrl, settings);
+    const additionalImageXml = photos
+      .slice(1, 11)
+      .map((p) => resolveExportPhotoUrl(p, baseUrl, settings))
+      .filter(Boolean)
+      .map((u) => `\n      <g:additional_image_link>${xmlEscape(u)}</g:additional_image_link>`)
+      .join('');
     const heavyPickupOnly = isHeavyLocalPickupItem(item, settings);
     const cleanDesc = buildCleanPlainListingDesc({ ...item, title: title80 }, settings);
     return `    <item>
@@ -953,7 +963,7 @@ function generateGoogleMerchantXml(items, settings, baseUrl) {
       <g:title>${xmlEscape(title80)}</g:title>
       <g:description>${xmlEscape(cleanDesc)}</g:description>
       <g:link>${xmlEscape(`${pwaUrl}/?sku=${encodeURIComponent(item.sku)}`)}</g:link>
-      <g:image_link>${xmlEscape(imgUrl)}</g:image_link>
+      <g:image_link>${xmlEscape(imgUrl)}</g:image_link>${additionalImageXml}
       <g:condition>${xmlEscape(tax.condition)}</g:condition>
       <g:age_group>adult</g:age_group>
       <g:gender>unisex</g:gender>
@@ -992,7 +1002,7 @@ function generateMetaCatalogCsv(items, settings, baseUrl) {
   items = ensureDeduplicatedItems(items);
   const headers = [
     'id', 'title', 'description', 'availability', 'condition', 'price',
-    'link', 'image_link', 'brand', 'mpn', 'quantity_to_sell_on_facebook',
+    'link', 'image_link', 'additional_image_link', 'brand', 'mpn', 'quantity_to_sell_on_facebook',
     'age_group', 'gender', 'color', 'material', 'google_product_category'
   ];
   const { pwaUrl } = resolveDirectPublicUrls(settings, baseUrl);
@@ -1005,6 +1015,11 @@ function generateMetaCatalogCsv(items, settings, baseUrl) {
     const dims = resolveExportDims(item);
     const tax = resolvePartTaxonomyAndMetafields({ ...item, title: title80, weight_lbs: dims.weight_lbs }, settings);
     const imgUrl = resolveExportPhotoUrl(photos[0], baseUrl, settings);
+    const additionalImgUrls = photos
+      .slice(1, 10)
+      .map((p) => resolveExportPhotoUrl(p, baseUrl, settings))
+      .filter(Boolean)
+      .join(',');
     const condOut = normalizeExportCondition(item.condition);
     const cond = condOut === 'New' ? 'new' : 'used';
     const cleanDesc = buildCleanPlainListingDesc({ ...item, title: title80 }, settings);
@@ -1017,6 +1032,7 @@ function generateMetaCatalogCsv(items, settings, baseUrl) {
       `${Number(item.price_we_pull || 0).toFixed(2)} USD`,
       `${pwaUrl}/?sku=${encodeURIComponent(item.sku)}`,
       imgUrl,
+      additionalImgUrls,
       tax.brand || item.brand || 'OEM',
       tax.mpn,
       1,
@@ -5137,6 +5153,7 @@ module.exports = {
   getShopifyGalleryPhotos,
   hasRealPhotos,
   resolveExportPhotoUrl,
+  isMarketplaceSafeItem,
   cleanListingTitle,
   normalizeExportCondition,
   isHeavyLocalPickupItem,
