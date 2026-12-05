@@ -89,6 +89,22 @@ const {
   getTop200DeployJobStatus,
   runTop200DeploymentJob
 } = require('./top200-strategy');
+const {
+  getPlatformRegistry,
+  updatePlatformRegistryEntry,
+  listGlobalRules,
+  createGlobalRule,
+  updateGlobalRule,
+  deleteGlobalRule,
+  applyGlobalRulesToItem,
+  getIntakePolicyInstructionsBlock,
+  getReviewWorkspaceQueue,
+  saveManualItemReview,
+  propagateRulesAcrossCatalog,
+  generateUniversalCanonicalJson,
+  generateUniversalCanonicalCsv,
+  generateReviewAuditCsv
+} = require('./review-workspace');
 const { renderExecutiveBusinessPlanHtml } = require('./business-plan');
 const {
   MEMBERSHIP_TIERS,
@@ -1246,6 +1262,154 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    /* ==================== v33.0 ITEM-BY-ITEM MANUAL REVIEW, GLOBAL CHANGE RULES & PLATFORM REGISTRY ==================== */
+    if (method === 'GET' && pathname === '/api/review-workspace/queue') {
+      const data = getReviewWorkspaceQueue({
+        review_status: urlObj.searchParams.get('review_status') || 'all',
+        tier: urlObj.searchParams.get('tier') || 'all',
+        shipping_class: urlObj.searchParams.get('shipping_class') || 'all',
+        vehicle: urlObj.searchParams.get('vehicle') || 'all',
+        search: urlObj.searchParams.get('search') || ''
+      });
+      sendJson(res, 200, {
+        ok: true,
+        ...data,
+        intake_directives: getIntakePolicyInstructionsBlock()
+      });
+      return;
+    }
+
+    const revItemMatch = pathname.match(/^\/api\/review-workspace\/item\/([^/]+)$/);
+    if (method === 'PUT' && revItemMatch) {
+      try {
+        const skuOrId = decodeURIComponent(revItemMatch[1]);
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const result = await saveManualItemReview(skuOrId, body, {
+          actor: body.reviewed_by || 'Chris Aldridge',
+          pushSingleItemFn: pushSingleItemToShopify,
+          uploadsDir: UPLOADS_DIR
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, err.statusCode || 400, { ok: false, error: err.message || 'Failed to save manual review.' });
+      }
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/review-workspace/export.csv') {
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="aldridge-manual-review-audit-report.csv"'
+      });
+      res.end(generateReviewAuditCsv());
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/review-workspace/export.json') {
+      const queue = getReviewWorkspaceQueue({});
+      const rules = listGlobalRules({});
+      const platforms = getPlatformRegistry();
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="aldridge-manual-review-backup.json"'
+      });
+      res.end(JSON.stringify({ exported_at: new Date().toISOString(), ...queue, rules, platforms }, null, 2));
+      return;
+    }
+
+    if (pathname === '/api/review-workspace/rules') {
+      if (method === 'GET') {
+        sendJson(res, 200, {
+          ok: true,
+          rules: listGlobalRules({}),
+          intake_directives: getIntakePolicyInstructionsBlock()
+        });
+        return;
+      }
+      if (method === 'POST') {
+        try {
+          const body = JSON.parse((await readRawBody(req)) || '{}');
+          const created = createGlobalRule(body);
+          sendJson(res, 201, {
+            ok: true,
+            rule: created,
+            intake_directives: getIntakePolicyInstructionsBlock()
+          });
+        } catch (err) {
+          sendJson(res, err.statusCode || 400, { ok: false, error: err.message || 'Failed to create global rule.' });
+        }
+        return;
+      }
+    }
+
+    const revRuleMatch = pathname.match(/^\/api\/review-workspace\/rules\/(\d+)$/);
+    if (revRuleMatch) {
+      const ruleId = Number(revRuleMatch[1]);
+      if (method === 'PUT' || method === 'PATCH') {
+        try {
+          const body = JSON.parse((await readRawBody(req)) || '{}');
+          const updated = updateGlobalRule(ruleId, body);
+          sendJson(res, 200, { ok: true, rule: updated, intake_directives: getIntakePolicyInstructionsBlock() });
+        } catch (err) {
+          sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
+        }
+        return;
+      }
+      if (method === 'DELETE') {
+        try {
+          const deleted = deleteGlobalRule(ruleId);
+          sendJson(res, 200, { ...deleted, intake_directives: getIntakePolicyInstructionsBlock() });
+        } catch (err) {
+          sendJson(res, err.statusCode || 404, { ok: false, error: err.message });
+        }
+        return;
+      }
+    }
+
+    if (method === 'POST' && pathname === '/api/review-workspace/propagate') {
+      try {
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const result = await propagateRulesAcrossCatalog({
+          dryRun: Boolean(body.dry_run),
+          ruleIds: Array.isArray(body.rule_ids) ? body.rule_ids : null,
+          syncShopify: Boolean(body.sync_shopify),
+          actor: body.actor || 'Chris Aldridge',
+          pushSingleItemFn: pushSingleItemToShopify,
+          uploadsDir: UPLOADS_DIR
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, err.statusCode || 500, { ok: false, error: err.message || 'Rule propagation failed.' });
+      }
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/platforms/registry') {
+      sendJson(res, 200, {
+        ok: true,
+        platforms: getPlatformRegistry(),
+        universal_endpoints: {
+          json: `${baseUrl}/api/exports/universal.json`,
+          csv: `${baseUrl}/api/exports/universal.csv`,
+          review_report_csv: `${baseUrl}/api/review-workspace/export.csv`
+        }
+      });
+      return;
+    }
+
+    const platRegMatch = pathname.match(/^\/api\/platforms\/registry\/([^/]+)$/);
+    if ((method === 'PUT' || method === 'PATCH') && platRegMatch) {
+      try {
+        const pKey = decodeURIComponent(platRegMatch[1]);
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const updated = updatePlatformRegistryEntry(pKey, body);
+        sendJson(res, 200, { ok: true, platform: updated });
+      } catch (err) {
+        sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
+      }
+      return;
+    }
+
     // AI Camera Part Intake Analysis
     if (method === 'POST' && pathname === '/api/intake/analyze') {
       const body = JSON.parse((await readRawBody(req)) || '{}');
@@ -1616,6 +1780,30 @@ const server = http.createServer(async (req, res) => {
         );
 
         let created = hydrateInventoryItem(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(r.lastInsertRowid));
+        // Auto-apply any active Global Change Rules from the Manual Review Workspace
+        const postRuleCheck = applyGlobalRulesToItem(created, null, settings);
+        if (postRuleCheck.changes.length > 0) {
+          const ri = postRuleCheck.item;
+          db.prepare(`
+            UPDATE inventory_items SET
+              title = ?, category = ?, condition = ?, brand = ?, fitment_notes = ?,
+              description = ?, defect_disclosure = ?, bin_location = ?, placement_on_vehicle = ?,
+              price_we_pull = ?, price_pull_install = ?, install_labor_hours = ?,
+              weight_lbs = ?, length_in = ?, width_in = ?, height_in = ?, shipping_class = ?,
+              handling_fee = ?, handling_days = ?, channels_json = ?, updated_at = ?
+            WHERE id = ?
+          `).run(
+            ri.title, ri.category, ri.condition || 'Used', ri.brand || 'OEM', ri.fitment_notes || '',
+            ri.description || '', ri.defect_disclosure || '', ri.bin_location || '', ri.placement_on_vehicle || '',
+            Number(ri.price_we_pull || 0), Number(ri.price_pull_install || 0), Number(ri.install_labor_hours || 1.5),
+            Number(ri.weight_lbs || 8), Number(ri.length_in || 14), Number(ri.width_in || 10), Number(ri.height_in || 8),
+            ri.shipping_class || 'parcel_calculated', Number(ri.handling_fee ?? settings.handling_fee_default ?? 10),
+            Number(ri.handling_days ?? settings.handling_days_default ?? 3),
+            typeof ri.channels === 'object' ? JSON.stringify(ri.channels) : (ri.channels_json || '{}'),
+            new Date().toISOString(), created.id
+          );
+          created = hydrateInventoryItem(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(r.lastInsertRowid));
+        }
         const qrCard = generatePartQrCardPng(created, settings, UPLOADS_DIR);
         const shopifySync = (b.auto_push_shopify === false || initialStatus !== 'active')
           ? { pushed: false, skipped: true, reason: initialStatus !== 'active' ? `Quarantined (${initialStatus}): ${pubGate.reasons.join('; ')}` : 'auto_push_disabled' }
@@ -1939,7 +2127,36 @@ const server = http.createServer(async (req, res) => {
       const body = JSON.parse((await readRawBody(req)) || '{}');
       if (!body.csvText) return sendJson(res, 400, { error: 'csvText is required' });
       const result = importInventoryCsv(body.csvText);
-      sendJson(res, 200, result);
+      const propagation = await propagateRulesAcrossCatalog({ dryRun: false, actor: 'Bulk CSV Importer' });
+      sendJson(res, 200, { ...result, global_rules_propagated: propagation.impacted_count });
+      return;
+    }
+
+    // Universal Canonical Multi-Platform Feeds (Current, Planned & Future Platforms + Make/Zapier/Sheets/n8n)
+    if (method === 'GET' && pathname === '/api/exports/universal.json') {
+      const cfg = getSettings();
+      const platformKey = String(urlObj.searchParams.get('platform') || 'universal').trim();
+      const tier = String(urlObj.searchParams.get('tier') || 'all').toLowerCase();
+      const allItems = db.prepare('SELECT * FROM inventory_items').all();
+      const items = filterItemsByDeploymentTier(allItems, cfg, tier);
+      const payload = generateUniversalCanonicalJson(items, cfg, baseUrl, platformKey);
+      sendJson(res, 200, payload);
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/exports/universal.csv') {
+      const cfg = getSettings();
+      const platformKey = String(urlObj.searchParams.get('platform') || 'universal').trim();
+      const tier = String(urlObj.searchParams.get('tier') || 'all').toLowerCase();
+      const allItems = db.prepare('SELECT * FROM inventory_items').all();
+      const items = filterItemsByDeploymentTier(allItems, cfg, tier);
+      const csv = generateUniversalCanonicalCsv(items, cfg, baseUrl, platformKey);
+      const safeName = platformKey.replace(/[^a-z0-9_-]/gi, '_');
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="aldridge-universal-${safeName}-${tier}.csv"`
+      });
+      res.end(csv);
       return;
     }
 
@@ -2916,6 +3133,33 @@ const server = http.createServer(async (req, res) => {
         try {
           const b = JSON.parse((await readRawBody(req)) || '{}');
           const result = await intakePartForVinSession(b, empSession.staff_name, { uploadsDir: UPLOADS_DIR, baseUrl });
+          if (result && result.item && result.item.id) {
+            const cfgNow = getSettings();
+            const ruled = applyGlobalRulesToItem(result.item, null, cfgNow);
+            if (ruled.changes.length > 0) {
+              const ri = ruled.item;
+              db.prepare(`
+                UPDATE inventory_items SET
+                  title = ?, category = ?, condition = ?, brand = ?, fitment_notes = ?,
+                  description = ?, defect_disclosure = ?, bin_location = ?, placement_on_vehicle = ?,
+                  price_we_pull = ?, price_pull_install = ?, install_labor_hours = ?,
+                  weight_lbs = ?, length_in = ?, width_in = ?, height_in = ?, shipping_class = ?,
+                  handling_fee = ?, handling_days = ?, channels_json = ?, updated_at = ?
+                WHERE id = ?
+              `).run(
+                ri.title, ri.category, ri.condition || 'Used', ri.brand || 'OEM', ri.fitment_notes || '',
+                ri.description || '', ri.defect_disclosure || '', ri.bin_location || '', ri.placement_on_vehicle || '',
+                Number(ri.price_we_pull || 0), Number(ri.price_pull_install || 0), Number(ri.install_labor_hours || 1.5),
+                Number(ri.weight_lbs || 8), Number(ri.length_in || 14), Number(ri.width_in || 10), Number(ri.height_in || 8),
+                ri.shipping_class || 'parcel_calculated', Number(ri.handling_fee ?? cfgNow.handling_fee_default ?? 10),
+                Number(ri.handling_days ?? cfgNow.handling_days_default ?? 3),
+                typeof ri.channels === 'object' ? JSON.stringify(ri.channels) : (ri.channels_json || '{}'),
+                new Date().toISOString(), result.item.id
+              );
+              result.item = hydrateInventoryItem(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(result.item.id));
+              result.applied_global_rules = ruled.appliedRules;
+            }
+          }
           let shopifyPush = null;
           if (b.push_shopify === true && result.item) {
             try {

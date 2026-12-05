@@ -85,6 +85,9 @@ function switchStaffTab(tabId) {
   if (tabId === 'staff-review' && typeof ensureReviewGalleryLoaded === 'function') {
     ensureReviewGalleryLoaded();
   }
+  if (tabId === 'staff-item-review' && typeof window.ensureItemReviewWorkspaceLoaded === 'function') {
+    window.ensureItemReviewWorkspaceLoaded();
+  }
   if (tabId === 'staff-sync' && typeof loadCraigslistHubQueueUi === 'function') {
     loadCraigslistHubQueueUi(false);
   }

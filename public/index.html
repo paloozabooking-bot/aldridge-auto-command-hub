@@ -793,7 +793,8 @@
             <option value="office_manager">📋 Office Manager (Maria)</option>
             <option value="technician">🔧 Technician (Bay Tech)</option>
           </select>
-          <button type="button" class="btn btn-primary btn-sm" onclick="switchStaffTab('staff-approvals')">🔍 Bay DVI &amp; Quoting</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="switchStaffTab('staff-item-review')">🔍 1-by-1 Item Review &amp; Rules</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="switchStaffTab('staff-approvals')">🔧 Bay DVI &amp; Quoting</button>
           <button type="button" class="btn btn-outline btn-sm" onclick="switchStaffTab('staff-sync')">⚡ CL &amp; Crosslist</button>
           <button type="button" class="btn btn-outline btn-sm" onclick="switchStaffTab('staff-review')">📸 Photo Review</button>
           <button type="button" class="btn btn-dark btn-sm" id="btn-trigger-shopify-sync">Sync Co-Master w/ Shopify</button>
@@ -810,6 +811,7 @@
       <!-- Staff Sub-Navigation -->
       <div class="staff-subnav" role="tablist">
         <button type="button" class="staff-tab active" data-staff="staff-review" id="tab-btn-review">0. Visual Photo Review</button>
+        <button type="button" class="staff-tab" data-staff="staff-item-review" id="tab-btn-item-review">0B. Item Review &amp; Global Rules</button>
         <button type="button" class="staff-tab" data-staff="staff-intake" id="tab-btn-intake">1. AI Camera Intake</button>
         <button type="button" class="staff-tab" data-staff="staff-inventory" id="tab-btn-inventory">2. Inventory &amp; CSV</button>
         <button type="button" class="staff-tab" data-staff="staff-sync" id="tab-btn-sync">3. Multi-Platform Sync &amp; Policies</button>
@@ -917,8 +919,14 @@
         <div id="review-pagination-bar" class="review-pagination-bar"></div>
       </div>
 
+      <!-- STAFF TAB 0B: ITEM-BY-ITEM MANUAL REVIEW, CHANGE NOTES, GLOBAL RULES & 16-PLATFORM REGISTRY -->
+      <div class="staff-section" id="staff-item-review">
+        <div id="staff-item-review-host"></div>
+      </div>
+
       <!-- STAFF TAB 1: MANDATORY VIN / LICENSE PLATE VEHICLE INTAKE PIPELINE -->
       <div class="staff-section" id="staff-intake">
+        <div id="staff-intake-global-rules-banner"></div>
         <div id="employee-vin-intake-gate"></div>
         <div class="grid-2">
           <div class="surface-card">
@@ -2071,7 +2079,8 @@
     </div>
   </footer>
 
-  <script src="/app.js?v=32.17"></script>
+  <script src="/app.js?v=33.0"></script>
+  <script src="/review-workspace.js?v=33.0"></script>
   <script src="/storefront-menu.js?v=30.0"></script>
   <script src="/sourcing-storefront.js?v=30.0"></script>
   <script src="/vin-aggregator-ui.js?v=30.0"></script>
