@@ -1101,13 +1101,18 @@ const DISPOSED_DONOR_VINS = new Set([
 
 const DISPOSED_VEHICLE_TEXT_REGEX = /\b(1ftpw14v36fb14920|2gnaldek1c1187116|ford\s+f-?150|f-?150\b|f150-\d{2}|chevy\s+s-?10|chevrolet\s+s-?10|s-?10\s+pickup|s10-98-bayb|ford\s+escape|escape-\d{2}|honda\s+od(?:y|e)ssey|odyssey-\d{2}|nissan\s+xterra|xterra-\d{2}|subaru\s+forester|forester-\d{2}|subaru\s+outback|outback-\d{2}|subaru\s+legacy|legacy-\d{2}|1978\s+toyota\s+pickup|toyota\s+pickup|toyota\s+hilux|chevrolet\s+equinox|chevy\s+equinox|equinox-\d{2}|buick\s+lacrosse|lacrosse-15-bayb|(?:2014|2015|2016)\s+fiat\s+500|fiat500-(?:14|15|16)-bayb|toyota\s+camry|camry-\d{2}|hyundai\s+xg300|xg300-\d{2}|chevrolet\s+silverado|chevy\s+silverado|silverado-\d{2})\b/i;
 
-// PERMANENTLY BANNED SOLD / DUPLICATE SUBARU TRANSMISSIONS & CONFIRMED SOLD SKUS
+// PERMANENTLY BANNED SOLD / DUPLICATE SUBARU TRANSMISSIONS, MERGED DUPLICATE ENGINES & CONFIRMED SOLD SKUS
+const MERGED_DUPLICATE_SKU_MAP = {
+  'ALD-10TOY-ENGINE-ASSEMBL-74BD': 'ALD-10TOY-5-7L-8-CYL-3UR-EA9E'
+};
+
 const PERMANENTLY_BANNED_SOLD_SKUS = new Set([
   'ALD-09SUB-TRANSMISSION-A-94D1',
   'ALD-98SUB-TRANSMISSION-A-69CF',
   'ALD-98SUB-TRANSMISSION-A-5388',
   'ALD-09SUB-AUTOMATIC-TRAN-08CC',
-  'ALD-98SUB-AUTOMATIC-TRAN-FFBA'
+  'ALD-98SUB-AUTOMATIC-TRAN-FFBA',
+  'ALD-10TOY-ENGINE-ASSEMBL-74BD'
 ]);
 
 const KNOWN_FAKE_OR_WRONG_VINS = new Set([
@@ -1300,6 +1305,43 @@ function isNonPartReferenceItem(fields = {}) {
   return { isNonPart: false, matchedTerm: '', reason: '' };
 }
 
+const MULTI_PART_OR_OVERVIEW_REGEX = /\b(multiple\s+parts?|pile\s+of\s+parts?|parts?\s+pile|assorted\s+parts?|misc(?:ellaneous)?\s+parts?\s+(?:lot|pile|bundle|box)|lot\s+of\s+(?:mixed|assorted|various|multiple)\s+parts?|several\s+(?:different\s+)?parts?|various\s+parts?\s+shown|shelf\s+of\s+parts?|table\s+of\s+parts?|entire\s+engine\s+bay|general\s+engine\s+bay|engine\s+bay\s+overview|under[- ]?hood\s+overview|wide\s+(?:vehicle|car|truck|suv|bay)\s+(?:overview|shot|photo)|full\s+vehicle\s+(?:overview|exterior|interior|shot|photo)|whole\s+(?:vehicle|car|truck|suv)\s+(?:overview|shot|photo)|vehicle\s+exterior\s+(?:overview|shot|view)|interior\s+(?:cabin\s+)?overview|donor\s+(?:vehicle|car|truck)\s+(?:overview|photo|walkaround)|yard\s+walkaround)\b/i;
+
+function isMultiPartOrOverviewItem(fields = {}) {
+  const frameType = String(fields.photo_frame_type || '').trim().toLowerCase();
+  if (
+    fields.is_single_isolated_part === false ||
+    frameType === 'multi_part_pile' ||
+    frameType === 'wide_vehicle_overview' ||
+    frameType === 'engine_bay_overview'
+  ) {
+    return {
+      flagged: true,
+      isMultiPartOrOverview: true,
+      matchedTerm: frameType || 'is_single_isolated_part=false',
+      reason: fields.photo_rejection_reason || `Multi-Part / Wide Overview Photo Blocked (${frameType || 'not_isolated'}): Primary photo must depict ONE single isolated OEM part, not multiple parts together or a wide vehicle/engine-bay overview.`
+    };
+  }
+  const combined = [
+    fields.title || '',
+    fields.part_name || '',
+    fields.description || '',
+    fields.defect_disclosure || '',
+    fields.condition_notes || '',
+    fields.technicianHint || ''
+  ].join(' ');
+  const m = combined.match(MULTI_PART_OR_OVERVIEW_REGEX);
+  if (m) {
+    return {
+      flagged: true,
+      isMultiPartOrOverview: true,
+      matchedTerm: m[0],
+      reason: `Multi-Part / Wide Overview Photo Blocked ("${m[0]}"): Primary photo must isolate ONE single OEM part — retake a single-part close-up to prevent duplicate or ambiguous SKUs.`
+    };
+  }
+  return { flagged: false, isMultiPartOrOverview: false, matchedTerm: '', reason: '' };
+}
+
 function validatePartCompliance(fields = {}) {
   const combined = [
     fields.title || '',
@@ -1322,6 +1364,15 @@ function validatePartCompliance(fields = {}) {
       non_part_reference: true,
       matchedTerm: np.matchedTerm,
       reason: np.reason
+    };
+  }
+  const mp = isMultiPartOrOverviewItem(fields);
+  if (mp.flagged) {
+    return {
+      compliant: false,
+      multi_part_or_overview: true,
+      matchedTerm: mp.matchedTerm,
+      reason: mp.reason
     };
   }
   return { compliant: true };
@@ -2403,11 +2454,24 @@ function isGhostOrBannedInventoryItem(item = {}) {
     return { blocked: true, ghost_delete: true, reason: `Permanently banned ghost 2015 Buick LaCrosse (${vinUpper || 'LACROSSE'}).` };
   }
   if (skuUpper && PERMANENTLY_BANNED_SOLD_SKUS.has(skuUpper)) {
-    return { blocked: true, ghost_delete: false, reason: `Permanently blocked sold / duplicate Subaru transmission SKU (${skuUpper}).` };
+    const mergeTarget = MERGED_DUPLICATE_SKU_MAP[skuUpper] || '';
+    return {
+      blocked: true,
+      ghost_delete: false,
+      merged_duplicate: Boolean(mergeTarget),
+      merge_target: mergeTarget,
+      reason: mergeTarget
+        ? `Duplicate SKU (${skuUpper}) permanently merged into canonical SKU ${mergeTarget}.`
+        : `Permanently blocked sold / duplicate SKU (${skuUpper}).`
+    };
   }
   const npCheck = isNonPartReferenceItem(item);
   if (npCheck.isNonPart) {
     return { blocked: true, ghost_delete: false, non_part_reference: true, reason: npCheck.reason };
+  }
+  const overviewCheck = isMultiPartOrOverviewItem(item);
+  if (overviewCheck.isMultiPartOrOverview) {
+    return { blocked: true, ghost_delete: false, multi_part_or_overview: true, reason: overviewCheck.reason };
   }
   const allowCheck = isAllowedActiveDonorVehicle(item);
   if (!allowCheck.allowed) {
@@ -2418,11 +2482,12 @@ function isGhostOrBannedInventoryItem(item = {}) {
 
 function purgeGhostAndBlockedInventory({ actor = 'system_v32_allowlist_purge' } = {}) {
   const now = new Date().toISOString();
-  const allRows = db.prepare('SELECT id, sku, title, verified_vin, bin_location, fitment_years, fitment_make, fitment_model, status, quantity FROM inventory_items').all();
+  const allRows = db.prepare('SELECT id, sku, title, category, description, verified_vin, bin_location, fitment_years, fitment_make, fitment_model, status, quantity FROM inventory_items').all();
   let purgedGhostItems = 0;
   let purgedDisposedFleet = 0;
   let purgedSoldTrans = 0;
   let purgedNoVinItems = 0;
+  let purgedOverviewItems = 0;
   const purgedSkus = [];
 
   const archiveStmt = db.prepare(`
@@ -2441,6 +2506,7 @@ function purgeGhostAndBlockedInventory({ actor = 'system_v32_allowlist_purge' } 
         archiveStmt.run(now, row.id);
         if (check.ghost_delete) purgedGhostItems++;
         else if (PERMANENTLY_BANNED_SOLD_SKUS.has(skuUpper)) purgedSoldTrans++;
+        else if (check.multi_part_or_overview) purgedOverviewItems++;
         else if (!vinUpper || vinUpper.length !== 17) purgedNoVinItems++;
         else purgedDisposedFleet++;
         purgedSkus.push(row.sku);
@@ -3302,6 +3368,7 @@ module.exports = {
   DISPOSED_DONOR_VINS,
   DISPOSED_VEHICLE_TEXT_REGEX,
   PERMANENTLY_BANNED_GHOST_VINS,
+  MERGED_DUPLICATE_SKU_MAP,
   PERMANENTLY_BANNED_SOLD_SKUS,
   VERIFIED_DONOR_VIN_WHITELIST,
   isVinCheckDigitValid,
@@ -3312,6 +3379,8 @@ module.exports = {
   purgeGhostAndBlockedInventory,
   NON_PART_REFERENCE_REGEX,
   isNonPartReferenceItem,
+  MULTI_PART_OR_OVERVIEW_REGEX,
+  isMultiPartOrOverviewItem,
   validatePartCompliance,
   validateInventoryItemForPublish,
   normalizePhoneDigits,

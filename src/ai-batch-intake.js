@@ -1179,6 +1179,9 @@ Optional filename/context hint: ${hintText || 'None'}.${standingDirectives}
 
 Return ONLY valid JSON with these exact keys:
 {
+  "is_single_isolated_part": true,
+  "photo_frame_type": "single_isolated_part" | "multi_part_pile" | "wide_vehicle_overview" | "engine_bay_overview" | "non_part_reference",
+  "photo_rejection_reason": "",
   "part_name": "Exact specific OEM part component name (e.g., Front Left Driver Side Headlight Assembly, Alternator Assembly, Engine Control Module ECM/PCM) — NEVER write generic 'Auto Part' or 'Car Part'",
   "placement_on_vehicle": "Front Left (Driver Side) / Front Right (Passenger Side) / Rear / Engine Bay / Interior / Drivetrain / etc.",
   "oem_part_number": "Exact stamped or sticker OEM part number visibly readable in the photo(s), or empty string if none visible — NEVER invent or fabricate a part number",
@@ -1191,7 +1194,9 @@ Return ONLY valid JSON with these exact keys:
   "suggested_price_usd": 125.00,
   "is_prohibited_safety_item": false
 }
-Set "is_prohibited_safety_item": true ONLY if the photo shows a deployed/undeployed airbag, SRS module/sensor, clockspring, seat belt/pretensioner, or catalytic converter.`;
+MANDATORY ANTI-DUPLICATE PHOTO RULES:
+- Set "is_single_isolated_part": false and "photo_frame_type" to "multi_part_pile" (if multiple unrelated parts are pictured together), "wide_vehicle_overview" (if it shows an entire vehicle exterior/interior walkaround), "engine_bay_overview" (if it is a wide general under-hood overview rather than an isolated component), or "non_part_reference" (if VIN sticker, paper, U-Haul truck, or non-part).
+- Set "is_prohibited_safety_item": true ONLY if the photo shows a deployed/undeployed airbag, SRS module/sensor, clockspring, seat belt/pretensioner, or catalytic converter.`;
 
     const modelAttempts = [
       { model: 'gemini-2.5-flash', genCfg: { responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 } } },
@@ -1226,6 +1231,24 @@ Set "is_prohibited_safety_item": true ONLY if the photo shows a deployed/undeplo
           .trim();
         if (rawText) {
           const ai = JSON.parse(rawText);
+          const frameType = String(ai.photo_frame_type || 'single_isolated_part').trim().toLowerCase();
+          const rejectedFrame =
+            ai.is_single_isolated_part === false ||
+            frameType === 'multi_part_pile' ||
+            frameType === 'wide_vehicle_overview' ||
+            frameType === 'engine_bay_overview' ||
+            frameType === 'non_part_reference';
+          if (rejectedFrame) {
+            return {
+              ok: true,
+              provider: `${attempt.model.replace(/[^a-z0-9]+/gi, '_')}_vision`,
+              part_name: String(ai.part_name || frameType).trim(),
+              is_prohibited_safety_item: true,
+              multi_part_or_overview: true,
+              photo_frame_type: frameType,
+              photo_rejection_reason: String(ai.photo_rejection_reason || `Rejected non-isolated photo (${frameType})`).trim()
+            };
+          }
           const aiPartName = String(ai.part_name || '').trim();
           const aiMpn = sanitizeVerifiedMpn(ai.oem_part_number || filenameMpn || '');
           const cleanAiMpn = isCounterfeitMpn(aiMpn) ? '' : aiMpn;

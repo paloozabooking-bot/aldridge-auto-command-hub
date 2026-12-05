@@ -32,6 +32,7 @@ const {
   deduplicateCatalog,
   stripDriveUrlsFromPublicText
 } = require('./catalog-enrichment');
+const { ensureStockPhotoDisclosure } = require('./stock-reference-photo');
 
 const AGGREGATOR_MARKUP_MULTIPLIER = 1.50; // Exact +50% retail markup over wholesale/source cost
 
@@ -440,6 +441,12 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
     err.statusCode = 422;
     throw err;
   }
+  const allowCheck = isAllowedActiveDonorVehicle(session);
+  if (!allowCheck.allowed) {
+    const err = new Error(`ACTIVE DONOR ALLOWLIST FIREWALL BLOCKED: ${allowCheck.reason}`);
+    err.statusCode = 422;
+    throw err;
+  }
 
   const partName = String(payload.part_name || payload.title || '').trim();
   if (!partName || partName.length < 3) {
@@ -448,11 +455,14 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
     throw err;
   }
 
-  // Hard SRS / Catalytic safety compliance check
+  // Hard SRS / Catalytic safety & Single-Part Photo compliance check
   const comp = validatePartCompliance({
     title: partName,
     category: payload.category || '',
-    description: payload.notes || ''
+    description: payload.notes || '',
+    is_single_isolated_part: payload.is_single_isolated_part,
+    photo_frame_type: payload.photo_frame_type,
+    photo_rejection_reason: payload.photo_rejection_reason
   });
   if (!comp.compliant) {
     const err = new Error(comp.reason);
@@ -553,7 +563,7 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
     intake_session_id: session.session_code,
     intake_source: 'vin_intake_pipeline'
   };
-  const description = stripDriveUrlsFromPublicText(buildRichStructuredDescription(candidate, settings));
+  const description = ensureStockPhotoDisclosure(stripDriveUrlsFromPublicText(buildRichStructuredDescription(candidate, settings)));
   const gate = validateInventoryItemForPublish({ ...candidate, description });
   if (!gate.valid) {
     const err = new Error(`Publish quality gate blocked part: ${gate.reasons.join('; ')}`);

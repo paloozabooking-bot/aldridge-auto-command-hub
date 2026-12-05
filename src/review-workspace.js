@@ -4,10 +4,19 @@ const {
   updateSettings,
   logSync,
   computeShippingClass,
-  validatePartCompliance
+  validatePartCompliance,
+  MERGED_DUPLICATE_SKU_MAP,
+  isMultiPartOrOverviewItem
 } = require('./db');
 const { csvEscape, parseCsv } = require('./exporters-csv-utils');
 const { computeTop200Plan } = require('./top200-strategy');
+const {
+  UNIVERSAL_STOCK_PHOTO_DISCLOSURE,
+  ensureStockPhotoDisclosure,
+  fetchAndStampStockReferencePhoto,
+  insertStockPhotoAsPhoto2,
+  isStockReferencePhotoUrl
+} = require('./stock-reference-photo');
 
 function hydrateInventoryItem(row) {
   if (!row) return null;
@@ -72,6 +81,35 @@ try {
   }
   if (!auditCols.has('root_cause_notes')) {
     db.exec("ALTER TABLE item_review_audits ADD COLUMN root_cause_notes TEXT DEFAULT ''");
+  }
+} catch (_) {}
+
+// Auto-seed permanent standing Universal Stock Photo Disclosure rule (v33.2, idempotent)
+try {
+  const existingDisclosureRule = db.prepare(`
+    SELECT id FROM global_change_rules
+    WHERE rule_type = 'description_append'
+      AND (LOWER(name) LIKE '%universal stock photo disclosure%' OR LOWER(action_payload_json) LIKE '%secondary image (photo 2)%')
+    LIMIT 1
+  `).get();
+  if (!existingDisclosureRule) {
+    const nowSeed = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO global_change_rules (
+        name, rule_type, scope_match_json, action_payload_json, applies_to_json,
+        source_sku, enabled, created_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+    `).run(
+      'Universal Stock Photo Disclosure (Photo 2)',
+      'description_append',
+      '{}',
+      JSON.stringify({ text: UNIVERSAL_STOCK_PHOTO_DISCLOSURE }),
+      JSON.stringify(['existing_items', 'intake_windows', 'web_app', 'all_exports', 'shopify', 'future_platforms']),
+      'SYSTEM-V33.2',
+      'Chris Aldridge (Standing Policy)',
+      nowSeed,
+      nowSeed
+    );
   }
 } catch (_) {}
 
@@ -855,6 +893,7 @@ function getReviewWorkspaceQueue(filters = {}) {
     };
     counts[audit.review_status] = (counts[audit.review_status] || 0) + 1;
     const readiness = evaluateItemPlatformReadiness(item, settings, platforms);
+    const stockRefUrl = (item.photos || []).find((u) => isStockReferencePhotoUrl(u)) || '';
     return {
       ...item,
       review_status: audit.review_status,
@@ -865,6 +904,8 @@ function getReviewWorkspaceQueue(filters = {}) {
       platform_overrides: audit.platform_overrides,
       reviewed_by: audit.reviewed_by,
       reviewed_at: audit.reviewed_at,
+      has_stock_photo_2: Boolean(stockRefUrl),
+      stock_photo_2_url: stockRefUrl,
       deployment_tier: top200Set.has(item.sku) ? 'top200' : 'overflow',
       platform_readiness: readiness
     };
@@ -1413,12 +1454,15 @@ function buildCanonicalRecord(rawItem, settings, baseUrl, auditMap, platformKey 
   const photos = (Array.isArray(ruledItem.photos) ? ruledItem.photos : []).map((p) =>
     String(p).startsWith('http') ? p : `${baseUrl}${p.startsWith('/') ? '' : '/'}${p}`
   );
-  const cleanPhotos = photos.filter((u) => !/\.qr\.png(\?|$)/i.test(u));
+  const cleanPhotos = photos.filter((u) => !/\.qr\.png(\?|$)/i.test(u) && !/drive\.google\.com/i.test(u));
+  const photo1Actual = cleanPhotos.find((u) => !isStockReferencePhotoUrl(u)) || cleanPhotos[0] || '';
+  const photo2StockRef = cleanPhotos.find((u) => isStockReferencePhotoUrl(u)) || '';
   const qrPhoto = `${baseUrl}/api/inventory/${encodeURIComponent(ruledItem.sku)}/qr-card.png`;
   const platforms = getPlatformRegistry();
   const targetPlatform = platforms.find((p) => p.key === platformKey);
   const maxTitle = targetPlatform?.max_title_len || 255;
   const formattedTitle = String(ruledItem.title || '').slice(0, maxTitle).trim();
+  const safeDescription = ensureStockPhotoDisclosure(ruledItem.description || '');
 
   return {
     schema_version: 'aldridge_canonical_v1',
@@ -1442,7 +1486,7 @@ function buildCanonicalRecord(rawItem, settings, baseUrl, auditMap, platformKey 
     fitment_model: ruledItem.fitment_model || '',
     fitment_engine: ruledItem.fitment_engine || '',
     fitment_notes: ruledItem.fitment_notes || '',
-    description: ruledItem.description || '',
+    description: safeDescription,
     defect_disclosure: ruledItem.defect_disclosure || '',
     price_usd: Number(ruledItem.price_we_pull || 0),
     bay_install_turnkey_usd: Number(ruledItem.price_pull_install || 0),
@@ -1458,6 +1502,9 @@ function buildCanonicalRecord(rawItem, settings, baseUrl, auditMap, platformKey 
     handling_days: Number(ruledItem.handling_days ?? settings.handling_days_default ?? 3),
     bin_location: ruledItem.bin_location || '',
     security_mark_code: ruledItem.security_mark_code || '',
+    photo_1_actual: photo1Actual,
+    photo_2_stock_reference: photo2StockRef,
+    has_stock_photo_2: Boolean(photo2StockRef),
     clean_photos: cleanPhotos,
     shopify_qr_photo: targetPlatform?.allows_qr_photo ? qrPhoto : '',
     storefront_url: `${baseUrl}/?sku=${encodeURIComponent(ruledItem.sku)}`,
@@ -1469,10 +1516,12 @@ function buildCanonicalRecord(rawItem, settings, baseUrl, auditMap, platformKey 
 }
 
 function generateUniversalCanonicalJson(rawItems, settings, baseUrl, platformKey = 'universal') {
+  const { isMarketplaceSafeItem } = require('./exporters');
   const auditMap = getReviewAuditMap();
   const platforms = getPlatformRegistry();
   const target = platforms.find((p) => p.key === platformKey);
-  let records = rawItems.map((it) => buildCanonicalRecord(it, settings, baseUrl, auditMap, platformKey));
+  const safeRaw = (Array.isArray(rawItems) ? rawItems : []).filter((it) => isMarketplaceSafeItem(it));
+  let records = safeRaw.map((it) => buildCanonicalRecord(it, settings, baseUrl, auditMap, platformKey));
   if (target?.parcel_only) {
     records = records.filter((r) => !r.local_pickup_only);
   }
@@ -1726,6 +1775,324 @@ async function runMultiPlatformValidationGate(opts = {}) {
   return report;
 }
 
+/* ==================== v33.2 DUPLICATE ENGINE MERGE, MULTI-PART/OVERVIEW PURGE & UNIVERSAL DISCLOSURE ==================== */
+async function mergeDuplicateEnginesAndPurgeOverviews(opts = {}) {
+  const settings = getSettings();
+  const now = new Date().toISOString();
+  const actor = String(opts.actor || 'system_v33.2_cleanup').trim();
+  const dryRun = opts.dryRun === true;
+  const syncShopify = opts.syncShopify === true && !dryRun;
+
+  const mergedDuplicates = [];
+  const quarantinedOverviews = [];
+  let disclosurePropagatedCount = 0;
+  const skusToArchiveOnShopify = [];
+  const canonicalSkusToPush = [];
+
+  // 1. Merge & archive explicitly mapped duplicate SKUs (e.g. ALD-10TOY-ENGINE-ASSEMBL-74BD -> ALD-10TOY-5-7L-8-CYL-3UR-EA9E)
+  for (const [dupSku, canonSku] of Object.entries(MERGED_DUPLICATE_SKU_MAP)) {
+    const dupRow = db.prepare('SELECT * FROM inventory_items WHERE UPPER(sku) = ?').get(dupSku.toUpperCase());
+    const canonRow = db.prepare('SELECT * FROM inventory_items WHERE UPPER(sku) = ?').get(canonSku.toUpperCase());
+
+    let mergedPhotosCount = 0;
+    if (dupRow && canonRow) {
+      const dupPhotos = hydrateInventoryItem(dupRow).photos.filter(
+        (u) => u && !/\.qr\.png(\?|$)/i.test(String(u)) && !/drive\.google\.com/i.test(String(u))
+      );
+      const canonPhotos = hydrateInventoryItem(canonRow).photos.filter(
+        (u) => u && !/\.qr\.png(\?|$)/i.test(String(u)) && !/drive\.google\.com/i.test(String(u))
+      );
+      const nextPhotos = [...canonPhotos];
+      for (const dp of dupPhotos) {
+        if (!nextPhotos.includes(dp)) {
+          nextPhotos.push(dp);
+          mergedPhotosCount++;
+        }
+      }
+      if (!dryRun && mergedPhotosCount > 0) {
+        db.prepare('UPDATE inventory_items SET photos_json = ?, updated_at = ? WHERE id = ?')
+          .run(JSON.stringify(nextPhotos), now, canonRow.id);
+        canonicalSkusToPush.push(canonRow.sku);
+      }
+    }
+
+    if (dupRow && (dupRow.status !== 'archived' || Number(dupRow.quantity || 0) > 0)) {
+      if (!dryRun) {
+        db.prepare(`
+          UPDATE inventory_items
+          SET status = 'archived', quantity = 0,
+              fitment_notes = CASE
+                WHEN INSTR(COALESCE(fitment_notes, ''), 'MERGED INTO') > 0 THEN fitment_notes
+                ELSE TRIM(COALESCE(fitment_notes, '') || ' | MERGED INTO ' || ?)
+              END,
+              updated_at = ?
+          WHERE id = ?
+        `).run(canonSku, now, dupRow.id);
+        db.prepare(`
+          INSERT INTO item_review_audits (sku, review_status, review_notes, root_cause_category, root_cause_notes, updated_at, reviewed_by, reviewed_at)
+          VALUES (?, 'archived', ?, 'ai_vision_misread', ?, ?, ?, ?)
+          ON CONFLICT(sku) DO UPDATE SET
+            review_status = 'archived',
+            review_notes = excluded.review_notes,
+            root_cause_category = excluded.root_cause_category,
+            root_cause_notes = excluded.root_cause_notes,
+            updated_at = excluded.updated_at
+        `).run(
+          dupRow.sku,
+          `Merged duplicate listing into canonical SKU ${canonSku} and archived across all 16 platforms.`,
+          `Duplicate $3,500 engine listing merged into ${canonSku}.`,
+          now,
+          actor,
+          now
+        );
+      }
+      mergedDuplicates.push({
+        duplicate_sku: dupRow.sku,
+        canonical_sku: canonSku,
+        merged_photos: mergedPhotosCount,
+        shopify_product_id: dupRow.shopify_product_id || ''
+      });
+      skusToArchiveOnShopify.push(dupRow.sku);
+    } else if (dupRow && dupRow.shopify_product_id) {
+      // Even if already archived in SQLite, ensure Shopify archive propagates cleanly when syncShopify is true
+      skusToArchiveOnShopify.push(dupRow.sku);
+    }
+  }
+
+  // 2. Scan all active items for multi-part piles / wide vehicle or engine-bay overviews AND propagate Universal Stock Photo Disclosure
+  const activeRows = db.prepare("SELECT * FROM inventory_items WHERE status = 'active' ORDER BY price_we_pull DESC, id ASC").all();
+  for (const row of activeRows) {
+    const overviewCheck = isMultiPartOrOverviewItem(row);
+    if (overviewCheck.isMultiPartOrOverview) {
+      if (!dryRun) {
+        db.prepare(`
+          UPDATE inventory_items
+          SET status = 'needs_single_part_photo', quantity = 0, updated_at = ?
+          WHERE id = ?
+        `).run(now, row.id);
+        db.prepare(`
+          INSERT INTO item_review_audits (sku, review_status, review_notes, root_cause_category, root_cause_notes, updated_at, reviewed_by, reviewed_at)
+          VALUES (?, 'needs_fix', ?, 'ai_vision_misread', ?, ?, ?, ?)
+          ON CONFLICT(sku) DO UPDATE SET
+            review_status = 'needs_fix',
+            review_notes = excluded.review_notes,
+            root_cause_category = excluded.root_cause_category,
+            root_cause_notes = excluded.root_cause_notes,
+            updated_at = excluded.updated_at
+        `).run(
+          row.sku,
+          `Quarantined automatically: ${overviewCheck.reason}`,
+          'Multi-part pile or wide vehicle/engine-bay overview photo requires isolated single-part Photo 1.',
+          now,
+          actor,
+          now
+        );
+      }
+      quarantinedOverviews.push({
+        sku: row.sku,
+        title: row.title,
+        reason: overviewCheck.reason
+      });
+      skusToArchiveOnShopify.push(row.sku);
+      continue;
+    }
+
+    const nextDesc = ensureStockPhotoDisclosure(row.description || '');
+    if (nextDesc !== String(row.description || '')) {
+      disclosurePropagatedCount++;
+      if (!dryRun) {
+        db.prepare('UPDATE inventory_items SET description = ?, updated_at = ? WHERE id = ?')
+          .run(nextDesc, now, row.id);
+      }
+    }
+  }
+
+  if (!dryRun && global.__aldridgeCrosslistZipCache && typeof global.__aldridgeCrosslistZipCache.clear === 'function') {
+    global.__aldridgeCrosslistZipCache.clear();
+  }
+
+  // 3. Propagate Shopify archive/delete for merged duplicates + quarantined overviews & push updated canonical engine
+  let shopifyArchiveResult = null;
+  const shopifyCanonicalPushes = [];
+  if (syncShopify) {
+    const uniqueArchiveSkus = [...new Set(skusToArchiveOnShopify)];
+    if (uniqueArchiveSkus.length > 0 && typeof opts.archiveShopifyFn === 'function') {
+      try {
+        shopifyArchiveResult = await opts.archiveShopifyFn({ skus: uniqueArchiveSkus, archiveNonParts: false });
+      } catch (err) {
+        shopifyArchiveResult = { ok: false, error: err.message };
+      }
+    }
+    if (typeof opts.pushSingleItemFn === 'function') {
+      for (const cSku of [...new Set(canonicalSkusToPush)]) {
+        try {
+          const freshCanon = hydrateInventoryItem(db.prepare('SELECT * FROM inventory_items WHERE sku = ?').get(cSku));
+          if (freshCanon) {
+            const pRes = await opts.pushSingleItemFn(freshCanon, settings, opts.uploadsDir);
+            shopifyCanonicalPushes.push({ sku: cSku, result: pRes });
+          }
+        } catch (err) {
+          shopifyCanonicalPushes.push({ sku: cSku, error: err.message });
+        }
+      }
+    }
+  }
+
+  if (!dryRun) {
+    logSync(
+      'outbound',
+      'v33.2_catalog_cleanup',
+      'merge_and_purge',
+      'ALL',
+      'success',
+      `v33.2 Cleanup (${actor}): merged_duplicates=${mergedDuplicates.length}, quarantined_overviews=${quarantinedOverviews.length}, disclosure_propagated=${disclosurePropagatedCount}, shopify_archived=${skusToArchiveOnShopify.length}.`
+    );
+  }
+
+  return {
+    ok: true,
+    dry_run: dryRun,
+    merged_duplicates: mergedDuplicates,
+    quarantined_overviews: quarantinedOverviews,
+    disclosure_propagated_count: disclosurePropagatedCount,
+    universal_disclosure_text: UNIVERSAL_STOCK_PHOTO_DISCLOSURE,
+    shopify_archive_result: shopifyArchiveResult,
+    shopify_canonical_pushes: shopifyCanonicalPushes
+  };
+}
+
+/* ==================== v33.2 AUTOMATED PHOTO 2 STOCK REFERENCE PIPELINE ==================== */
+async function attachStockReferencePhotoToItem(skuOrId, opts = {}) {
+  const row = /^\d+$/.test(String(skuOrId))
+    ? db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(Number(skuOrId))
+    : db.prepare('SELECT * FROM inventory_items WHERE sku = ?').get(String(skuOrId));
+  if (!row) {
+    const err = new Error(`Inventory item "${skuOrId}" not found.`);
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const settings = getSettings();
+  const hydrated = hydrateInventoryItem(row);
+  const existingPhysical = (hydrated.photos || []).filter(
+    (u) => u && !/\.qr\.png(\?|$)/i.test(String(u)) && !isStockReferencePhotoUrl(u) && !/drive\.google\.com/i.test(String(u))
+  );
+  if (existingPhysical.length === 0) {
+    const err = new Error(`Item ${hydrated.sku} must have a real physical Photo 1 before attaching a secondary stock reference photo (Photo 2).`);
+    err.statusCode = 422;
+    throw err;
+  }
+
+  const baseUrl = opts.baseUrl || settings.canonical_domain || 'https://aldridgeautosupply.com';
+  const generated = await fetchAndStampStockReferencePhoto(hydrated, {
+    uploadsDir: opts.uploadsDir,
+    baseUrl,
+    settings,
+    skipOnlineLookup: Boolean(opts.skipOnlineLookup),
+    fetchImpl: opts.fetchImpl
+  });
+
+  // Strictly preserve Photo 1 untouched as index 0 and place stamped stock reference photo as Photo 2 (index 1)
+  const nextPhotos = insertStockPhotoAsPhoto2(hydrated.photos, generated.relativeUrl);
+  const nextDescription = ensureStockPhotoDisclosure(hydrated.description || '');
+  const now = new Date().toISOString();
+
+  db.prepare(`
+    UPDATE inventory_items
+    SET photos_json = ?, description = ?, updated_at = ?
+    WHERE id = ?
+  `).run(JSON.stringify(nextPhotos), nextDescription, now, hydrated.id);
+
+  if (global.__aldridgeCrosslistZipCache && typeof global.__aldridgeCrosslistZipCache.clear === 'function') {
+    global.__aldridgeCrosslistZipCache.clear();
+  }
+
+  const freshRow = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(hydrated.id);
+  const freshHydrated = hydrateInventoryItem(freshRow);
+
+  let shopifySync = null;
+  const shouldSyncShopify = opts.syncShopify !== false;
+  if (shouldSyncShopify && typeof opts.pushSingleItemFn === 'function') {
+    try {
+      shopifySync = await opts.pushSingleItemFn(freshHydrated, settings, opts.uploadsDir);
+    } catch (err) {
+      shopifySync = { ok: false, pushed: false, error: err.message };
+    }
+  }
+
+  const liveFeedVerification = verifyItemsAcrossAllFeeds([freshRow], settings, baseUrl);
+
+  logSync(
+    'outbound',
+    'stock_reference_photo2',
+    'attach_photo2',
+    freshHydrated.sku,
+    liveFeedVerification.all_channels_clean ? 'success' : 'partial',
+    `Attached stamped stock reference Photo 2 (${generated.fileName}, source=${generated.source}) to ${freshHydrated.sku}; Photo 1 preserved (${nextPhotos[0]}); feeds_clean=${liveFeedVerification.all_channels_clean}.`
+  );
+
+  return {
+    ok: true,
+    sku: freshHydrated.sku,
+    photo_1_actual_preserved: nextPhotos[0],
+    photo_2_stock_reference: generated,
+    photos: nextPhotos,
+    item: {
+      ...freshHydrated,
+      has_stock_photo_2: true,
+      stock_photo_2_url: generated.relativeUrl
+    },
+    shopify_sync: shopifySync,
+    live_sync_report: {
+      shopify_attempted: shouldSyncShopify,
+      shopify_synced: Boolean(shopifySync && (shopifySync.pushed || shopifySync.updated || shopifySync.mode === 'live_api')),
+      shopify_detail: shopifySync,
+      feeds: liveFeedVerification
+    }
+  };
+}
+
+async function batchAttachStockReferencePhotos(opts = {}) {
+  const limit = Math.min(200, Math.max(1, Number(opts.limit || 25)));
+  const onlyMissing = opts.onlyMissing !== false;
+  const tier = String(opts.tier || 'top200');
+  const queue = getReviewWorkspaceQueue({ tier, sort: 'price_desc' });
+  const candidates = queue.items
+    .filter((it) => it.status === 'active' && Number(it.quantity || 0) > 0 && (!onlyMissing || !it.has_stock_photo_2))
+    .slice(0, limit);
+
+  const attached = [];
+  const errors = [];
+  for (const item of candidates) {
+    try {
+      const res = await attachStockReferencePhotoToItem(item.sku, {
+        uploadsDir: opts.uploadsDir,
+        baseUrl: opts.baseUrl,
+        syncShopify: Boolean(opts.syncShopify),
+        pushSingleItemFn: opts.pushSingleItemFn,
+        skipOnlineLookup: Boolean(opts.skipOnlineLookup)
+      });
+      attached.push({
+        sku: item.sku,
+        photo_1: res.photo_1_actual_preserved,
+        photo_2: res.photo_2_stock_reference.relativeUrl,
+        source: res.photo_2_stock_reference.source
+      });
+    } catch (err) {
+      errors.push({ sku: item.sku, error: err.message });
+    }
+  }
+
+  return {
+    ok: true,
+    processed: candidates.length,
+    attached_count: attached.length,
+    error_count: errors.length,
+    attached,
+    errors
+  };
+}
+
 module.exports = {
   ROOT_CAUSE_CATEGORIES,
   DEFAULT_PLATFORM_REGISTRY,
@@ -1744,6 +2111,9 @@ module.exports = {
   hardcodeFixIntoPipeline,
   runMultiPlatformValidationGate,
   propagateRulesAcrossCatalog,
+  mergeDuplicateEnginesAndPurgeOverviews,
+  attachStockReferencePhotoToItem,
+  batchAttachStockReferencePhotos,
   generateUniversalCanonicalJson,
   generateUniversalCanonicalCsv,
   generateReviewAuditCsv
