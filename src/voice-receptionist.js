@@ -162,7 +162,7 @@ function classifyDepartment(utterance, dtmfDigit = '', priorDept = 'general') {
     return 'voicemail';
   }
 
-  if (/\b(u-?haul|u haul|you haul|u hall|you hall|you all|yoo haul|moving truck|box truck|cargo van|truck rental|trailer rental|rental truck|trailer|moving van|drop ?off|truck share|046117|10 foot|15 foot|20 foot|26 foot)\b/i.test(q)) {
+  if (/\b(u-?h?a[ul]{2}|you\s+h?a[ul]{2}|yoo\s*haul|u-?all|moving|rental|rent\s+a\s+truck|rent\s+a\s+trailer|moving\s+truck|box\s+truck|cargo\s+van|trailer|drop\s*off|truck\s+share|046117|10\s*foot|15\s*foot|20\s*foot|26\s*foot)\b/i.test(q)) {
     return 'uhaul';
   }
   if (/\b(rv|fifth.?wheel|5th.?wheel|drv|mobile suites|40kssb4|f-?450|dually|package deal|estate)\b/i.test(q)) {
@@ -509,8 +509,8 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
 
   if (dept === 'uhaul') {
     return {
-      spoken: `For U-Haul Dealer 046117, we're open weekdays 12 to 6 and weekends 2 to 5, with 24-hour drop-off. Call our U-Haul line at 253-948-3487 or tell me the truck size and date you need — or press zero to leave a message.`,
-      callerSms: `Aldridge Auto's — U-Haul Dealer #046117 (5115 66th St W, Bldg B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off)\nReserve live inventory: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\nDirect U-Haul Line: (253) 948-3487`,
+      spoken: `For U-Haul Dealer 046117, we're open weekdays 12 to 6 and weekends 2 to 5, with 24-hour drop-off. Reserve live availability online at aldridgeautosupply.com or U-Haul.com, text us at 253-245-4206, or press zero to leave a message.`,
+      callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117 (5115 66th St W, Bldg B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off)\nReserve live inventory: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\nOr use our app: ${baseUrl}/uhaul-university-place-wa\nQuestions? Text (253) 245-4206`,
       actionNeeded: 'Verify U-Haul #046117 lot availability & follow up if caller needs dispatch help',
       shouldEnd: false
     };
