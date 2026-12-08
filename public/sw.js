@@ -1,10 +1,11 @@
-const CACHE_NAME = 'aldridge-autos-hub-v33.3';
+const CACHE_NAME = 'aldridge-autos-hub-v34.0';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
-  '/styles.css?v=33.3',
-  '/app.js?v=33.3',
-  '/review-workspace.js?v=33.3',
+  '/styles.css?v=34.0',
+  '/app.js?v=34.0',
+  '/review-workspace.js?v=34.0',
+  '/voice-geo-b2b.js?v=34.0',
   '/storefront-menu.js?v=30.0',
   '/sourcing-storefront.js?v=30.0',
   '/vin-aggregator-ui.js?v=30.0',
@@ -41,6 +42,17 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/uploads/') ||
     url.pathname.startsWith('/review-thumbs/') ||
+    url.pathname.startsWith('/parts/') ||
+    url.pathname === '/llms.txt' ||
+    url.pathname === '/llms-full.txt' ||
+    url.pathname === '/agents.md' ||
+    url.pathname === '/robots.txt' ||
+    url.pathname === '/sitemap.xml' ||
+    url.pathname === '/used-oem-auto-parts-tacoma-wa' ||
+    url.pathname === '/b2b-wholesale-auto-parts' ||
+    url.pathname === '/auto-repair-university-place-wa' ||
+    url.pathname === '/uhaul-university-place-wa' ||
+    url.pathname.startsWith('/pages/') ||
     url.pathname === '/business-plan' ||
     url.pathname === '/business-plan/'
   ) {

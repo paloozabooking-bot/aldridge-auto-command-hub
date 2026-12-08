@@ -1,0 +1,244 @@
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+// Always isolate test DB in a temporary directory — NEVER touch repo data/command_hub.db
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldridge-v34-verify-'));
+process.env.DATA_DIR = tmpDir;
+
+const { server } = require('../src/server');
+const { db } = require('../src/db');
+
+const TINY_JPEG_DATA_URL =
+  'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+
+async function main() {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  console.log(`[Verify v34.0] Running against isolated temp DATA_DIR=${tmpDir} on ${base}`);
+
+  try {
+    // 1. Verify /api/health v34.0 flags
+    const healthRes = await fetch(`${base}/api/health`);
+    assert.strictEqual(healthRes.status, 200);
+    const health = await healthRes.json();
+    assert.strictEqual(health.sw_version, 'v34.0');
+    assert.strictEqual(health.ai_voice_receptionist_enabled, true);
+    assert.strictEqual(health.b2b_growth_engine_enabled, true);
+    console.log('  ✓ /api/health reports sw_version=v34.0 with Voice, GEO & B2B enabled');
+
+    // Seed 1 verified active OEM part from the 2010 Toyota Tundra donor (5TFHW5F12AX134337)
+    const boot = await (await fetch(`${base}/api/bootstrap`)).json();
+    const tundraDonor = boot.donors.find((d) => String(d.vin || '').toUpperCase() === '5TFHW5F12AX134337') || boot.donors[0];
+    assert.ok(tundraDonor, 'Verified donor vehicle exists');
+
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO inventory_items (
+        sku, title, category, condition, brand, oem_part_number, hollander_number,
+        donor_vehicle_id, verified_vin, fitment_years, fitment_make, fitment_model,
+        price_we_pull, weight_lbs, length_in, width_in, height_in, shipping_class,
+        quantity, status, photos_json, description, bin_location, security_mark_code,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      'ALD-V34-TUNDRA-HL',
+      '2010 Toyota Tundra OEM Right Headlight Assembly',
+      'Lighting & Lamps',
+      'Used',
+      'Toyota',
+      '81110-0C051',
+      '114-50234R',
+      tundraDonor.id,
+      '5TFHW5F12AX134337',
+      '2010',
+      'Toyota',
+      'Tundra',
+      280,
+      12,
+      22,
+      14,
+      12,
+      'parcel_calculated',
+      1,
+      'active',
+      JSON.stringify(['/assets/oem-parts.jpg']),
+      'Tested OEM right headlight assembly pulled from verified 2010 Toyota Tundra.',
+      'A-12',
+      'SEC-V34TND',
+      now,
+      now
+    );
+    console.log('  ✓ Seeded verified 2010 Toyota Tundra headlight SKU (ALD-V34-TUNDRA-HL)');
+
+    // 2. Test AI Voice Receptionist: 5 Realistic Caller Scenarios + Twilio TwiML Webhooks
+    const incomingRes = await fetch(`${base}/api/voice/twilio/incoming`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ CallSid: 'CA_TEST_INCOMING_1', From: '+12535550101' }).toString()
+    });
+    assert.strictEqual(incomingRes.status, 200);
+    const incomingXml = await incomingRes.text();
+    assert.ok(incomingXml.includes('<Gather') && incomingXml.includes('/api/voice/twilio/turn'), 'Incoming Twilio webhook returns valid TwiML <Gather>');
+
+    const scenarios = [
+      {
+        name: 'OEM Part Lookup (Live Shelf Match)',
+        payload: { caller_name: 'Mike', caller_phone: '(253) 555-0111', utterance: 'Do you have a 2010 Toyota Tundra headlight in stock?' },
+        expectDept: 'parts',
+        assertFn: (res) => {
+          assert.ok(res.matched_parts.length >= 1 && res.matched_parts[0].sku === 'ALD-V34-TUNDRA-HL', 'Matched live Tundra headlight SKU');
+          assert.ok(res.spoken_reply.includes('$280.00'), 'Quotes exact live shelf price');
+          assert.ok(res.caller_sms_preview.includes('/parts/ALD-V34-TUNDRA-HL'), 'Caller SMS includes direct part URL');
+        }
+      },
+      {
+        name: 'B2B Shop Bulk Inquiry',
+        payload: { caller_name: 'TSL Auto', caller_phone: '(253) 555-0112', utterance: 'We are a local repair shop looking for wholesale B2B pricing on a 2010 Toyota Tundra headlight.' },
+        expectDept: 'b2b',
+        assertFn: (res) => {
+          assert.ok(res.spoken_reply.includes('$210.00') || res.spoken_reply.includes('25%'), 'Quotes B2B Shop Pro 25% wholesale tier ($210.00)');
+          assert.ok(res.caller_sms_preview.includes('/b2b-wholesale-auto-parts'), 'Caller SMS links B2B portal');
+        }
+      },
+      {
+        name: 'Service & Repair Quote',
+        payload: { caller_name: 'Sarah', caller_phone: '(253) 555-0113', utterance: 'My 2012 Honda CR-V check engine light is on, how much is a diagnostic and repair?' },
+        expectDept: 'repair',
+        assertFn: (res) => {
+          assert.ok(res.spoken_reply.includes('$174.99'), 'Quotes verified $174.99/hr labor rate');
+          assert.ok(/free check engine/i.test(res.spoken_reply), 'Mentions Free Check Engine Light scan');
+          assert.ok(res.caller_sms_preview.includes('/auto-repair-university-place-wa'), 'Caller SMS links repair page');
+        }
+      },
+      {
+        name: 'U-Haul #046117 Rental',
+        payload: { caller_name: 'Devon', caller_phone: '(253) 555-0114', utterance: 'Do you have a U-Haul moving truck available and what are drop off hours?' },
+        expectDept: 'uhaul',
+        assertFn: (res) => {
+          assert.ok(res.spoken_reply.includes('046117') && res.spoken_reply.includes('253-948-3487'), 'Cites U-Haul #046117 and direct line');
+          assert.ok(res.caller_sms_preview.includes('uhaul.com'), 'Caller SMS links official U-Haul booking page');
+        }
+      },
+      {
+        name: 'Estate RV / F-450 Sales Inquiry',
+        payload: { caller_name: 'Greg', caller_phone: '(253) 555-0115', utterance: 'Calling about the 2018 DRV Mobile Suites fifth wheel RV and Ford F-450 package.' },
+        expectDept: 'sales',
+        assertFn: (res) => {
+          assert.ok(res.spoken_reply.includes('$59,990') && res.spoken_reply.includes('$99,990'), 'Quotes exact RV & F-450 pricing');
+          assert.ok(res.owner_sms_lead_card.includes('DEPT: SALES'), 'Owner SMS card flags SALES lead');
+        }
+      }
+    ];
+
+    for (const sc of scenarios) {
+      const simRes = await fetch(`${base}/api/voice/simulate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sc.payload)
+      });
+      assert.strictEqual(simRes.status, 200, `${sc.name} returned 200`);
+      const data = await simRes.json();
+      assert.strictEqual(data.department, sc.expectDept, `${sc.name} routed to ${sc.expectDept}`);
+      assert.ok(data.inquiry_ticket && data.inquiry_ticket.startsWith('AI-'), `${sc.name} logged CRM inquiry ticket`);
+      sc.assertFn(data);
+    }
+
+    const vmRes = await fetch(`${base}/api/voice/twilio/voicemail`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        CallSid: 'CA_TEST_INCOMING_1',
+        From: '+12535550101',
+        RecordingUrl: 'https://api.twilio.com/recordings/RE123',
+        TranscriptionText: 'Need a quote on 2004 4Runner front brakes.'
+      }).toString()
+    });
+    assert.strictEqual(vmRes.status, 200);
+    const voiceCalls = await (await fetch(`${base}/api/voice/calls`)).json();
+    assert.ok(voiceCalls.calls.length >= 6, 'All simulated & Twilio calls persisted in voice_call_logs');
+    console.log('  ✓ AI Voice Receptionist verified across all 5 departments + Twilio TwiML + Voicemail + CRM logging');
+
+    // 3. Test AI Search (GEO) & Machine-Readable SEO Pages
+    const robots = await (await fetch(`${base}/robots.txt`)).text();
+    assert.ok(robots.includes('OAI-SearchBot') && robots.includes('PerplexityBot') && robots.includes('/sitemap.xml'));
+
+    const llms = await (await fetch(`${base}/llms.txt`)).text();
+    assert.ok(llms.includes('5115 66th St W, Bldg B'), 'llms.txt uses verified Bldg B address');
+    assert.ok(llms.includes('Mon–Fri 12:00 PM – 6:00 PM'), 'llms.txt uses verified unified hours');
+    assert.ok(llms.includes('5TFHW5F12AX134337'), 'llms.txt lists verified donor VIN');
+    assert.ok(!/Chevy Equinox|Subaru Outback|11566 19th|aabcas\.com|drive\.google\.com/i.test(llms), 'Zero stale/extinct/forbidden strings in llms.txt');
+
+    const llmsFull = await (await fetch(`${base}/llms-full.txt`)).text();
+    assert.ok(llmsFull.includes('ALD-V34-TUNDRA-HL') && llmsFull.includes('81110-0C051'), 'llms-full.txt exposes live SKU & MPN');
+
+    const agentsMd = await (await fetch(`${base}/agents.md`)).text();
+    assert.ok(agentsMd.includes('/b2b-wholesale-auto-parts') && agentsMd.includes('/api/parts-aggregator/search'));
+
+    const partHtml = await (await fetch(`${base}/parts/ALD-V34-TUNDRA-HL`)).text();
+    assert.ok(partHtml.includes('"@type": "Product"') && partHtml.includes('isAccessoryOrSparePartFor') && partHtml.includes('81110-0C051'));
+    assert.ok(!/drive\.google\.com|\.qr\.png/i.test(partHtml), 'Zero Drive URLs or QR leaks on SSR part page');
+
+    for (const slug of ['/used-oem-auto-parts-tacoma-wa', '/b2b-wholesale-auto-parts', '/auto-repair-university-place-wa', '/uhaul-university-place-wa', '/pages/b2b-wholesale-auto-parts']) {
+      const r = await fetch(`${base}${slug}`);
+      assert.strictEqual(r.status, 200, `${slug} returns 200`);
+      const html = await r.text();
+      assert.ok(html.includes('application/ld+json') && html.includes('FAQPage'), `${slug} emits FAQPage JSON-LD`);
+    }
+
+    const sitemap = await (await fetch(`${base}/sitemap.xml`)).text();
+    assert.ok(sitemap.includes('/b2b-wholesale-auto-parts') && sitemap.includes('/parts/ALD-V34-TUNDRA-HL'));
+
+    const shopBundle = await (await fetch(`${base}/api/seo/shopify-bundle`)).json();
+    assert.ok(shopBundle.bundle.files['templates/agents.md.liquid'].includes('aldridgesales.myshopify.com'));
+    const gbpKit = await (await fetch(`${base}/api/seo/gbp-kit`)).json();
+    assert.strictEqual(gbpKit.kit.services_and_products_25.length, 25);
+    assert.strictEqual(gbpKit.kit.weekly_donor_posts.length, 7);
+    console.log('  ✓ GEO/SEO Engine (/robots.txt, /llms.txt, /llms-full.txt, /agents.md, /parts/:sku, 4 SSR pages, Shopify bundle, 25-service GBP kit) verified');
+
+    // 4. Test B2B Parts Acquisition & Pierce/King County Shop Pipeline
+    const b2bList = await (await fetch(`${base}/api/b2b/prospects`)).json();
+    assert.ok(b2bList.prospects.length >= 20, `Seeded ${b2bList.prospects.length} real Pierce & King County shops`);
+
+    const genDrafts = await (await fetch(`${base}/api/b2b/generate-drafts`, { method: 'POST', body: '{}' })).json();
+    assert.strictEqual(genDrafts.approval_required, true);
+    assert.ok(genDrafts.generated_count >= 20, 'Generated approval-gated B2B drafts for all shops');
+    assert.strictEqual(genDrafts.drafts[0].status, 'draft', 'Drafts strictly default to draft (never auto-sent)');
+
+    const applyRes = await fetch(`${base}/api/b2b/wholesale-apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shop_name: 'Pierce County Collision Test',
+        contact_name: 'Alex',
+        phone: '(253) 555-0192',
+        email: 'parts@pccollision.example',
+        category: 'collision_body',
+        notes: 'Need 2010 Tundra & 4Runner body panels regularly'
+      })
+    });
+    assert.strictEqual(applyRes.status, 201);
+    const applyData = await applyRes.json();
+    assert.ok(applyData.ticket_number.startsWith('B2B-'), 'B2B signup creates inquiry ticket');
+
+    const shopsCsv = await (await fetch(`${base}/api/b2b/shops.csv`)).text();
+    assert.ok(shopsCsv.includes('TSL Automotive Specialists LLC') && shopsCsv.includes('Center Collision'));
+
+    const carPartCsv = await (await fetch(`${base}/api/b2b/carpart-ipro-feed.csv`)).text();
+    assert.ok(carPartCsv.includes('ALD-V34-TUNDRA-HL') && carPartCsv.includes('210.00'), 'Car-Part / iPro CSV exports active SKU with retail & B2B pricing');
+    console.log('  ✓ B2B Parts Growth Engine (22 verified shops, donor-to-shop drafts, wholesale portal signup, CSV & Car-Part/iPro feeds) verified');
+
+    console.log('\nALL v34.0 CHECKS PASSED!');
+  } finally {
+    server.close();
+    try { db.close(); } catch (_) {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error('[Verify v34.0 FAILED]', err);
+  process.exit(1);
+});

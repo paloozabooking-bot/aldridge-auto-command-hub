@@ -817,6 +817,11 @@ const DEFAULT_SETTINGS = {
   ai_vision_provider: 'auto',
   gemini_api_key: '',
   openai_api_key: '',
+  twilio_account_sid: '',
+  twilio_auth_token: '',
+  twilio_phone_number: '',
+  voice_forward_number: '(253) 245-4206',
+  voice_ai_enabled: true,
   google_calendar_email: '',
   sms_webhook_url: '',
   email_webhook_url: '',
@@ -922,6 +927,18 @@ function applyEnvOverrides(cfg) {
     const diskKey = readPersistedGeminiKey();
     if (diskKey) cfg.gemini_api_key = diskKey;
   }
+  if (process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_ACCOUNT_SID.trim()) {
+    cfg.twilio_account_sid = process.env.TWILIO_ACCOUNT_SID.trim();
+  }
+  if (process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_AUTH_TOKEN.trim()) {
+    cfg.twilio_auth_token = process.env.TWILIO_AUTH_TOKEN.trim();
+  }
+  if (process.env.TWILIO_PHONE_NUMBER && process.env.TWILIO_PHONE_NUMBER.trim()) {
+    cfg.twilio_phone_number = process.env.TWILIO_PHONE_NUMBER.trim();
+  }
+  if (process.env.VOICE_FORWARD_NUMBER && process.env.VOICE_FORWARD_NUMBER.trim()) {
+    cfg.voice_forward_number = process.env.VOICE_FORWARD_NUMBER.trim();
+  }
   if (process.env.CANONICAL_DOMAIN) {
     cfg.canonical_domain = process.env.CANONICAL_DOMAIN.trim().replace(/\/+$/, '');
   }
@@ -1024,6 +1041,17 @@ function updateSettings(patch = {}) {
     }
   }
   delete nextPatch.clear_gemini_api_key;
+  if (Object.prototype.hasOwnProperty.call(nextPatch, 'twilio_auth_token')) {
+    const trimmedTwilioToken = String(nextPatch.twilio_auth_token || '').trim();
+    if (trimmedTwilioToken) {
+      nextPatch.twilio_auth_token = trimmedTwilioToken;
+    } else if (nextPatch.clear_twilio_auth_token === true) {
+      nextPatch.twilio_auth_token = '';
+    } else if (current.twilio_auth_token) {
+      nextPatch.twilio_auth_token = current.twilio_auth_token;
+    }
+  }
+  delete nextPatch.clear_twilio_auth_token;
 
   const merged = {
     ...current,

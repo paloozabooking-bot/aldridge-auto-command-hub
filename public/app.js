@@ -1653,6 +1653,14 @@ function populateSettingsVaultForm(s) {
   document.getElementById('set-shopify-token').value = s.shopify_admin_token || '';
   document.getElementById('set-uhaul-url').value = s.uhaul_dealer_url || '';
   document.getElementById('set-gemini-key').value = s.gemini_api_key || '';
+  const twSid = document.getElementById('set-twilio-sid');
+  if (twSid) twSid.value = s.twilio_account_sid || '';
+  const twTok = document.getElementById('set-twilio-token');
+  if (twTok) twTok.value = s.twilio_auth_token || '';
+  const twPh = document.getElementById('set-twilio-phone');
+  if (twPh) twPh.value = s.twilio_phone_number || '';
+  const twFwd = document.getElementById('set-voice-forward');
+  if (twFwd) twFwd.value = s.voice_forward_number || s.phone || '(253) 245-4206';
 }
 
 /* ==================== CAMERA & ON-HAND PHOTO FOLDER INTAKE WORKFLOW ==================== */
@@ -3005,11 +3013,16 @@ document.addEventListener('DOMContentLoaded', async () => {
         shopify_domain: document.getElementById('set-shopify-domain').value,
         shopify_admin_token: document.getElementById('set-shopify-token').value,
         uhaul_dealer_url: document.getElementById('set-uhaul-url').value,
-        gemini_api_key: document.getElementById('set-gemini-key').value
+        gemini_api_key: document.getElementById('set-gemini-key').value,
+        twilio_account_sid: document.getElementById('set-twilio-sid')?.value || '',
+        twilio_auth_token: document.getElementById('set-twilio-token')?.value || '',
+        twilio_phone_number: document.getElementById('set-twilio-phone')?.value || '',
+        voice_forward_number: document.getElementById('set-voice-forward')?.value || '(253) 245-4206'
       })
     });
-    showToast('Saved Shopify Co-Master, U-Haul #046117 URL & Vision AI Credentials!');
+    showToast('Saved Shopify Co-Master, U-Haul #046117, Twilio Voice & Gemini AI Credentials!');
     await loadBootstrap();
+    if (typeof window.renderVoiceGeoB2bStudio === 'function') window.renderVoiceGeoB2bStudio(true);
   });
 
   document.getElementById('btn-sync-uhaul').addEventListener('click', async () => {
