@@ -219,6 +219,39 @@ const {
   getCustomerPortalDashboard,
   renderInvoiceHtml
 } = require('./dvi-crm-engine');
+const {
+  parseFormUrlEncoded,
+  handleTwilioIncoming,
+  handleTwilioTurn,
+  handleTwilioVoicemail,
+  handleTwilioStatusCallback,
+  simulateVoiceCall,
+  getGalaxyForwardingConfig,
+  listVoiceCalls,
+  getVoiceStats
+} = require('./voice-receptionist');
+const {
+  renderRobotsTxt,
+  renderLlmsTxt,
+  renderLlmsFullTxt,
+  renderAgentsMd,
+  renderPartSsrPage,
+  renderLandingPage,
+  buildShopifyGeoBundle,
+  buildGbpOptimizationKit
+} = require('./seo-geo-engine');
+const {
+  listB2bProspects,
+  createB2bProspect,
+  updateB2bProspect,
+  exportB2bShopsCsv,
+  generateB2bDonorMatchDrafts,
+  listB2bDrafts,
+  updateB2bDraftStatus,
+  handleWholesaleApplication,
+  generateCarPartIproFeedCsv,
+  getB2bSummary
+} = require('./b2b-growth-engine');
 
 const PORT = Number(process.env.PORT || 3000);
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -458,11 +491,35 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    // SEO Sitemap & Robots (always emit canonical live domain)
+    // SEO Sitemap, Robots, AI Search (GEO) & Server-Rendered Landing / Part Pages (always emit canonical live domain)
     if (method === 'GET' && pathname === '/robots.txt') {
       const canonicalBase = resolvePublicAppBaseUrl(getSettings());
-      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end(`User-agent: *\nAllow: /\nSitemap: ${canonicalBase}/sitemap.xml\n`);
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=300' });
+      res.end(renderRobotsTxt(canonicalBase));
+      return;
+    }
+
+    if (method === 'GET' && (pathname === '/llms.txt' || pathname === '/llms-full.txt' || pathname === '/agents.md')) {
+      const cfg = getSettings();
+      const canonicalBase = resolvePublicAppBaseUrl(cfg);
+      const items = db.prepare(`
+        SELECT i.*, d.vin AS donor_vin, d.year AS donor_year, d.make AS donor_make, d.model AS donor_model
+        FROM inventory_items i
+        LEFT JOIN donor_vehicles d ON d.id = i.donor_vehicle_id
+        WHERE i.status = 'active'
+        ORDER BY i.price_we_pull DESC
+      `).all();
+      const donors = db.prepare('SELECT * FROM donor_vehicles ORDER BY id ASC').all();
+      const body = pathname === '/llms-full.txt'
+        ? renderLlmsFullTxt(cfg, items, donors, canonicalBase)
+        : pathname === '/agents.md'
+          ? renderAgentsMd(cfg, items, donors, canonicalBase)
+          : renderLlmsTxt(cfg, items, donors, canonicalBase);
+      res.writeHead(200, {
+        'Content-Type': pathname === '/agents.md' ? 'text/markdown; charset=utf-8' : 'text/plain; charset=utf-8',
+        'Cache-Control': 'public, max-age=300'
+      });
+      res.end(body);
       return;
     }
 
@@ -472,13 +529,16 @@ const server = http.createServer(async (req, res) => {
       const items = db.prepare("SELECT sku, updated_at FROM inventory_items WHERE status = 'active'").all();
       const staticUrls = [
         `<url><loc>${canonicalBase}/</loc><lastmod>${todayIso}</lastmod><changefreq>daily</changefreq><priority>1.0</priority></url>`,
-        `<url><loc>${canonicalBase}/?view=parts</loc><lastmod>${todayIso}</lastmod><changefreq>daily</changefreq><priority>0.9</priority></url>`,
-        `<url><loc>${canonicalBase}/?view=repair</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
-        `<url><loc>${canonicalBase}/?view=uhaul</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
-        `<url><loc>${canonicalBase}/?view=support</loc><lastmod>${todayIso}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`
+        `<url><loc>${canonicalBase}/used-oem-auto-parts-tacoma-wa</loc><lastmod>${todayIso}</lastmod><changefreq>daily</changefreq><priority>0.95</priority></url>`,
+        `<url><loc>${canonicalBase}/b2b-wholesale-auto-parts</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.95</priority></url>`,
+        `<url><loc>${canonicalBase}/auto-repair-university-place-wa</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
+        `<url><loc>${canonicalBase}/uhaul-university-place-wa</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
+        `<url><loc>${canonicalBase}/?view=parts</loc><lastmod>${todayIso}</lastmod><changefreq>daily</changefreq><priority>0.85</priority></url>`,
+        `<url><loc>${canonicalBase}/?view=repair</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`,
+        `<url><loc>${canonicalBase}/?view=uhaul</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`
       ];
       const itemUrls = items.map(
-        (i) => `<url><loc>${canonicalBase}/?sku=${encodeURIComponent(i.sku)}</loc><lastmod>${(i.updated_at || todayIso).split('T')[0]}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`
+        (i) => `<url><loc>${canonicalBase}/parts/${encodeURIComponent(i.sku)}</loc><lastmod>${(i.updated_at || todayIso).split('T')[0]}</lastmod><changefreq>weekly</changefreq><priority>0.85</priority></url>`
       );
       const urls = [...staticUrls, ...itemUrls].join('\n  ');
       res.writeHead(200, {
@@ -486,6 +546,217 @@ const server = http.createServer(async (req, res) => {
         'Cache-Control': 'public, max-age=300'
       });
       res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  ${urls}\n</urlset>`);
+      return;
+    }
+
+    // Server-Rendered SEO Landing Pages (crawlable by Google & AI engines without JS)
+    const cleanLandingSlug = pathname.replace(/^\/pages\//, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+    if (
+      method === 'GET' &&
+      ['used-oem-auto-parts-tacoma-wa', 'b2b-wholesale-auto-parts', 'auto-repair-university-place-wa', 'uhaul-university-place-wa'].includes(cleanLandingSlug)
+    ) {
+      const cfg = getSettings();
+      const canonicalBase = resolvePublicAppBaseUrl(cfg);
+      const items = db.prepare(`
+        SELECT i.*, d.vin AS donor_vin, d.year AS donor_year, d.make AS donor_make, d.model AS donor_model
+        FROM inventory_items i
+        LEFT JOIN donor_vehicles d ON d.id = i.donor_vehicle_id
+        WHERE i.status = 'active'
+        ORDER BY i.price_we_pull DESC
+      `).all();
+      const donors = db.prepare('SELECT * FROM donor_vehicles ORDER BY id ASC').all();
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=180' });
+      res.end(renderLandingPage(cleanLandingSlug, cfg, items, donors, canonicalBase));
+      return;
+    }
+
+    // Server-Rendered Individual OEM Part Page (/parts/:sku) with Static Fitment Table + Product/Car JSON-LD
+    if (method === 'GET' && pathname.startsWith('/parts/') && pathname.length > '/parts/'.length) {
+      const skuParam = decodeURIComponent(pathname.slice('/parts/'.length).replace(/\/+$/, '')).trim();
+      const item = db.prepare('SELECT * FROM inventory_items WHERE UPPER(sku) = UPPER(?) LIMIT 1').get(skuParam);
+      if (!item) {
+        res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<h1>OEM Part Not Found or Sold</h1><p><a href="/">Browse Live Aldridge Auto Parts Inventory</a></p>');
+        return;
+      }
+      const donor = item.donor_vehicle_id
+        ? db.prepare('SELECT * FROM donor_vehicles WHERE id = ?').get(item.donor_vehicle_id)
+        : null;
+      const cfg = getSettings();
+      const canonicalBase = resolvePublicAppBaseUrl(cfg);
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=120' });
+      res.end(renderPartSsrPage(item, donor, cfg, canonicalBase));
+      return;
+    }
+
+    // ==================== v34.0 AI VOICE RECEPTIONIST (TWILIO + GEMINI 2.5 FLASH) ====================
+    if (method === 'POST' && pathname === '/api/voice/twilio/incoming') {
+      const raw = await readRawBody(req);
+      const form = raw.trim().startsWith('{') ? JSON.parse(raw) : parseFormUrlEncoded(raw);
+      const canonicalBase = resolvePublicAppBaseUrl(getSettings()) || baseUrl;
+      const twiml = await handleTwilioIncoming(form, canonicalBase);
+      res.writeHead(200, { 'Content-Type': 'text/xml; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(twiml);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/voice/twilio/turn') {
+      const raw = await readRawBody(req);
+      const form = raw.trim().startsWith('{') ? JSON.parse(raw) : parseFormUrlEncoded(raw);
+      const canonicalBase = resolvePublicAppBaseUrl(getSettings()) || baseUrl;
+      const result = await handleTwilioTurn(form, canonicalBase, { source: 'twilio' });
+      res.writeHead(200, { 'Content-Type': 'text/xml; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(result.twiml);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/voice/twilio/voicemail') {
+      const raw = await readRawBody(req);
+      const form = raw.trim().startsWith('{') ? JSON.parse(raw) : parseFormUrlEncoded(raw);
+      const twiml = await handleTwilioVoicemail(form);
+      res.writeHead(200, { 'Content-Type': 'text/xml; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(twiml);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/voice/twilio/status') {
+      const raw = await readRawBody(req);
+      const form = raw.trim().startsWith('{') ? JSON.parse(raw) : parseFormUrlEncoded(raw);
+      const out = await handleTwilioStatusCallback(form);
+      sendJson(res, 200, out);
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/voice/status') {
+      const cfg = getSettings();
+      const canonicalBase = resolvePublicAppBaseUrl(cfg) || baseUrl;
+      sendJson(res, 200, {
+        ok: true,
+        config: getGalaxyForwardingConfig(cfg, canonicalBase),
+        stats: getVoiceStats()
+      });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/voice/calls') {
+      const limit = Number(urlObj.searchParams.get('limit') || 50);
+      sendJson(res, 200, { ok: true, calls: listVoiceCalls(limit), stats: getVoiceStats() });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/voice/simulate') {
+      const body = JSON.parse((await readRawBody(req)) || '{}');
+      const canonicalBase = resolvePublicAppBaseUrl(getSettings()) || baseUrl;
+      const sim = await simulateVoiceCall(body, canonicalBase);
+      sendJson(res, 200, sim);
+      return;
+    }
+
+    // ==================== v34.0 AI SEARCH (GEO), SHOPIFY LIQUID & GBP KITS ====================
+    if (method === 'GET' && pathname === '/api/seo/shopify-bundle') {
+      const cfg = getSettings();
+      const canonicalBase = resolvePublicAppBaseUrl(cfg) || baseUrl;
+      const donors = db.prepare('SELECT * FROM donor_vehicles ORDER BY id ASC').all();
+      sendJson(res, 200, { ok: true, bundle: buildShopifyGeoBundle(cfg, donors, canonicalBase) });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/seo/gbp-kit') {
+      const cfg = getSettings();
+      const canonicalBase = resolvePublicAppBaseUrl(cfg) || baseUrl;
+      const items = db.prepare("SELECT * FROM inventory_items WHERE status = 'active'").all();
+      const donors = db.prepare('SELECT * FROM donor_vehicles ORDER BY id ASC').all();
+      sendJson(res, 200, { ok: true, kit: buildGbpOptimizationKit(cfg, items, donors, canonicalBase) });
+      return;
+    }
+
+    // ==================== v34.0 B2B PARTS GROWTH ENGINE ====================
+    if (method === 'GET' && pathname === '/api/b2b/prospects') {
+      const category = urlObj.searchParams.get('category') || 'all';
+      const status = urlObj.searchParams.get('status') || 'all';
+      const q = urlObj.searchParams.get('q') || '';
+      sendJson(res, 200, {
+        ok: true,
+        summary: getB2bSummary(),
+        prospects: listB2bProspects({ category, status, q })
+      });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/b2b/prospects') {
+      const body = JSON.parse((await readRawBody(req)) || '{}');
+      const created = createB2bProspect(body);
+      sendJson(res, 201, { ok: true, prospect: created });
+      return;
+    }
+
+    if (method === 'PATCH' && /^\/api\/b2b\/prospects\/\d+$/.test(pathname)) {
+      const id = Number(pathname.split('/').pop());
+      const body = JSON.parse((await readRawBody(req)) || '{}');
+      const updated = updateB2bProspect(id, body);
+      if (!updated) return sendJson(res, 404, { error: 'B2B shop prospect not found' });
+      sendJson(res, 200, { ok: true, prospect: updated });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/b2b/shops.csv') {
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="tacoma_b2b_shops.csv"'
+      });
+      res.end(exportB2bShopsCsv());
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/b2b/carpart-ipro-feed.csv') {
+      const cfg = getSettings();
+      const items = db.prepare("SELECT * FROM inventory_items WHERE status = 'active'").all();
+      const donors = db.prepare('SELECT * FROM donor_vehicles ORDER BY id ASC').all();
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="aldridge_carpart_ipro_feed.csv"'
+      });
+      res.end(generateCarPartIproFeedCsv(items, donors, cfg));
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/b2b/drafts') {
+      const limit = Number(urlObj.searchParams.get('limit') || 50);
+      sendJson(res, 200, { ok: true, drafts: listB2bDrafts(limit), summary: getB2bSummary() });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/b2b/generate-drafts') {
+      const body = JSON.parse((await readRawBody(req)) || '{}');
+      const cfg = getSettings();
+      const canonicalBase = resolvePublicAppBaseUrl(cfg) || baseUrl;
+      const items = db.prepare(`
+        SELECT i.*, d.vin AS donor_vin, d.year AS donor_year, d.make AS donor_make, d.model AS donor_model
+        FROM inventory_items i
+        LEFT JOIN donor_vehicles d ON d.id = i.donor_vehicle_id
+        WHERE i.status = 'active'
+      `).all();
+      const donors = db.prepare('SELECT * FROM donor_vehicles ORDER BY id ASC').all();
+      const out = generateB2bDonorMatchDrafts(cfg, items, donors, canonicalBase, body);
+      sendJson(res, 200, out);
+      return;
+    }
+
+    if (method === 'PATCH' && /^\/api\/b2b\/drafts\/\d+$/.test(pathname)) {
+      const id = Number(pathname.split('/').pop());
+      const body = JSON.parse((await readRawBody(req)) || '{}');
+      const updated = updateB2bDraftStatus(id, body.status);
+      if (!updated) return sendJson(res, 404, { error: 'Draft not found' });
+      sendJson(res, 200, { ok: true, draft: updated });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/b2b/wholesale-apply') {
+      const body = JSON.parse((await readRawBody(req)) || '{}');
+      const cfg = getSettings();
+      const canonicalBase = resolvePublicAppBaseUrl(cfg) || baseUrl;
+      const out = await handleWholesaleApplication(body, cfg, canonicalBase);
+      sendJson(res, 201, out);
       return;
     }
 
@@ -830,7 +1101,12 @@ const server = http.createServer(async (req, res) => {
         shopify_target: cfg.shopify_domain || 'aldridgesales.myshopify.com',
         ebay_target: `${cfg.ebay_seller_id || 'AABCAS'} (ebay.com US)`,
         shop_labor_rate_hourly: Number(cfg.shop_labor_rate || 174.99),
-        sw_version: 'v33.3',
+        sw_version: 'v34.0',
+        ai_voice_receptionist_enabled: true,
+        twilio_voice_configured: Boolean(cfg.twilio_account_sid && cfg.twilio_auth_token && cfg.twilio_phone_number),
+        geo_ai_discovery_endpoints: ['/llms.txt', '/llms-full.txt', '/agents.md'],
+        b2b_growth_engine_enabled: true,
+        b2b_wholesale_portal: '/b2b-wholesale-auto-parts',
         top200_deployment_endpoint: '/api/deployment/top200',
         top200_deployment_kit_zip: '/api/exports/top200-deployment-kit.zip',
         crosslist_cleanup_script: '/crosslist-cleanup.user.js',

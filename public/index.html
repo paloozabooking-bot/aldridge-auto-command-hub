@@ -35,12 +35,13 @@
   <meta name="twitter:image" content="https://aldridgeautosupply.com/assets/og-banner.jpg?v=11" />
   <meta name="twitter:image:alt" content="Aldridge Auto's Service &amp; Repair — Full Service Auto Repair &amp; U-Haul Rentals — (253) 245-4206" />
   <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="alternate" type="text/markdown" href="/llms.txt" title="Aldridge Auto LLMs Index" />
   <link rel="icon" href="/assets/aldridge-crest.jpg?v=11" />
   <link rel="apple-touch-icon" href="/assets/app-icon.jpg?v=11" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=33.3" />
+  <link rel="stylesheet" href="/styles.css?v=34.0" />
   <script type="application/ld+json" id="seo-json-ld">
   {
     "@context": "https://schema.org",
@@ -152,6 +153,36 @@
           "target": "https://aldridgeautosupply.com/?sku={search_term_string}",
           "query-input": "required name=search_term_string"
         }
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://aldridgeautosupply.com/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "What are the hours, labor rate, and inspection fee at Aldridge Auto's in University Place?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Aldridge Auto's Service & Repair (5115 66th St W, Bldg B, University Place, WA 98467) is open Mon–Fri 12:00 PM – 6:00 PM and Sat–Sun 2:00 PM – 5:00 PM (with 24-hour U-Haul return). Shop labor is $174.99/hr, Check Engine Light OBD-II scans are Free, and comprehensive multi-point / pre-purchase inspections are $100."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does Aldridge Auto Supply ship used OEM auto parts nationwide and offer B2B wholesale pricing?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Photographed 1-of-1 Used OEM parts under 70 lbs ship nationwide via calculated parcel carrier rates (+$10 handling, 3-day prep) or free counter pickup in University Place 98467 (70+ lbs are Local Pickup Only). Commercial repair shops, collision centers, and fleets save 20%–25% with B2B Shop Pro at aldridgeautosupply.com/b2b-wholesale-auto-parts."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Where can I rent a U-Haul truck or trailer near 66th St W in University Place, WA?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Aldridge Auto's is Authorized U-Haul Neighborhood Dealer #046117 at 5115 66th St W, Bldg B, University Place, WA 98467. Call (253) 948-3487 or reserve online with 24/7 Truck Share and 24-hour drop-off return."
+            }
+          }
+        ]
       }
     ]
   }
@@ -1813,10 +1844,32 @@
                 </div>
               </div>
               <div class="form-group">
-                <label for="set-gemini-key">Gemini Vision API Key (Optional — Powers Live Cloud Photo OCR)</label>
+                <label for="set-gemini-key">Gemini Vision &amp; Voice AI API Key (Paid Tier 1 <code>gemini-2.5-flash</code>)</label>
                 <input type="password" id="set-gemini-key" class="input mono" placeholder="AIzaSy..." />
               </div>
-              <button type="button" class="btn btn-dark" id="btn-save-api-vault" style="width:100%;">Save API &amp; Portal Credentials</button>
+              <hr style="border:none;border-top:1px solid var(--border-subtle);margin:0.85rem 0;" />
+              <div class="eyebrow-label" style="margin-bottom:0.45rem;">AI VOICE RECEPTIONIST &amp; SMS ROUTER (TWILIO — REPLACES SAMSUNG CALL ASSIST)</div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label for="set-twilio-sid">Twilio Account SID</label>
+                  <input type="text" id="set-twilio-sid" class="input mono" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" />
+                </div>
+                <div class="form-group">
+                  <label for="set-twilio-token">Twilio Auth Token</label>
+                  <input type="password" id="set-twilio-token" class="input mono" placeholder="Twilio Auth Token" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label for="set-twilio-phone">Dedicated Twilio Phone Number</label>
+                  <input type="text" id="set-twilio-phone" class="input mono" placeholder="+12535550100" />
+                </div>
+                <div class="form-group">
+                  <label for="set-voice-forward">Owner SMS Alert Line (Chris)</label>
+                  <input type="text" id="set-voice-forward" class="input mono" placeholder="(253) 245-4206" />
+                </div>
+              </div>
+              <button type="button" class="btn btn-dark" id="btn-save-api-vault" style="width:100%;">Save API, Voice &amp; Portal Credentials</button>
             </div>
 
             <div class="surface-card" style="border-color:hsl(0, 55%, 82%);">
@@ -1830,8 +1883,9 @@
         </div>
       </div>
 
-      <!-- STAFF TAB 7: LAUNCH CENTER — WAVE 1 PROOF OF DOMINANCE, 30S INFOMERCIAL STUDIO, SHOPIFY SYNC, ADS, SOCIAL & SEO -->
+      <!-- STAFF TAB 7: LAUNCH CENTER — AI VOICE RECEPTIONIST, GEO/SEO, B2B GROWTH, WAVE 1 STUDIO, SHOPIFY SYNC, ADS & SOCIAL -->
       <div class="staff-section" id="staff-launch-kit">
+        <div id="voice-geo-b2b-studio-host"></div>
         <div id="wave1-launch-studio-host"></div>
         <!-- Clean 57-SKU Single-Variant Shopify Sync Console -->
         <div class="surface-card" style="margin-bottom:1.35rem;border-left:4px solid var(--brand-amber);">
@@ -2048,6 +2102,9 @@
           <li><button type="button" onclick="switchCustomerView('view-portal')">My Garage &amp; DVI Portal</button></li>
           <li><button type="button" onclick="switchCustomerView('view-support')">Inquiries, Warranty &amp; Returns</button></li>
           <li><button type="button" onclick="window.openMembershipModal && window.openMembershipModal('vip_driver_pass')">VIP &amp; Shop Pro Pricing</button></li>
+          <li><a href="/b2b-wholesale-auto-parts">B2B Commercial Wholesale Parts</a></li>
+          <li><a href="/used-oem-auto-parts-tacoma-wa">Used OEM Parts Tacoma / UP</a></li>
+          <li><a href="/auto-repair-university-place-wa">Auto Repair University Place</a></li>
         </ul>
       </div>
 
@@ -2073,8 +2130,9 @@
     </div>
   </footer>
 
-  <script src="/app.js?v=33.3"></script>
-  <script src="/review-workspace.js?v=33.3"></script>
+  <script src="/app.js?v=34.0"></script>
+  <script src="/review-workspace.js?v=34.0"></script>
+  <script src="/voice-geo-b2b.js?v=34.0"></script>
   <script src="/storefront-menu.js?v=30.0"></script>
   <script src="/sourcing-storefront.js?v=30.0"></script>
   <script src="/vin-aggregator-ui.js?v=30.0"></script>
