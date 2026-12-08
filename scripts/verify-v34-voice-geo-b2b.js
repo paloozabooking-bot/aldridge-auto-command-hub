@@ -157,7 +157,7 @@ async function main() {
         expectDept: 'repair',
         assertFn: (res) => {
           assert.ok(res.spoken_reply.includes('$174.99'), 'Quotes verified $174.99/hr labor rate');
-          assert.ok(/free check engine/i.test(res.spoken_reply), 'Mentions Free Check Engine Light scan');
+          assert.ok(/check engine/i.test(res.spoken_reply) && /book/i.test(res.spoken_reply), 'Offers bay appointment booking');
           assert.ok(res.caller_sms_preview.includes('/auto-repair-university-place-wa'), 'Caller SMS links repair page');
         }
       },
@@ -194,6 +194,69 @@ async function main() {
       assert.ok(data.inquiry_ticket && data.inquiry_ticket.startsWith('AI-'), `${sc.name} logged CRM inquiry ticket`);
       sc.assertFn(data);
     }
+
+    // Multi-turn ZERO-CIRCLE Finality Test 1: Repair -> Vehicle/Issue -> Day/Time -> REAL SQLite Appointment + <Hangup />
+    const repT1 = await (await fetch(`${base}/api/voice/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ call_sid: 'SIM-REPAIR-FLOW', caller_phone: '(253) 555-0121', utterance: 'Repair' })
+    })).json();
+    assert.strictEqual(repT1.funnel_stage, 'repair_ask_details');
+    assert.strictEqual(repT1.should_end, false);
+
+    const repT2 = await (await fetch(`${base}/api/voice/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ call_sid: 'SIM-REPAIR-FLOW', caller_phone: '(253) 555-0121', utterance: 'My 2010 Toyota Tundra brakes are squeaking' })
+    })).json();
+    assert.strictEqual(repT2.funnel_stage, 'repair_ask_slot');
+    assert.ok(/book a bay appointment/i.test(repT2.spoken_reply), 'Repair Turn 2 explicitly offers appointment booking');
+
+    const repT3 = await (await fetch(`${base}/api/voice/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ call_sid: 'SIM-REPAIR-FLOW', caller_phone: '(253) 555-0121', utterance: 'Tom, tomorrow at 2 PM' })
+    })).json();
+    assert.strictEqual(repT3.funnel_stage, 'repair_booked');
+    assert.strictEqual(repT3.should_end, true);
+    assert.ok(repT3.booking_code && repT3.booking_code.startsWith('APT-'), 'Real appointment booking_code generated');
+    assert.ok(repT3.twiml_preview.includes('<Hangup />') && !repT3.twiml_preview.includes('<Gather'), 'Final repair booking hangs up cleanly without looping');
+    const apptRow = db.prepare('SELECT * FROM appointments WHERE booking_code = ?').get(repT3.booking_code);
+    assert.ok(apptRow && apptRow.appointment_type === 'repair', 'Real repair appointment persisted in SQLite appointments table');
+
+    // Multi-turn ZERO-CIRCLE Finality Test 2: Parts -> Tundra Headlight -> Pickup -> Real Part Hold + <Hangup />
+    const partT1 = await (await fetch(`${base}/api/voice/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ call_sid: 'SIM-PARTS-FLOW', caller_phone: '(253) 555-0122', utterance: '2010 Toyota Tundra headlight' })
+    })).json();
+    assert.strictEqual(partT1.funnel_stage, 'parts_confirm_hold');
+    const partT2 = await (await fetch(`${base}/api/voice/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ call_sid: 'SIM-PARTS-FLOW', caller_phone: '(253) 555-0122', utterance: 'Dave, pickup please' })
+    })).json();
+    assert.strictEqual(partT2.funnel_stage, 'parts_finalized');
+    assert.strictEqual(partT2.should_end, true);
+    assert.ok(partT2.booking_code.startsWith('APT-') && partT2.twiml_preview.includes('<Hangup />'));
+
+    // Multi-turn ZERO-CIRCLE Finality Test 3: U-Haul -> 15 foot truck Saturday -> Logged Reservation + <Hangup />
+    const uhT1 = await (await fetch(`${base}/api/voice/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ call_sid: 'SIM-UHAUL-FLOW', caller_phone: '(253) 555-0123', utterance: 'U-Haul' })
+    })).json();
+    assert.strictEqual(uhT1.funnel_stage, 'uhaul_ask_details');
+    assert.strictEqual(uhT1.matched_parts.length, 0);
+    const uhT2 = await (await fetch(`${base}/api/voice/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ call_sid: 'SIM-UHAUL-FLOW', caller_phone: '(253) 555-0123', utterance: 'Alex, 15 foot truck this Saturday' })
+    })).json();
+    assert.strictEqual(uhT2.funnel_stage, 'uhaul_booked');
+    assert.strictEqual(uhT2.should_end, true);
+    assert.strictEqual(uhT2.matched_parts.length, 0);
+    assert.ok(uhT2.booking_code.startsWith('APT-') && uhT2.twiml_preview.includes('<Hangup />'));
 
     const vmRes = await fetch(`${base}/api/voice/twilio/voicemail`, {
       method: 'POST',

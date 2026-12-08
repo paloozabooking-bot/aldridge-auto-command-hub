@@ -39,6 +39,21 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_voice_call_logs_dept ON voice_call_logs(department);
 `);
 
+// Safe additive funnel state columns for finite, zero-loop call flows
+for (const [col, def] of [
+  ['funnel_stage', "TEXT DEFAULT 'greeting'"],
+  ['booking_code', "TEXT DEFAULT ''"],
+  ['preferred_slot', "TEXT DEFAULT ''"],
+  ['symptom_or_request', "TEXT DEFAULT ''"]
+]) {
+  try {
+    const cols = db.prepare('PRAGMA table_info(voice_call_logs)').all();
+    if (!cols.some((c) => c.name === col)) {
+      db.exec(`ALTER TABLE voice_call_logs ADD COLUMN ${col} ${def};`);
+    }
+  } catch (_) {}
+}
+
 const GEMINI_VOICE_MODEL = 'gemini-2.5-flash';
 const DEFAULT_TTS_VOICE = 'Google.en-US-Chirp3-HD-Aoede';
 
@@ -502,90 +517,133 @@ CRITICAL RULES:
 - Continually remind callers that for the fastest help they can text 253-245-4206, download our app at aldridgeautosupply.com, or press zero anytime to skip the AI and leave a message.`;
 }
 
-function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUrl) {
+function extractPreferredSlot(text) {
+  const raw = String(text || '').trim();
+  const lower = raw.toLowerCase();
+  const dayMatch = lower.match(/\b(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|this weekend|next week|next\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/i);
+  const timeMatch = lower.match(/\b(\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?|o'?clock)?|noon|afternoon|morning|evening|around\s+\d{1,2}(?::\d{2})?)\b/i);
+
+  const dayLabel = dayMatch ? dayMatch[1] : '';
+  const timeLabel = timeMatch ? timeMatch[1] : '';
+
+  // Compute an ISO date estimate for the appointments table
+  const now = new Date();
+  let targetDate = new Date(now.getTime());
+  if (/tomorrow/i.test(dayLabel)) {
+    targetDate.setDate(now.getDate() + 1);
+  } else if (/monday|tuesday|wednesday|thursday|friday|saturday|sunday/i.test(dayLabel)) {
+    const names = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+    const wanted = names.findIndex((n) => dayLabel.toLowerCase().includes(n));
+    if (wanted >= 0) {
+      let diff = (wanted - now.getDay() + 7) % 7;
+      if (diff === 0) diff = 7;
+      targetDate.setDate(now.getDate() + diff);
+    }
+  } else if (/weekend/i.test(dayLabel)) {
+    let diff = (6 - now.getDay() + 7) % 7;
+    if (diff === 0) diff = 7;
+    targetDate.setDate(now.getDate() + diff);
+  } else {
+    targetDate.setDate(now.getDate() + 1);
+  }
+
+  const isoDate = targetDate.toISOString().split('T')[0];
+  const preferredTime = timeLabel ? timeLabel.toUpperCase().replace(/\./g, '') : '2:00 PM';
+  const display = [dayLabel, timeLabel].filter(Boolean).join(' at ').trim();
+  return {
+    found: Boolean(dayLabel || timeLabel),
+    preferred_date: isoDate,
+    preferred_time: preferredTime,
+    display: display || `${isoDate} at ${preferredTime}`
+  };
+}
+
+function extractSimpleName(text) {
+  const fromPattern = extractCallerName(text);
+  if (fromPattern) return fromPattern;
+  const cleaned = String(text || '').replace(/[^a-zA-Z\s'-]/g, ' ').trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  const skip = new Set([
+    'yes', 'yeah', 'yep', 'sure', 'ok', 'okay', 'no', 'nope', 'pickup', 'pick', 'up', 'ship',
+    'shipping', 'today', 'tomorrow', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday',
+    'saturday', 'sunday', 'please', 'thanks', 'thank', 'you', 'parts', 'repair', 'uhaul',
+    'truck', 'trailer', 'reservation', 'appointment', 'book', 'morning', 'afternoon', 'noon',
+    'around', 'at', 'for', 'on', 'the', 'my', 'name', 'is', 'im', 'i', 'want', 'need', 'to'
+  ]);
+  const nameWords = [];
+  for (const w of words) {
+    if (skip.has(w.toLowerCase())) continue;
+    if (w.length >= 2 && w.length <= 16) nameWords.push(w[0].toUpperCase() + w.slice(1).toLowerCase());
+    if (nameWords.length >= 2) break;
+  }
+  return nameWords.join(' ');
+}
+
+function createVoiceAppointment({ callRow, appointmentType, serviceCategory, linkedSku = '', preferredDate, preferredTime, notes = '' }) {
+  if (callRow.booking_code) return callRow.booking_code;
+  const now = new Date().toISOString();
+  const code = `APT-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+  const callerName = callRow.caller_name || `Phone Caller ${formatUsPhoneDisplay(callRow.caller_phone)}`;
+  const phone = callRow.caller_phone || '(253) 000-0000';
+  let customerId = null;
+  try {
+    const cust = upsertCustomer({
+      name: callerName,
+      phone,
+      notes: `Booked via AI Voice Receptionist (${code}) — ${serviceCategory}`
+    });
+    customerId = cust?.id || null;
+  } catch (_) {}
+
+  try {
+    db.prepare(`
+      INSERT INTO appointments (
+        booking_code, customer_id, customer_name, customer_email, customer_phone,
+        appointment_type, service_category, vehicle_vin, vehicle_ymm,
+        linked_order_number, linked_sku, preferred_date, preferred_time,
+        booking_mode, status, assigned_bay, staff_notes, customer_notes, created_at
+      ) VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, '', ?, ?, ?, 'staff_approval', 'pending_approval', 'Unassigned', ?, ?, ?)
+    `).run(
+      code,
+      customerId,
+      callerName,
+      phone,
+      appointmentType || 'repair',
+      serviceCategory || 'Auto Repair / Diagnostics',
+      callRow.vin || '',
+      callRow.vehicle_info || '',
+      linkedSku || '',
+      preferredDate || new Date(Date.now() + 86400000).toISOString().split('T')[0],
+      preferredTime || '2:00 PM',
+      `Booked by AI Voice Receptionist (Call ${callRow.call_sid})`,
+      String(notes || callRow.symptom_or_request || callRow.part_query || '').slice(0, 400),
+      now
+    );
+    db.prepare('UPDATE voice_call_logs SET booking_code = ?, updated_at = ? WHERE call_sid = ?')
+      .run(code, now, callRow.call_sid);
+    return code;
+  } catch (_) {
+    return code;
+  }
+}
+
+function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUrl, ctx = {}) {
   const s = settings || getSettings();
   const labor = Number(s.labor_rate_hourly || 174.99).toFixed(2);
-  const shortExit = `You can also text 253-245-4206, use our app at aldridgeautosupply.com, or press zero to leave a message.`;
+  const stage = String(ctx.stage || 'greeting');
+  const turnNum = Number(ctx.turnNum || 1);
+  const existingVeh = String(ctx.vehicle_info || '').trim();
+  const existingName = String(ctx.caller_name || '').trim();
+  const existingReq = String(ctx.symptom_or_request || '').trim();
+  const existingMatches = Array.isArray(ctx.existing_matches) ? ctx.existing_matches : [];
+  const slot = extractPreferredSlot(utterance);
+  const spokenName = extractSimpleName(utterance) || existingName;
+  const wordCount = String(utterance || '').trim().split(/\s+/).filter(Boolean).length;
 
-  if (dept === 'uhaul') {
-    const isReservationAsk = /\b(reservation|reserve|book|saturday|sunday|monday|tuesday|wednesday|thursday|friday|tomorrow|today|weekend|10\s*foot|15\s*foot|20\s*foot|26\s*foot|trailer|van)\b/i.test(String(utterance || ''));
-    return {
-      spoken: isReservationAsk
-        ? `Got it — I logged your U-Haul request for Chris! To lock in live stock right now, reserve at aldridgeautosupply.com or U-Haul.com under Dealer 046117, text 253-245-4206, or press zero to leave a message.`
-        : `For U-Haul Dealer 046117, we're open weekdays 12 to 6 and weekends 2 to 5, with 24-hour drop-off. Reserve live availability at aldridgeautosupply.com or U-Haul.com, text 253-245-4206, or press zero to leave a message.`,
-      callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117 (5115 66th St W, Bldg B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off)\nReserve live inventory: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\nOr use our app: ${baseUrl}/uhaul-university-place-wa\nQuestions? Text (253) 245-4206`,
-      actionNeeded: 'Verify U-Haul #046117 lot availability & follow up if caller needs dispatch help',
-      shouldEnd: false
-    };
-  }
-
-  if (dept === 'sales') {
-    return {
-      spoken: `For our 2018 DRV Mobile Suites RV at $59,990 firm, or the Ford F-450 package at $99,990, share your name and best time to talk — or text 253-245-4206 or press zero to leave a message.`,
-      callerSms: `Aldridge Auto's Estate Vehicle Inquiry Logged — Chris Aldridge will text/call you back from (253) 245-4206 regarding the 2018 DRV Mobile Suites 40KSSB4 ($59,990) / 2014 Ford F-450 Dually ($99,990 package).`,
-      actionNeeded: 'HIGH PRIORITY: Call/text Estate RV & F-450 buyer back directly',
-      shouldEnd: false
-    };
-  }
-
-  if (dept === 'b2b') {
-    if (matchedParts.length > 0) {
-      const top = matchedParts[0];
-      return {
-        spoken: `We have ${top.title} on our shelf — retail is $${top.price_usd.toFixed(2)}, and B2B Shop Pro is $${top.b2b_price_usd.toFixed(2)} (${top.b2b_discount_pct}% off). Tell me your shop name for pickup, or press zero to leave a message.`,
-        callerSms: `Aldridge Auto's B2B Wholesale Desk (98467):\nMatched: ${top.title} (SKU ${top.sku}) — Retail $${top.price_usd.toFixed(2)} | Shop Pro $${top.b2b_price_usd.toFixed(2)}\nPart Link: ${top.url}\nCommercial B2B Portal: ${baseUrl}/b2b-wholesale-auto-parts\nText Chris directly: (253) 245-4206`,
-        actionNeeded: `B2B Shop Inquiry for ${top.sku} — approve wholesale/bulk order & coordinate pickup`,
-        shouldEnd: false
-      };
-    }
-    return {
-      spoken: `Local repair and body shops save 20 to 25 percent with B2B Shop Pro! Tell me your shop name and part needed, or text 253-245-4206 or press zero to leave a message.`,
-      callerSms: `Aldridge Auto's B2B Wholesale Auto Parts (Tacoma / University Place 98467):\n20%–25% B2B Shop Pro pricing • VIN-verified OEM parts • Priority counter pickup\nApply / Browse: ${baseUrl}/b2b-wholesale-auto-parts\nText Parts Desk: (253) 245-4206`,
-      actionNeeded: 'B2B Commercial Shop lead — check part request & activate Shop Pro wholesale account',
-      shouldEnd: false
-    };
-  }
-
-  if (dept === 'parts') {
-    if (matchedParts.length > 0) {
-      const top = matchedParts[0];
-      return {
-        spoken: `Good news — we have ${top.title} on our shelf right now for $${top.price_usd.toFixed(2)}. Need another part, or want to confirm fitment? ${shortExit}`,
-        callerSms: `Aldridge Auto Supply — Verified OEM Part In Stock:\n${top.title} (${top.sku}) — $${top.price_usd.toFixed(2)}\n${top.shipping_mode}\nView & Order: ${top.url}\nQuestions? Text (253) 245-4206`,
-        actionNeeded: `Follow up on OEM part ${top.sku} ($${top.price_usd.toFixed(2)}) — verify VIN fitment if needed`,
-        shouldEnd: false
-      };
-    }
-    const parsedReq = parseRequestedPartQuery(utterance);
-    const askedSpecific = Boolean(parsedReq.make || parsedReq.model || parsedReq.component || parsedReq.vin);
-    if (askedSpecific) {
-      const requestedLabel = [parsedReq.year, parsedReq.make, parsedReq.model, parsedReq.component?.key?.replace('_', ' ')].filter(Boolean).join(' ');
-      return {
-        spoken: `We don't have a ${requestedLabel || 'match for that part'} on our used shelf right now, but we can source one wholesale! ${shortExit}`,
-        callerSms: `Aldridge Auto Supply — Wholesale Part Sourcing Request (${requestedLabel || 'OEM Part'}):\nBrowse live shelf or request sourcing in our app: ${baseUrl}/used-oem-auto-parts-tacoma-wa\nFastest quote: Text your 17-digit VIN & part needed to (253) 245-4206`,
-        actionNeeded: `Wholesale sourcing quote needed: ${requestedLabel || utterance}`,
-        shouldEnd: false
-      };
-    }
-    return {
-      spoken: `Sure thing — what year, make, model, and part are you looking for? ${shortExit}`,
-      callerSms: `Aldridge Auto Supply — Live OEM Parts Store (5115 66th St W, Bldg B, University Place 98467):\nSearch by VIN, Plate, or Year/Make/Model: ${baseUrl}/used-oem-auto-parts-tacoma-wa\nFastest reply: Text your VIN & part needed to (253) 245-4206`,
-      actionNeeded: 'Check OEM shelf / commercial sourcing for caller part request',
-      shouldEnd: false
-    };
-  }
-
-  if (dept === 'repair') {
-    return {
-      spoken: `For Service and Repair, our rate is $${labor} an hour, we offer a free Check Engine Light scan, and inspections are $100. Tell me your vehicle and what's going on — or text 253-245-4206, use our app, or press zero to leave a message.`,
-      callerSms: `Aldridge Auto's 5.0★ Service & Repair (5115 66th St W, Bldg B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM\nRate: $${labor}/hr • Free Check Engine Scan • $100 Inspection\nBook Online: ${baseUrl}/auto-repair-university-place-wa\nText Us: (253) 245-4206`,
-      actionNeeded: 'Review repair intake symptoms & text appointment slot to caller',
-      shouldEnd: false
-    };
-  }
-
+  // 0. Instant Voicemail / Skip Escape Hatch
   if (dept === 'voicemail') {
     return {
+      nextStage: 'voicemail',
       spoken: `No problem — leave your message after the tone and we'll get it right to Chris. For the fastest reply, text 253-245-4206 or use aldridgeautosupply.com.`,
       callerSms: `Aldridge Auto Supply — Fastest way to reach us is texting (253) 245-4206 or using our app: ${baseUrl}\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM.`,
       actionNeeded: 'Listen/read caller voicemail & text back from (253) 245-4206',
@@ -594,32 +652,248 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
     };
   }
 
+  // 1. REPAIR FUNNEL: Details -> Pick Day/Time -> Book Real Appointment & Hangup (ZERO CIRCLES)
+  if (dept === 'repair') {
+    const vehNow = existingVeh || extractVehicleSummary(utterance);
+    const hasSymptom = Boolean(
+      existingReq ||
+      (wordCount >= 3 && !/^(repair|auto repair|service|mechanic|book|appointment|yes|yeah)$/i.test(String(utterance || '').trim()))
+    );
+
+    // Stage 3 (FINALITY): Already asked for appointment slot OR caller already gave day/time -> BOOK REAL APPOINTMENT & HANG UP!
+    if (stage === 'repair_ask_slot' || (vehNow && slot.found)) {
+      const nameGreet = spokenName ? `, ${spokenName}` : '';
+      return {
+        nextStage: 'repair_booked',
+        bookAppointment: {
+          appointmentType: 'repair',
+          serviceCategory: 'Auto Repair / Diagnostics',
+          preferredDate: slot.preferred_date,
+          preferredTime: slot.preferred_time,
+          notes: [vehNow, existingReq || utterance].filter(Boolean).join(' — ')
+        },
+        spoken: `You're all set${nameGreet}! I booked your repair appointment request for ${slot.display} — confirmation {{BOOKING_CODE}}. Chris will text you from 253-245-4206 to confirm your bay, and you can also track it on aldridgeautosupply.com. Thanks for calling Aldridge Auto Supply!`,
+        callerSms: `Aldridge Auto's 5.0★ Repair Appointment Request Logged ({{BOOKING_CODE}}):\nRequested: ${slot.display}\nVehicle/Issue: ${[vehNow, existingReq || utterance].filter(Boolean).join(' — ')}\nAddress: 5115 66th St W, Bldg B, University Place, WA 98467\nTrack or message us: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
+        actionNeeded: `BOOKED REPAIR APPT ({{BOOKING_CODE}}) for ${slot.display} — ${vehNow || 'Vehicle TBD'}`,
+        shouldEnd: true
+      };
+    }
+
+    // Stage 2: Caller gave vehicle/issue -> Ask for name + day/time to book appointment!
+    if (stage === 'repair_ask_details' || vehNow || hasSymptom) {
+      const issueLabel = vehNow || 'your vehicle';
+      return {
+        nextStage: 'repair_ask_slot',
+        spoken: `Got it for ${issueLabel} — our rate is $${labor} an hour, Check Engine Light scans are free, and inspections are $100. Want to book a bay appointment? Just tell me your name and what day and time works — we're open weekdays 12 to 6 and weekends 2 to 5.`,
+        callerSms: `Aldridge Auto's 5.0★ Service & Repair (5115 66th St W, Bldg B, University Place, WA 98467)\nRate: $${labor}/hr • Free Check Engine Scan • $100 Inspection\nBook Online: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
+        actionNeeded: `Repair quote started for ${issueLabel} — awaiting appointment slot`,
+        shouldEnd: false
+      };
+    }
+
+    // Stage 1: Caller just said "Repair" -> Ask vehicle & what it needs
+    return {
+      nextStage: 'repair_ask_details',
+      spoken: `Sure thing! Our shop rate is $${labor} an hour, we offer a free Check Engine Light scan, and inspections are $100. What's your vehicle year, make, model, and what does it need? Or press zero anytime to leave a message.`,
+      callerSms: `Aldridge Auto's 5.0★ Service & Repair (5115 66th St W, Bldg B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM\nRate: $${labor}/hr • Free Check Engine Scan • $100 Inspection\nBook Online: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
+      actionNeeded: 'Repair inquiry started — collecting vehicle & symptoms',
+      shouldEnd: false
+    };
+  }
+
+  // 2. U-HAUL FUNNEL: Details -> Log Reservation Request & Hangup (ZERO PARTS CROSS-TALK, ZERO CALL LOOP)
+  if (dept === 'uhaul') {
+    const hasDetails = Boolean(
+      slot.found ||
+      /\b(10\s*foot|15\s*foot|20\s*foot|26\s*foot|trailer|cargo\s*van|box\s*truck|one.?way|in.?town|local)\b/i.test(String(utterance || ''))
+    );
+
+    if (stage === 'uhaul_ask_details' || hasDetails) {
+      const nameGreet = spokenName ? `, ${spokenName}` : '';
+      return {
+        nextStage: 'uhaul_booked',
+        bookAppointment: {
+          appointmentType: 'uhaul',
+          serviceCategory: 'U-Haul #046117 Reservation Request',
+          preferredDate: slot.preferred_date,
+          preferredTime: slot.preferred_time,
+          notes: String(utterance || existingReq || 'U-Haul truck/trailer inquiry')
+        },
+        spoken: `Got it${nameGreet}! I logged your U-Haul Dealer 046117 reservation request — confirmation {{BOOKING_CODE}}. To lock in live lot stock right now, finish booking at aldridgeautosupply.com or U-Haul.com, or text 253-245-4206. Thanks for calling Aldridge Auto Supply!`,
+        callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117 ({{BOOKING_CODE}})\n5115 66th St W, Bldg B, University Place, WA 98467\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off)\nLock in live lot stock: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\nOr use our app: ${baseUrl}/uhaul-university-place-wa | Text (253) 245-4206`,
+        actionNeeded: `U-HAUL #046117 REQUEST ({{BOOKING_CODE}}) — ${String(utterance || '').slice(0, 120)}`,
+        shouldEnd: true
+      };
+    }
+
+    return {
+      nextStage: 'uhaul_ask_details',
+      spoken: `For U-Haul Dealer 046117, we're open weekdays 12 to 6 and weekends 2 to 5, with 24-hour drop-off. Tell me your name, truck or trailer size, and date to log your reservation — or press zero to leave a message.`,
+      callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117 (5115 66th St W, Bldg B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off)\nReserve live inventory: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\nQuestions? Text (253) 245-4206`,
+      actionNeeded: 'U-Haul #046117 inquiry started — awaiting truck size & date',
+      shouldEnd: false
+    };
+  }
+
+  // 3. ESTATE SALES FUNNEL: Capture Buyer & Close Cleanly
+  if (dept === 'sales') {
+    if (stage === 'sales_ask_contact' || spokenName || slot.found) {
+      const nameGreet = spokenName ? `, ${spokenName}` : '';
+      return {
+        nextStage: 'sales_logged',
+        spoken: `Got it${nameGreet}! I sent a high-priority alert to Chris for the 2018 DRV Mobile Suites RV ($59,990 firm) and 2014 Ford F-450 package ($99,990) — he'll follow up from 253-245-4206. Thanks for calling!`,
+        callerSms: `Aldridge Auto Supply — High-priority inquiry logged for the 2018 DRV Mobile Suites 40KSSB4 ($59,990) / 2014 Ford F-450 Dually ($99,990 package). Chris will reach out from (253) 245-4206.`,
+        actionNeeded: `HIGH PRIORITY ESTATE RV/F-450 BUYER: ${spokenName || 'Caller'} — ${String(utterance || '').slice(0, 120)}`,
+        shouldEnd: true
+      };
+    }
+    return {
+      nextStage: 'sales_ask_contact',
+      spoken: `For our 2018 DRV Mobile Suites fifth-wheel RV at $59,990 firm, or the Ford F-450 package at $99,990, tell me your name and best time for Chris to call or text you back — or press zero to leave a message.`,
+      callerSms: `Aldridge Auto's Estate Vehicle Inquiry — Chris will follow up from (253) 245-4206 regarding the 2018 DRV Mobile Suites ($59,990) / 2014 Ford F-450 package ($99,990).`,
+      actionNeeded: 'HIGH PRIORITY: Estate RV & F-450 buyer',
+      shouldEnd: false
+    };
+  }
+
+  // 4. PARTS & B2B WHOLESALE FUNNEL: Lookup -> Confirm Hold/Sale OR Wholesale Sourcing -> Finalize & Hangup!
+  if (dept === 'parts' || dept === 'b2b') {
+    const isB2b = dept === 'b2b';
+    const activeMatch = matchedParts[0] || existingMatches[0] || null;
+
+    // Stage 3A (FINALITY — Shelf Part Hold / Order Confirmed!)
+    if (stage === 'parts_confirm_hold' && activeMatch) {
+      const isShip = /\b(ship|shipping|deliver|mail|send link|checkout|online|buy)\b/i.test(String(utterance || ''));
+      const modeText = isShip ? 'online checkout link' : 'counter pickup hold in University Place';
+      const priceShown = isB2b ? activeMatch.b2b_price_usd : activeMatch.price_usd;
+      const nameGreet = spokenName ? `, ${spokenName}` : '';
+      return {
+        nextStage: 'parts_finalized',
+        bookAppointment: {
+          appointmentType: 'parts_pickup',
+          serviceCategory: isB2b ? 'B2B Wholesale Part Hold' : (isShip ? 'OEM Part Online Sale Lead' : 'OEM Part Counter Pickup Hold'),
+          linkedSku: activeMatch.sku,
+          preferredDate: slot.preferred_date,
+          preferredTime: slot.preferred_time,
+          notes: `${activeMatch.title} (${activeMatch.sku}) — $${priceShown.toFixed(2)} | ${modeText}`
+        },
+        spoken: `Awesome${nameGreet}! I logged your ${modeText} for ${activeMatch.title} at $${priceShown.toFixed(2)} — confirmation {{BOOKING_CODE}}. You can also grab it right now at aldridgeautosupply.com or text 253-245-4206. Thanks for calling Aldridge Auto Supply!`,
+        callerSms: `Aldridge Auto Supply — Part Hold Logged ({{BOOKING_CODE}}):\n${activeMatch.title} (${activeMatch.sku}) — $${priceShown.toFixed(2)}\nBuy Online Now: ${activeMatch.url}\nPickup: 5115 66th St W, Bldg B, University Place, WA 98467 | Text (253) 245-4206`,
+        actionNeeded: `PART SALE/HOLD ({{BOOKING_CODE}}): ${activeMatch.sku} ($${priceShown.toFixed(2)}) — ${modeText}`,
+        shouldEnd: true
+      };
+    }
+
+    // Stage 3B (FINALITY — Wholesale Sourcing Request Confirmed!)
+    if (stage === 'parts_offer_sourcing') {
+      const reqItem = existingReq || utterance || 'OEM part';
+      const nameGreet = spokenName ? `, ${spokenName}` : '';
+      return {
+        nextStage: 'parts_sourcing_logged',
+        bookAppointment: {
+          appointmentType: 'parts_pickup',
+          serviceCategory: 'Commercial Wholesale Part Sourcing Quote',
+          preferredDate: slot.preferred_date,
+          preferredTime: slot.preferred_time,
+          notes: `Wholesale sourcing needed: ${reqItem} | Caller reply: ${utterance}`
+        },
+        spoken: `Got it${nameGreet}! I sent your wholesale sourcing request straight to Chris — confirmation {{BOOKING_CODE}}. For the fastest quote, text your 17-digit VIN to 253-245-4206 or check aldridgeautosupply.com. Have a great day!`,
+        callerSms: `Aldridge Auto Supply — Wholesale Part Sourcing Logged ({{BOOKING_CODE}}):\nRequest: ${reqItem}\nFastest quote: Text your 17-digit VIN to (253) 245-4206 or visit ${baseUrl}/used-oem-auto-parts-tacoma-wa`,
+        actionNeeded: `WHOLESALE SOURCING ({{BOOKING_CODE}}): ${reqItem}`,
+        shouldEnd: true
+      };
+    }
+
+    // Stage 2A: Exact Shelf Match Found -> Ask Name + Pickup/Ship to close the sale!
+    if (matchedParts.length > 0) {
+      const top = matchedParts[0];
+      if (isB2b) {
+        return {
+          nextStage: 'parts_confirm_hold',
+          spoken: `Good news — we have ${top.title} on our shelf! Retail is $${top.price_usd.toFixed(2)}, and B2B Shop Pro is $${top.b2b_price_usd.toFixed(2)} (${top.b2b_discount_pct}% off). Say your shop name and 'pickup' or 'ship' to lock it in — or press zero to leave a message.`,
+          callerSms: `Aldridge Auto's B2B Wholesale Desk (98467):\nMatched: ${top.title} (SKU ${top.sku}) — Retail $${top.price_usd.toFixed(2)} | Shop Pro $${top.b2b_price_usd.toFixed(2)}\nPart Link: ${top.url}\nCommercial B2B Portal: ${baseUrl}/b2b-wholesale-auto-parts | Text (253) 245-4206`,
+          actionNeeded: `B2B Shop match for ${top.sku} — awaiting pickup/ship confirmation`,
+          shouldEnd: false
+        };
+      }
+      return {
+        nextStage: 'parts_confirm_hold',
+        spoken: `Good news — we have ${top.title} on our shelf right now for $${top.price_usd.toFixed(2)}! Want to reserve it for pickup or buy online? Just say your name and 'pickup' or 'ship' — or text 253-245-4206 or press zero to leave a message.`,
+        callerSms: `Aldridge Auto Supply — Verified OEM Part In Stock:\n${top.title} (${top.sku}) — $${top.price_usd.toFixed(2)}\n${top.shipping_mode}\nView & Order: ${top.url}\nQuestions? Text (253) 245-4206`,
+        actionNeeded: `Matched OEM part ${top.sku} ($${top.price_usd.toFixed(2)}) — awaiting pickup/ship confirmation`,
+        shouldEnd: false
+      };
+    }
+
+    // Stage 2B: Caller asked for a specific car/part NOT on our 7-donor shelf -> Offer wholesale sourcing & ask Name to log quote!
+    const parsedReq = parseRequestedPartQuery(utterance);
+    const askedSpecific = Boolean(parsedReq.make || parsedReq.model || parsedReq.component || parsedReq.vin);
+    if (askedSpecific || stage === 'parts_ask_item') {
+      const requestedLabel = [parsedReq.year, parsedReq.make, parsedReq.model, parsedReq.component?.key?.replace('_', ' ')].filter(Boolean).join(' ') || String(utterance || '').trim();
+      return {
+        nextStage: 'parts_offer_sourcing',
+        spoken: `We don't have a ${requestedLabel || 'match for that part'} on our used shelf right now, but we can source one wholesale! Say your name and 'yes' if you'd like Chris to quote it — or text your VIN to 253-245-4206, check aldridgeautosupply.com, or press zero to leave a message.`,
+        callerSms: `Aldridge Auto Supply — Wholesale Part Sourcing (${requestedLabel || 'OEM Part'}):\nBrowse live shelf or request sourcing in our app: ${baseUrl}/used-oem-auto-parts-tacoma-wa\nFastest quote: Text your 17-digit VIN & part needed to (253) 245-4206`,
+        actionNeeded: `Wholesale sourcing offered for: ${requestedLabel}`,
+        shouldEnd: false
+      };
+    }
+
+    // Stage 1: Caller just said "Parts" or "Wholesale" -> Ask what car & part they need
+    return {
+      nextStage: 'parts_ask_item',
+      spoken: isB2b
+        ? `Welcome to our B2B wholesale desk — local shops save 20 to 25 percent with B2B Shop Pro! What year, make, model, and part do you need? Or press zero to leave a message.`
+        : `Sure thing! What year, make, model, and part are you looking for? You can also text your VIN to 253-245-4206, use aldridgeautosupply.com, or press zero to leave a message.`,
+      callerSms: isB2b
+        ? `Aldridge Auto's B2B Wholesale Auto Parts (Tacoma / University Place 98467):\n20%–25% B2B Shop Pro pricing • VIN-verified OEM parts • Priority counter pickup\nApply / Browse: ${baseUrl}/b2b-wholesale-auto-parts | Text (253) 245-4206`
+        : `Aldridge Auto Supply — Live OEM Parts Store (5115 66th St W, Bldg B, University Place 98467):\nSearch by VIN, Plate, or Year/Make/Model: ${baseUrl}/used-oem-auto-parts-tacoma-wa | Text (253) 245-4206`,
+      actionNeeded: 'Parts inquiry started — awaiting vehicle & part',
+      shouldEnd: false
+    };
+  }
+
+  // Hard Anti-Loop Cap: Never let a general/unclear call spin past 3 turns
+  if (turnNum >= 3) {
+    return {
+      nextStage: 'completed_fallback',
+      spoken: `I've logged your call for Chris at Aldridge Auto Supply! For the fastest response, text us at 253-245-4206 or visit aldridgeautosupply.com. Thanks for calling!`,
+      callerSms: `Aldridge Auto Supply — Text (253) 245-4206 or visit ${baseUrl} anytime. Hours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM.`,
+      actionNeeded: 'Unclear general call capped after 3 turns — review transcript',
+      shouldEnd: true
+    };
+  }
+
   return {
-    spoken: `Just tell me if you need Repair, Parts, or U-Haul — or press zero anytime to leave a message.`,
+    nextStage: 'greeting',
+    spoken: `Just tell me if you need Repair, Parts, or U-Haul — or press zero anytime to skip and leave a message.`,
     callerSms: '',
-    actionNeeded: 'General inquiry — review transcript',
+    actionNeeded: 'General inquiry — awaiting department selection',
     shouldEnd: false
   };
 }
 
-async function generateGroundedVoiceTurn({ utterance, dtmfDigit, callerPhone, priorDept = 'general', history = [], useAi = true }) {
+async function generateGroundedVoiceTurn({ utterance, dtmfDigit, callerPhone, priorDept = 'general', stage = 'greeting', turnNum = 1, callContext = {}, history = [], useAi = true }) {
   const settings = getSettings();
   const baseUrl = resolvePublicAppBaseUrl(settings);
   const dept = classifyDepartment(utterance, dtmfDigit, priorDept);
-  // STRICT ISOLATION: ONLY search live parts inventory for parts or b2b calls — NEVER for uhaul, repair, sales, or general
-  const matchedParts = (dept === 'parts' || dept === 'b2b')
-    ? searchLivePartsForVoice(utterance, 4)
-    : [];
+  // STRICT ISOLATION: ONLY search live parts inventory for parts/b2b when NOT already confirming a hold/sourcing
+  const shouldSearchShelf = (dept === 'parts' || dept === 'b2b') && !['parts_confirm_hold', 'parts_offer_sourcing'].includes(stage);
+  const matchedParts = shouldSearchShelf ? searchLivePartsForVoice(utterance, 4) : [];
 
-  const deterministic = buildDeterministicReply(dept, utterance, matchedParts, settings, baseUrl);
+  const deterministic = buildDeterministicReply(dept, utterance, matchedParts, settings, baseUrl, {
+    ...callContext,
+    stage,
+    turnNum
+  });
   let spoken = deterministic.spoken;
   let aiUsed = false;
 
-  // Instant 0ms responses for all known departments (zero chunky LLM wait or hallucinations!).
-  // Only call Gemini (with thinkingBudget=0, 1500ms timeout) if the caller asks an unusual open-ended general question.
+  // Instant 0ms finite funnel for all Repair, Parts, B2B, U-Haul, Sales, Voicemail turns!
+  // Only call Gemini (thinkingBudget=0, 1500ms timeout) for unusual open-ended general questions on Turn 1-2.
   const wordCount = String(utterance || '').trim().split(/\s+/).filter(Boolean).length;
   const geminiKey = String(settings.gemini_api_key || process.env.GEMINI_API_KEY || '').trim();
-  if (useAi && geminiKey && dept === 'general' && wordCount >= 4) {
+  if (useAi && geminiKey && dept === 'general' && wordCount >= 4 && turnNum < 3) {
     try {
       const systemPrompt = buildReceptionistSystemPrompt(settings, []);
       const userPrompt = `Caller (${formatUsPhoneDisplay(callerPhone)}) asked: "${utterance}"\n\nAnswer warmly in 1–2 short sentences (under 30 words total, no markdown) and remind them they can text 253-245-4206, use aldridgeautosupply.com, or press zero to leave a message.`;
@@ -657,6 +931,8 @@ async function generateGroundedVoiceTurn({ utterance, dtmfDigit, callerPhone, pr
 
   return {
     department: dept,
+    next_stage: deterministic.nextStage || stage,
+    book_appointment: deterministic.bookAppointment || null,
     matched_parts: matchedParts,
     spoken,
     caller_sms: deterministic.callerSms,
@@ -666,7 +942,8 @@ async function generateGroundedVoiceTurn({ utterance, dtmfDigit, callerPhone, pr
     ai_used: aiUsed,
     extracted_vin: extractVinFromText(utterance),
     extracted_vehicle: extractVehicleSummary(utterance),
-    extracted_name: extractCallerName(utterance)
+    extracted_name: extractSimpleName(utterance),
+    extracted_slot: extractPreferredSlot(utterance)
   };
 }
 
@@ -836,6 +1113,14 @@ function buildTurnTwiml(turnResult, baseUrl, settings) {
 </Response>`;
   }
 
+  if (turnResult.should_end) {
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Say voice="${voice}">${xmlEscape(turnResult.spoken)}</Say>
+  <Hangup />
+</Response>`;
+  }
+
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   ${buildGatherOpenTag(turnUrl)}
@@ -866,7 +1151,10 @@ async function handleTwilioTurn(formParams, baseUrl, opts = {}) {
   const row = getOrCreateCallRow(callSid, from, source);
   let transcript = [];
   try { transcript = JSON.parse(row.transcript_json || '[]'); } catch (_) {}
+  let existingMatches = [];
+  try { existingMatches = JSON.parse(row.matched_skus_json || '[]'); } catch (_) {}
 
+  const callerTurnCount = transcript.filter((t) => t.role === 'caller').length + 1;
   const callerText = speech || (digits ? `[Pressed ${digits}]` : '');
   if (callerText) {
     transcript.push({ role: 'caller', text: callerText, at: new Date().toISOString() });
@@ -877,28 +1165,58 @@ async function handleTwilioTurn(formParams, baseUrl, opts = {}) {
     dtmfDigit: digits,
     callerPhone: row.caller_phone || from,
     priorDept: row.department || 'general',
+    stage: row.funnel_stage || 'greeting',
+    turnNum: callerTurnCount,
+    callContext: {
+      caller_name: row.caller_name || '',
+      vehicle_info: row.vehicle_info || '',
+      symptom_or_request: row.symptom_or_request || row.part_query || '',
+      existing_matches: existingMatches
+    },
     history: transcript,
     useAi: opts.useAi !== false
   });
-
-  transcript.push({ role: 'assistant', text: turn.spoken, at: new Date().toISOString() });
 
   const mergedDept = row.department !== 'general' && turn.department === 'general' ? row.department : turn.department;
   const mergedName = row.caller_name || turn.extracted_name || '';
   const mergedVin = row.vin || turn.extracted_vin || '';
   const mergedVeh = row.vehicle_info || turn.extracted_vehicle || '';
+  const mergedSymptom = (row.symptom_or_request || (speech && !/^(parts|repair|u-?haul|yes|yeah|ok)$/i.test(speech) ? speech : '')).trim();
+  const mergedSlot = row.preferred_slot || (turn.extracted_slot?.found ? turn.extracted_slot.display : '');
   const mergedQuery = row.part_query || speech || '';
-  const mergedMatches = turn.matched_parts.length ? turn.matched_parts : (() => {
-    try { return JSON.parse(row.matched_skus_json || '[]'); } catch (_) { return []; }
-  })();
-  const summary = `${mergedDept.toUpperCase()}: ${mergedQuery.slice(0, 180)}${mergedMatches.length ? ` (Matched ${mergedMatches[0].sku})` : ''}`;
+  const mergedMatches = turn.matched_parts.length ? turn.matched_parts : existingMatches;
+
+  // Create real SQLite appointment / hold / U-Haul reservation row when funnel reaches finality!
+  let bookingCode = row.booking_code || '';
+  if (turn.book_appointment && !bookingCode) {
+    bookingCode = createVoiceAppointment({
+      callRow: {
+        ...row,
+        caller_name: mergedName,
+        vehicle_info: mergedVeh,
+        vin: mergedVin,
+        symptom_or_request: mergedSymptom,
+        part_query: mergedQuery
+      },
+      ...turn.book_appointment
+    });
+  }
+  if (bookingCode) {
+    turn.spoken = String(turn.spoken || '').replace(/\{\{BOOKING_CODE\}\}/g, bookingCode);
+    turn.caller_sms = String(turn.caller_sms || '').replace(/\{\{BOOKING_CODE\}\}/g, bookingCode);
+    turn.action_needed = String(turn.action_needed || '').replace(/\{\{BOOKING_CODE\}\}/g, bookingCode);
+  }
+
+  transcript.push({ role: 'assistant', text: turn.spoken, at: new Date().toISOString() });
+
+  const summary = `${mergedDept.toUpperCase()}${bookingCode ? ` [${bookingCode}]` : ''}: ${(mergedSymptom || mergedQuery).slice(0, 180)}${mergedMatches.length ? ` (Matched ${mergedMatches[0].sku})` : ''}`;
 
   const now = new Date().toISOString();
   let smsCallerSent = Number(row.sms_caller_sent || 0);
   let smsCallerBody = row.sms_caller_body || '';
   let smsCallerResult = null;
 
-  if (!smsCallerSent && turn.caller_sms && (row.caller_phone || from)) {
+  if (turn.caller_sms && (row.caller_phone || from) && (!smsCallerSent || turn.should_end)) {
     smsCallerBody = turn.caller_sms;
     if (source === 'twilio') {
       smsCallerResult = { sent: false, mode: 'queued_async', to: row.caller_phone || from, body: smsCallerBody };
@@ -929,7 +1247,7 @@ async function handleTwilioTurn(formParams, baseUrl, opts = {}) {
   };
   smsOwnerBody = buildOwnerSmsLeadCard(updatedPreview);
 
-  if (!smsOwnerSent && mergedDept !== 'general') {
+  if (mergedDept !== 'general' && (!smsOwnerSent || turn.should_end)) {
     const ownerTarget = settings.voice_forward_number || settings.phone || '(253) 245-4206';
     if (source === 'twilio') {
       smsOwnerResult = { sent: false, mode: 'queued_async', to: ownerTarget, body: smsOwnerBody };
@@ -947,6 +1265,7 @@ async function handleTwilioTurn(formParams, baseUrl, opts = {}) {
     UPDATE voice_call_logs
     SET caller_name = ?, department = ?, vehicle_info = ?, vin = ?, part_query = ?,
         matched_skus_json = ?, transcript_json = ?, summary = ?, action_needed = ?,
+        funnel_stage = ?, booking_code = ?, preferred_slot = ?, symptom_or_request = ?,
         sms_caller_sent = ?, sms_caller_body = ?, sms_owner_sent = ?, sms_owner_body = ?,
         status = ?, updated_at = ?
     WHERE call_sid = ?
@@ -960,6 +1279,10 @@ async function handleTwilioTurn(formParams, baseUrl, opts = {}) {
     JSON.stringify(transcript),
     summary,
     turn.action_needed,
+    turn.next_stage || 'greeting',
+    bookingCode,
+    mergedSlot,
+    mergedSymptom,
     smsCallerSent,
     smsCallerBody,
     smsOwnerSent,
@@ -977,6 +1300,7 @@ async function handleTwilioTurn(formParams, baseUrl, opts = {}) {
     twiml,
     call: db.prepare('SELECT * FROM voice_call_logs WHERE call_sid = ?').get(callSid),
     turn,
+    booking_code: bookingCode,
     inquiry_ticket: ticket,
     sms_caller: smsCallerResult,
     sms_owner: smsOwnerResult
@@ -1057,10 +1381,10 @@ async function handleTwilioStatusCallback(formParams) {
   return { ok: true, call_sid: callSid, sms_owner_sent: Boolean(ownerSent) };
 }
 
-async function simulateVoiceCall({ caller_phone, caller_name, utterance, dtmf, use_ai = false }, baseUrl) {
-  const callSid = `SIM-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+async function simulateVoiceCall({ call_sid, caller_phone, caller_name, utterance, dtmf, use_ai = false }, baseUrl) {
+  const callSid = String(call_sid || `SIM-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`).trim();
   const phone = caller_phone || '(253) 555-0199';
-  const row = getOrCreateCallRow(callSid, phone, 'simulator');
+  getOrCreateCallRow(callSid, phone, 'simulator');
   if (caller_name) {
     db.prepare('UPDATE voice_call_logs SET caller_name = ? WHERE call_sid = ?').run(String(caller_name).trim(), callSid);
   }
@@ -1073,6 +1397,9 @@ async function simulateVoiceCall({ caller_phone, caller_name, utterance, dtmf, u
     ok: true,
     call_sid: callSid,
     department: result.call.department,
+    funnel_stage: result.call.funnel_stage,
+    booking_code: result.booking_code || result.call.booking_code || '',
+    should_end: Boolean(result.turn.should_end),
     spoken_reply: result.turn.spoken,
     matched_parts: result.turn.matched_parts,
     caller_sms_preview: result.call.sms_caller_body,
