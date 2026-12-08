@@ -143,11 +143,9 @@ function extractCallerName(text) {
 
 function classifyDepartment(utterance, dtmfDigit = '') {
   const digit = String(dtmfDigit || '').trim();
-  if (digit === '1') return 'parts';
-  if (digit === '2') return 'repair';
+  if (digit === '1') return 'repair';
+  if (digit === '2') return 'parts';
   if (digit === '3') return 'uhaul';
-  if (digit === '4') return 'sales';
-  if (digit === '5') return 'b2b';
   if (digit === '0') return 'voicemail';
 
   const q = String(utterance || '').toLowerCase();
@@ -383,7 +381,7 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
   }
 
   return {
-    spoken: `Thanks for calling Aldridge Auto's Service and Repair in University Place! We are open ${hoursShort}. Tell me if you need Used OEM Auto Parts, Auto Repair and Diagnostics, B2B Wholesale Shop Parts, U-Haul Rentals, or RV and Truck Sales — or press 1 for Parts, 2 for Repair, 3 for U-Haul, 4 for RV Sales, or 5 for B2B Wholesale.`,
+    spoken: `Thank you for calling Aldridge Auto Supply. Let's get started with letting me know what you are looking for. Repair, Parts, or U-Haul?`,
     callerSms: '',
     actionNeeded: 'General inquiry — review transcript',
     shouldEnd: false
@@ -583,17 +581,16 @@ function getOrCreateCallRow(callSid, callerPhone = '', source = 'twilio') {
 }
 
 function buildIncomingTwiml(baseUrl, settings) {
-  const s = settings || getSettings();
   const turnUrl = `${baseUrl}/api/voice/twilio/turn`;
   const vmUrl = `${baseUrl}/api/voice/twilio/voicemail`;
-  const greeting = `Thanks for calling ${s.google_listing_name || "Aldridge Auto's Service and Repair"} in University Place. I am the AI shop assistant. How can I help you today? You can ask about used OEM auto parts, auto repair, B2B wholesale parts, U-Haul rentals, or our RV and F-450 for sale — or press 1 for Parts, 2 for Repair, 3 for U-Haul, 4 for RV Sales, 5 for B2B Wholesale, or 0 for Voicemail.`;
+  const greeting = `Thank you for calling Aldridge Auto Supply. Let's get started with letting me know what you are looking for. Repair. Parts. Or U-Haul.`;
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Gather input="speech dtmf" action="${xmlEscape(turnUrl)}" method="POST" timeout="6" speechTimeout="auto" numDigits="1" language="en-US">
     <Say voice="Polly.Matthew-Neural">${xmlEscape(greeting)}</Say>
   </Gather>
-  <Say voice="Polly.Matthew-Neural">I did not catch that. Please leave a message after the tone and I will text it straight to Chris Aldridge.</Say>
+  <Say voice="Polly.Matthew-Neural">I did not catch that. Please leave a message after the tone and I will text it straight to Chris.</Say>
   <Record action="${xmlEscape(vmUrl)}" method="POST" maxLength="90" playBeep="true" transcribe="true" />
 </Response>`;
 }
