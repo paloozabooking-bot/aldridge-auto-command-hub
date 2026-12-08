@@ -608,16 +608,18 @@ async function generateGroundedVoiceTurn({ utterance, dtmfDigit, callerPhone, hi
   let spoken = deterministic.spoken;
   let aiUsed = false;
 
+  const wordCount = String(utterance || '').trim().split(/\s+/).filter(Boolean).length;
+  const isSimpleMenuChoice = wordCount <= 2 && ['parts', 'repair', 'uhaul', 'voicemail'].includes(dept);
   const geminiKey = String(settings.gemini_api_key || process.env.GEMINI_API_KEY || '').trim();
-  if (useAi && geminiKey && utterance && dept !== 'voicemail') {
+  if (useAi && geminiKey && utterance && dept !== 'voicemail' && !isSimpleMenuChoice) {
     try {
       const systemPrompt = buildReceptionistSystemPrompt(settings, matchedParts);
-      const historyText = history.slice(-6).map((h) => `${h.role === 'caller' ? 'Caller' : 'Receptionist'}: ${h.text}`).join('\n');
-      const userPrompt = `${historyText ? `Prior turns:\n${historyText}\n\n` : ''}Detected department: ${dept}\nCaller (${formatUsPhoneDisplay(callerPhone)}) just said: "${utterance}"\n\nRespond as the live phone receptionist in 2-4 crisp, natural spoken sentences (no markdown, no bullet points, no asterisks).`;
+      const historyText = history.slice(-4).map((h) => `${h.role === 'caller' ? 'Caller' : 'Receptionist'}: ${h.text}`).join('\n');
+      const userPrompt = `${historyText ? `Prior turns:\n${historyText}\n\n` : ''}Detected department: ${dept}\nCaller (${formatUsPhoneDisplay(callerPhone)}) just said: "${utterance}"\n\nRespond as the live phone receptionist in 2 short, warm spoken sentences (no markdown, no bullet points).`;
 
       const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_VOICE_MODEL}:generateContent?key=${encodeURIComponent(geminiKey)}`;
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5500);
+      const timeout = setTimeout(() => controller.abort(), 2400);
       const resp = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -627,7 +629,8 @@ async function generateGroundedVoiceTurn({ utterance, dtmfDigit, callerPhone, hi
           contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
           generationConfig: {
             temperature: 0.2,
-            maxOutputTokens: 220
+            maxOutputTokens: 160,
+            thinkingConfig: { thinkingBudget: 0 }
           }
         })
       });
@@ -791,7 +794,7 @@ function getOrCreateCallRow(callSid, callerPhone = '', source = 'twilio') {
 const VOICE_SPEECH_HINTS = 'Repair, Auto Repair, Service, Mechanic, Parts, Auto Parts, Used Parts, OEM Parts, U-Haul, U Haul, Truck, Trailer, Wholesale, B2B, Skip, Voicemail, Message, Zero';
 
 function buildGatherOpenTag(turnUrl) {
-  return `<Gather input="dtmf speech" action="${xmlEscape(turnUrl)}" method="POST" timeout="7" speechTimeout="2" speechModel="phone_call" enhanced="true" bargeIn="true" numDigits="1" language="en-US" hints="${xmlEscape(VOICE_SPEECH_HINTS)}">`;
+  return `<Gather input="dtmf speech" action="${xmlEscape(turnUrl)}" method="POST" timeout="5" speechTimeout="1" speechModel="phone_call" enhanced="true" bargeIn="true" numDigits="1" language="en-US" hints="${xmlEscape(VOICE_SPEECH_HINTS)}">`;
 }
 
 function buildIncomingTwiml(baseUrl, settings) {
@@ -890,8 +893,12 @@ async function handleTwilioTurn(formParams, baseUrl, opts = {}) {
   if (!smsCallerSent && turn.caller_sms && (row.caller_phone || from)) {
     smsCallerBody = turn.caller_sms;
     if (source === 'twilio') {
-      smsCallerResult = await sendTwilioSms(row.caller_phone || from, smsCallerBody, settings);
-      if (smsCallerResult.sent) smsCallerSent = 1;
+      smsCallerResult = { sent: false, mode: 'queued_async', to: row.caller_phone || from, body: smsCallerBody };
+      sendTwilioSms(row.caller_phone || from, smsCallerBody, settings).then((r) => {
+        if (r && r.sent) {
+          try { db.prepare('UPDATE voice_call_logs SET sms_caller_sent = 1, updated_at = ? WHERE call_sid = ?').run(new Date().toISOString(), callSid); } catch (_) {}
+        }
+      }).catch(() => {});
     } else {
       smsCallerResult = { sent: false, mode: 'simulated', to: row.caller_phone || from, body: smsCallerBody };
     }
@@ -917,8 +924,12 @@ async function handleTwilioTurn(formParams, baseUrl, opts = {}) {
   if (!smsOwnerSent && mergedDept !== 'general') {
     const ownerTarget = settings.voice_forward_number || settings.phone || '(253) 245-4206';
     if (source === 'twilio') {
-      smsOwnerResult = await sendTwilioSms(ownerTarget, smsOwnerBody, settings);
-      if (smsOwnerResult.sent) smsOwnerSent = 1;
+      smsOwnerResult = { sent: false, mode: 'queued_async', to: ownerTarget, body: smsOwnerBody };
+      sendTwilioSms(ownerTarget, smsOwnerBody, settings).then((r) => {
+        if (r && r.sent) {
+          try { db.prepare('UPDATE voice_call_logs SET sms_owner_sent = 1, updated_at = ? WHERE call_sid = ?').run(new Date().toISOString(), callSid); } catch (_) {}
+        }
+      }).catch(() => {});
     } else {
       smsOwnerResult = { sent: false, mode: 'simulated', to: ownerTarget, body: smsOwnerBody };
     }
