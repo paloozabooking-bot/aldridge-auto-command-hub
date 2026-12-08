@@ -40,6 +40,12 @@ db.exec(`
 `);
 
 const GEMINI_VOICE_MODEL = 'gemini-2.5-flash';
+const DEFAULT_TTS_VOICE = 'Google.en-US-Chirp3-HD-Aoede';
+
+function resolveTtsVoice(settings) {
+  const s = settings || {};
+  return String(s.voice_tts_voice || process.env.VOICE_TTS_VOICE || DEFAULT_TTS_VOICE).trim() || DEFAULT_TTS_VOICE;
+}
 
 const ESTATE_SALES_LISTINGS = [
   {
@@ -583,14 +589,15 @@ function getOrCreateCallRow(callSid, callerPhone = '', source = 'twilio') {
 function buildIncomingTwiml(baseUrl, settings) {
   const turnUrl = `${baseUrl}/api/voice/twilio/turn`;
   const vmUrl = `${baseUrl}/api/voice/twilio/voicemail`;
-  const greeting = `Thank you for calling Aldridge Auto Supply. Let's get started with letting me know what you are looking for. Repair. Parts. Or U-Haul.`;
+  const voice = xmlEscape(resolveTtsVoice(settings));
+  const greeting = `Thank you for calling Aldridge Auto Supply! Let's get started with letting me know what you're looking for — Repair, Parts, or U-Haul.`;
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Gather input="speech dtmf" action="${xmlEscape(turnUrl)}" method="POST" timeout="6" speechTimeout="auto" numDigits="1" language="en-US">
-    <Say voice="Polly.Matthew-Neural">${xmlEscape(greeting)}</Say>
+    <Say voice="${voice}">${xmlEscape(greeting)}</Say>
   </Gather>
-  <Say voice="Polly.Matthew-Neural">I did not catch that. Please leave a message after the tone and I will text it straight to Chris.</Say>
+  <Say voice="${voice}">Sorry, I didn't quite catch that. Go ahead and leave a quick message after the tone, and I'll text it straight over to Chris.</Say>
   <Record action="${xmlEscape(vmUrl)}" method="POST" maxLength="90" playBeep="true" transcribe="true" />
 </Response>`;
 }
@@ -598,11 +605,12 @@ function buildIncomingTwiml(baseUrl, settings) {
 function buildTurnTwiml(turnResult, baseUrl, settings) {
   const turnUrl = `${baseUrl}/api/voice/twilio/turn`;
   const vmUrl = `${baseUrl}/api/voice/twilio/voicemail`;
+  const voice = xmlEscape(resolveTtsVoice(settings));
 
   if (turnResult.record_voicemail) {
     return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="Polly.Matthew-Neural">${xmlEscape(turnResult.spoken)}</Say>
+  <Say voice="${voice}">${xmlEscape(turnResult.spoken)}</Say>
   <Record action="${xmlEscape(vmUrl)}" method="POST" maxLength="90" playBeep="true" transcribe="true" />
 </Response>`;
   }
@@ -610,9 +618,9 @@ function buildTurnTwiml(turnResult, baseUrl, settings) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Gather input="speech dtmf" action="${xmlEscape(turnUrl)}" method="POST" timeout="6" speechTimeout="auto" numDigits="1" language="en-US">
-    <Say voice="Polly.Matthew-Neural">${xmlEscape(turnResult.spoken)}</Say>
+    <Say voice="${voice}">${xmlEscape(turnResult.spoken)}</Say>
   </Gather>
-  <Say voice="Polly.Matthew-Neural">Thank you for calling Aldridge Auto's in University Place. I have texted your details to our shop line at 253-245-4206. Have a great day!</Say>
+  <Say voice="${voice}">Thanks so much for calling Aldridge Auto Supply! I sent your details right over to our shop line at 253-245-4206. Have a great day!</Say>
   <Hangup />
 </Response>`;
 }
@@ -783,9 +791,10 @@ async function handleTwilioVoicemail(formParams) {
   const saved = db.prepare('SELECT * FROM voice_call_logs WHERE call_sid = ?').get(callSid);
   ensureVoiceInquiryTicket(saved);
 
+  const voice = xmlEscape(resolveTtsVoice(settings));
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="Polly.Matthew-Neural">Got it. Your message has been sent straight to Chris Aldridge at Aldridge Auto's. We will follow up shortly. Goodbye!</Say>
+  <Say voice="${voice}">Got it! I just texted your message straight over to Chris at Aldridge Auto Supply. We'll follow up with you soon. Take care!</Say>
   <Hangup />
 </Response>`;
 }
