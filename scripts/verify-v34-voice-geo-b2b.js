@@ -210,6 +210,7 @@ async function main() {
       body: JSON.stringify({ call_sid: 'SIM-REPAIR-FLOW', caller_phone: '(253) 555-0121', utterance: 'My 2010 Toyota Tundra brakes are squeaking' })
     })).json();
     assert.strictEqual(repT2.funnel_stage, 'repair_ask_slot');
+    assert.ok(repT2.spoken_reply.includes('$249'), 'Repair Turn 2 quotes real $249 Brake Service Package');
     assert.ok(/book a bay appointment/i.test(repT2.spoken_reply), 'Repair Turn 2 explicitly offers appointment booking');
 
     const repT3 = await (await fetch(`${base}/api/voice/simulate`, {
@@ -224,21 +225,68 @@ async function main() {
     const apptRow = db.prepare('SELECT * FROM appointments WHERE booking_code = ?').get(repT3.booking_code);
     assert.ok(apptRow && apptRow.appointment_type === 'repair', 'Real repair appointment persisted in SQLite appointments table');
 
-    // Multi-turn ZERO-CIRCLE Finality Test 2: Parts -> Tundra Headlight -> Pickup -> Real Part Hold + <Hangup />
+    // Multi-turn Test 1B: Component Repair Funnel Lock (Repair -> "alternator died" must stay in repair, quote book labor, NEVER hijack to parts)
+    const altT1 = await (await fetch(`${base}/api/voice/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ call_sid: 'SIM-REPAIR-ALT', caller_phone: '(253) 555-0124', utterance: 'Repair' })
+    })).json();
+    assert.strictEqual(altT1.department, 'repair');
+    const altT2 = await (await fetch(`${base}/api/voice/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ call_sid: 'SIM-REPAIR-ALT', caller_phone: '(253) 555-0124', utterance: 'My 2010 Toyota Tundra alternator died' })
+    })).json();
+    assert.strictEqual(altT2.department, 'repair', 'Saying alternator inside Repair must stay locked in repair');
+    assert.strictEqual(altT2.funnel_stage, 'repair_ask_slot');
+    assert.ok(altT2.spoken_reply.includes('$174.99') && /hours/i.test(altT2.spoken_reply), 'Quotes real book-time labor for alternator repair');
+    const altT3 = await (await fetch(`${base}/api/voice/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ call_sid: 'SIM-REPAIR-ALT', caller_phone: '(253) 555-0124', utterance: 'No thanks' })
+    })).json();
+    assert.strictEqual(altT3.funnel_stage, 'repair_declined');
+    assert.strictEqual(altT3.should_end, true);
+    assert.strictEqual(altT3.booking_code, '', 'Polite decline does not create a fake appointment');
+    assert.ok(altT3.twiml_preview.includes('<Hangup />'));
+
+    // Multi-turn ZERO-CIRCLE Finality Test 2: Parts -> Tundra Headlight -> Install Labor Quoted -> Install Booking + <Hangup />
     const partT1 = await (await fetch(`${base}/api/voice/simulate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ call_sid: 'SIM-PARTS-FLOW', caller_phone: '(253) 555-0122', utterance: '2010 Toyota Tundra headlight' })
     })).json();
     assert.strictEqual(partT1.funnel_stage, 'parts_confirm_hold');
+    assert.ok(partT1.spoken_reply.includes('$280.00') && /install/i.test(partT1.spoken_reply) && /labor/i.test(partT1.spoken_reply), 'Parts counter quotes live shelf price + bay install labor');
     const partT2 = await (await fetch(`${base}/api/voice/simulate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ call_sid: 'SIM-PARTS-FLOW', caller_phone: '(253) 555-0122', utterance: 'Dave, pickup please' })
+      body: JSON.stringify({ call_sid: 'SIM-PARTS-FLOW', caller_phone: '(253) 555-0122', utterance: 'Dave, install tomorrow at 3 PM' })
     })).json();
+    assert.strictEqual(partT2.department, 'parts', 'Saying install inside parts_confirm_hold stays in parts funnel');
     assert.strictEqual(partT2.funnel_stage, 'parts_finalized');
     assert.strictEqual(partT2.should_end, true);
     assert.ok(partT2.booking_code.startsWith('APT-') && partT2.twiml_preview.includes('<Hangup />'));
+
+    // Multi-turn Test 2B: Non-shelf Part -> Install Labor Quoted -> Confirm Wholesale Sourcing -> Persisted in part_sourcing_requests!
+    const srcT1 = await (await fetch(`${base}/api/voice/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ call_sid: 'SIM-SOURCING-FLOW', caller_phone: '(253) 555-0125', utterance: '2005 Dodge Durango transmission' })
+    })).json();
+    assert.strictEqual(srcT1.funnel_stage, 'parts_offer_sourcing');
+    assert.strictEqual(srcT1.matched_parts.length, 0);
+    assert.ok(/bay labor/i.test(srcT1.spoken_reply), 'Non-shelf transmission quotes estimated bay install labor');
+    const srcT2 = await (await fetch(`${base}/api/voice/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ call_sid: 'SIM-SOURCING-FLOW', caller_phone: '(253) 555-0125', utterance: 'Mark, yes please' })
+    })).json();
+    assert.strictEqual(srcT2.funnel_stage, 'parts_sourcing_logged');
+    assert.strictEqual(srcT2.should_end, true);
+    assert.ok(srcT2.booking_code.startsWith('APT-') && srcT2.twiml_preview.includes('<Hangup />'));
+    const srcRow = db.prepare("SELECT * FROM part_sourcing_requests WHERE symptom_category = 'ai_voice_sourcing'").get();
+    assert.ok(srcRow && /durango/i.test(srcRow.part_query || ''), 'Wholesale sourcing lead persisted in part_sourcing_requests table');
 
     // Multi-turn ZERO-CIRCLE Finality Test 3: U-Haul -> 15 foot truck Saturday -> Logged Reservation + <Hangup />
     const uhT1 = await (await fetch(`${base}/api/voice/simulate`, {
