@@ -166,7 +166,8 @@ async function main() {
         payload: { caller_name: 'Devon', caller_phone: '(253) 555-0114', utterance: 'Do you have a U-Haul moving truck available and what are drop off hours?' },
         expectDept: 'uhaul',
         assertFn: (res) => {
-          assert.ok(res.spoken_reply.includes('046117') && res.spoken_reply.includes('253-948-3487'), 'Cites U-Haul #046117 and direct line');
+          assert.strictEqual(res.matched_parts.length, 0, 'U-Haul call must NEVER return parts');
+          assert.ok(res.spoken_reply.includes('046117') && !res.spoken_reply.includes('253-948-3487'), 'Cites U-Haul #046117 without 253-948-3487 call loop');
           assert.ok(res.caller_sms_preview.includes('uhaul.com'), 'Caller SMS links official U-Haul booking page');
         }
       },
