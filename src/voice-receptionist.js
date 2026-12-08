@@ -147,22 +147,22 @@ function extractCallerName(text) {
   return '';
 }
 
-function classifyDepartment(utterance, dtmfDigit = '') {
+function classifyDepartment(utterance, dtmfDigit = '', priorDept = 'general') {
   const digit = String(dtmfDigit || '').trim();
   if (digit === '0') return 'voicemail';
   if (digit === '1') return 'repair';
   if (digit === '2') return 'parts';
   if (digit === '3') return 'uhaul';
 
-  const q = String(utterance || '').toLowerCase();
-  if (!q) return 'general';
+  const q = String(utterance || '').toLowerCase().trim();
+  if (!q) return priorDept || 'general';
 
   // Instant escape hatch for callers who want to skip AI and leave a message
   if (/\b(skip|no ai|hate ai|skip ai|voicemail|leave a message|just a message|human|real person|operator|representative|speak to chris|talk to chris|talk to someone|manager|owner|call me back)\b/i.test(q)) {
     return 'voicemail';
   }
 
-  if (/\b(u-?haul|u haul|you haul|u hall|you hall|truck rental|trailer rental|moving truck|cargo van|drop ?off|truck share|046117)\b/i.test(q)) {
+  if (/\b(u-?haul|u haul|you haul|u hall|you hall|you all|yoo haul|moving truck|box truck|cargo van|truck rental|trailer rental|rental truck|trailer|moving van|drop ?off|truck share|046117|10 foot|15 foot|20 foot|26 foot)\b/i.test(q)) {
     return 'uhaul';
   }
   if (/\b(rv|fifth.?wheel|5th.?wheel|drv|mobile suites|40kssb4|f-?450|dually|package deal|estate)\b/i.test(q)) {
@@ -171,16 +171,23 @@ function classifyDepartment(utterance, dtmfDigit = '') {
   if (/\b(wholesale|b2b|body shop|collision center|repair shop|commercial account|bulk order|shop pro|fleet account|dealer discount|multiple parts|package discount)\b/i.test(q)) {
     return 'b2b';
   }
-  const hasExplicitPartAsk = /\b(used part|oem part|auto parts?|parts?|parks?|in stock|do you have|looking for a|need a|alternator|starter|headlight|taillight|bumper|door|mirror|transmission|axle|radiator|ecu|pcm|module|grille|fender|hood|bed panel|caliper|wheel|rim|sku|mpn)\b/i.test(q);
+  const hasExplicitPartAsk = /\b(used part|oem part|auto parts?|parts?|parks?|in stock|alternator|starter|headlight|taillight|bumper|door|mirror|transmission|axle|radiator|ecu|pcm|module|grille|fender|hood|bed panel|caliper|wheel|rim|sku|mpn)\b/i.test(q);
   const hasExplicitRepairAsk = /\b(check engine|diagnostic|inspection|mechanic|auto repair|repairs?|service|fix my|brakes?|oil change|air conditioning|suspension|alignment|squeaking|grinding|overheating|won't start|stall|labor rate|appointment|book a bay|scan)\b/i.test(q);
 
   if (hasExplicitRepairAsk && !hasExplicitPartAsk) {
     return 'repair';
   }
-  if (hasExplicitPartAsk || /\b(part|oem|engine|4runner|tundra|dakota|cr-?v|rav4|fiat 500)\b/i.test(q)) {
+  if (hasExplicitPartAsk) {
     return 'parts';
   }
-  if (hasExplicitRepairAsk || /\b(battery|install|quote|estimate)\b/i.test(q)) {
+  // If already in a specific department (e.g. U-Haul or Repair), stay there on follow-up turns
+  if (priorDept && priorDept !== 'general') {
+    return priorDept;
+  }
+  if (/\b(oem|engine|4runner|tundra|dakota|cr-?v|rav4|fiat 500)\b/i.test(q)) {
+    return 'parts';
+  }
+  if (/\b(battery|install|quote|estimate)\b/i.test(q)) {
     return 'repair';
   }
   return 'general';
@@ -498,12 +505,11 @@ CRITICAL RULES:
 function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUrl) {
   const s = settings || getSettings();
   const labor = Number(s.labor_rate_hourly || 174.99).toFixed(2);
-  const hoursShort = 'Monday through Friday 12 to 6 PM, and Saturday and Sunday 2 to 5 PM';
-  const quickExitHint = `Remember, you can text us at 253-245-4206, download our app at aldridgeautosupply.com, or press zero anytime to skip and leave a message.`;
+  const shortExit = `You can also text 253-245-4206, use our app at aldridgeautosupply.com, or press zero to leave a message.`;
 
   if (dept === 'uhaul') {
     return {
-      spoken: `You reached Aldridge Auto Supply, Authorized U-Haul Neighborhood Dealer 046117 at 5115 66th Street West, Building B in University Place. Counter hours are ${hoursShort}, with 24-hour drop-off return and 24/7 Truck Share — or call our U-Haul line at 253-948-3487. What size truck or trailer and date do you need? ${quickExitHint}`,
+      spoken: `For U-Haul Dealer 046117, we're open weekdays 12 to 6 and weekends 2 to 5, with 24-hour drop-off. Call our U-Haul line at 253-948-3487 or tell me the truck size and date you need — or press zero to leave a message.`,
       callerSms: `Aldridge Auto's — U-Haul Dealer #046117 (5115 66th St W, Bldg B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off)\nReserve live inventory: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\nDirect U-Haul Line: (253) 948-3487`,
       actionNeeded: 'Verify U-Haul #046117 lot availability & follow up if caller needs dispatch help',
       shouldEnd: false
@@ -512,7 +518,7 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
 
   if (dept === 'sales') {
     return {
-      spoken: `Thanks for calling about our 2018 DRV Mobile Suites 40KSSB4 fifth-wheel RV at $59,990 firm, or the turnkey package with our 2014 Ford F-450 Lariat Dually at $99,990. Could you share your name and best timeframe to connect with Chris? ${quickExitHint}`,
+      spoken: `For our 2018 DRV Mobile Suites RV at $59,990 firm, or the Ford F-450 package at $99,990, share your name and best time to talk — or text 253-245-4206 or press zero to leave a message.`,
       callerSms: `Aldridge Auto's Estate Vehicle Inquiry Logged — Chris Aldridge will text/call you back from (253) 245-4206 regarding the 2018 DRV Mobile Suites 40KSSB4 ($59,990) / 2014 Ford F-450 Dually ($99,990 package).`,
       actionNeeded: 'HIGH PRIORITY: Call/text Estate RV & F-450 buyer back directly',
       shouldEnd: false
@@ -523,14 +529,14 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
     if (matchedParts.length > 0) {
       const top = matchedParts[0];
       return {
-        spoken: `Welcome to our B2B wholesale parts desk! We have ${top.title} on our shelf — retail is $${top.price_usd.toFixed(2)}, and B2B Shop Pro is $${top.b2b_price_usd.toFixed(2)} (${top.b2b_discount_pct}% off), with up to 10% multi-item package savings for Chris's approval. What's your shop name and do you need same-day pickup in University Place? ${quickExitHint}`,
+        spoken: `We have ${top.title} on our shelf — retail is $${top.price_usd.toFixed(2)}, and B2B Shop Pro is $${top.b2b_price_usd.toFixed(2)} (${top.b2b_discount_pct}% off). Tell me your shop name for pickup, or press zero to leave a message.`,
         callerSms: `Aldridge Auto's B2B Wholesale Desk (98467):\nMatched: ${top.title} (SKU ${top.sku}) — Retail $${top.price_usd.toFixed(2)} | Shop Pro $${top.b2b_price_usd.toFixed(2)}\nPart Link: ${top.url}\nCommercial B2B Portal: ${baseUrl}/b2b-wholesale-auto-parts\nText Chris directly: (253) 245-4206`,
         actionNeeded: `B2B Shop Inquiry for ${top.sku} — approve wholesale/bulk order & coordinate pickup`,
         shouldEnd: false
       };
     }
     return {
-      spoken: `Welcome to our B2B wholesale parts desk! Local repair and body shops save 20 to 25 percent with B2B Shop Pro plus fast counter pickup in University Place. Tell me your shop name and the vehicle or part numbers you need — or ${quickExitHint}`,
+      spoken: `Local repair and body shops save 20 to 25 percent with B2B Shop Pro! Tell me your shop name and part needed, or text 253-245-4206 or press zero to leave a message.`,
       callerSms: `Aldridge Auto's B2B Wholesale Auto Parts (Tacoma / University Place 98467):\n20%–25% B2B Shop Pro pricing • VIN-verified OEM parts • Priority counter pickup\nApply / Browse: ${baseUrl}/b2b-wholesale-auto-parts\nText Parts Desk: (253) 245-4206`,
       actionNeeded: 'B2B Commercial Shop lead — check part request & activate Shop Pro wholesale account',
       shouldEnd: false
@@ -540,11 +546,8 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
   if (dept === 'parts') {
     if (matchedParts.length > 0) {
       const top = matchedParts[0];
-      const installNote = top.bay_install_total > 0
-        ? ` We can also install it right here in our University Place shop if you'd like.`
-        : '';
       return {
-        spoken: `Good news — we have ${top.title} on our shelf right now for $${top.price_usd.toFixed(2)}. ${top.shipping_mode}.${installNote} Do you want to double-check fitment with your VIN or ask about another part? ${quickExitHint}`,
+        spoken: `Good news — we have ${top.title} on our shelf right now for $${top.price_usd.toFixed(2)}. Need another part, or want to confirm fitment? ${shortExit}`,
         callerSms: `Aldridge Auto Supply — Verified OEM Part In Stock:\n${top.title} (${top.sku}) — $${top.price_usd.toFixed(2)}\n${top.shipping_mode}\nView & Order: ${top.url}\nQuestions? Text (253) 245-4206`,
         actionNeeded: `Follow up on OEM part ${top.sku} ($${top.price_usd.toFixed(2)}) — verify VIN fitment if needed`,
         shouldEnd: false
@@ -555,14 +558,14 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
     if (askedSpecific) {
       const requestedLabel = [parsedReq.year, parsedReq.make, parsedReq.model, parsedReq.component?.key?.replace('_', ' ')].filter(Boolean).join(' ');
       return {
-        spoken: `I checked our live used OEM shelf and we don't have a ${requestedLabel || 'match for that exact part'} on the shelf right now — but we can source it fast through our commercial wholesale network! Give me your name or VIN to log a sourcing quote, or ${quickExitHint}`,
+        spoken: `We don't have a ${requestedLabel || 'match for that part'} on our used shelf right now, but we can source one wholesale! ${shortExit}`,
         callerSms: `Aldridge Auto Supply — Wholesale Part Sourcing Request (${requestedLabel || 'OEM Part'}):\nBrowse live shelf or request sourcing in our app: ${baseUrl}/used-oem-auto-parts-tacoma-wa\nFastest quote: Text your 17-digit VIN & part needed to (253) 245-4206`,
         actionNeeded: `Wholesale sourcing quote needed: ${requestedLabel || utterance}`,
         shouldEnd: false
       };
     }
     return {
-      spoken: `Awesome — I can check our live OEM shelf right now! Tell me the year, make, model, and part you're looking for, or read me your VIN. ${quickExitHint}`,
+      spoken: `Sure thing — what year, make, model, and part are you looking for? ${shortExit}`,
       callerSms: `Aldridge Auto Supply — Live OEM Parts Store (5115 66th St W, Bldg B, University Place 98467):\nSearch by VIN, Plate, or Year/Make/Model: ${baseUrl}/used-oem-auto-parts-tacoma-wa\nFastest reply: Text your VIN & part needed to (253) 245-4206`,
       actionNeeded: 'Check OEM shelf / commercial sourcing for caller part request',
       shouldEnd: false
@@ -571,7 +574,7 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
 
   if (dept === 'repair') {
     return {
-      spoken: `I'd be happy to help with Service and Repair! Our shop rate is $${labor} an hour, we offer a free Check Engine Light scan, and multi-point inspections are $100. Tell me your name, vehicle year, make, and model, and what's going on with it — and ${quickExitHint}`,
+      spoken: `For Service and Repair, our rate is $${labor} an hour, we offer a free Check Engine Light scan, and inspections are $100. Tell me your vehicle and what's going on — or text 253-245-4206, use our app, or press zero to leave a message.`,
       callerSms: `Aldridge Auto's 5.0★ Service & Repair (5115 66th St W, Bldg B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM\nRate: $${labor}/hr • Free Check Engine Scan • $100 Inspection\nBook Online: ${baseUrl}/auto-repair-university-place-wa\nText Us: (253) 245-4206`,
       actionNeeded: 'Review repair intake symptoms & text appointment slot to caller',
       shouldEnd: false
@@ -580,7 +583,7 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
 
   if (dept === 'voicemail') {
     return {
-      spoken: `No problem at all — go ahead and leave your message after the tone, and I'll send it straight to Chris. For the fastest reply, you can also text 253-245-4206 or use our app at aldridgeautosupply.com.`,
+      spoken: `No problem — leave your message after the tone and we'll get it right to Chris. For the fastest reply, text 253-245-4206 or use aldridgeautosupply.com.`,
       callerSms: `Aldridge Auto Supply — Fastest way to reach us is texting (253) 245-4206 or using our app: ${baseUrl}\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM.`,
       actionNeeded: 'Listen/read caller voicemail & text back from (253) 245-4206',
       shouldEnd: true,
@@ -589,18 +592,19 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
   }
 
   return {
-    spoken: `Just let me know if you're looking for Repair, Parts, or U-Haul — or ${quickExitHint}`,
+    spoken: `Just tell me if you need Repair, Parts, or U-Haul — or press zero anytime to leave a message.`,
     callerSms: '',
     actionNeeded: 'General inquiry — review transcript',
     shouldEnd: false
   };
 }
 
-async function generateGroundedVoiceTurn({ utterance, dtmfDigit, callerPhone, history = [], useAi = true }) {
+async function generateGroundedVoiceTurn({ utterance, dtmfDigit, callerPhone, priorDept = 'general', history = [], useAi = true }) {
   const settings = getSettings();
   const baseUrl = resolvePublicAppBaseUrl(settings);
-  const dept = classifyDepartment(utterance, dtmfDigit);
-  const matchedParts = (dept === 'parts' || dept === 'b2b' || dept === 'general')
+  const dept = classifyDepartment(utterance, dtmfDigit, priorDept);
+  // STRICT ISOLATION: ONLY search live parts inventory for parts or b2b calls — NEVER for uhaul, repair, sales, or general
+  const matchedParts = (dept === 'parts' || dept === 'b2b')
     ? searchLivePartsForVoice(utterance, 4)
     : [];
 
@@ -608,18 +612,18 @@ async function generateGroundedVoiceTurn({ utterance, dtmfDigit, callerPhone, hi
   let spoken = deterministic.spoken;
   let aiUsed = false;
 
+  // Instant 0ms responses for all known departments (zero chunky LLM wait or hallucinations!).
+  // Only call Gemini (with thinkingBudget=0, 1500ms timeout) if the caller asks an unusual open-ended general question.
   const wordCount = String(utterance || '').trim().split(/\s+/).filter(Boolean).length;
-  const isSimpleMenuChoice = wordCount <= 2 && ['parts', 'repair', 'uhaul', 'voicemail'].includes(dept);
   const geminiKey = String(settings.gemini_api_key || process.env.GEMINI_API_KEY || '').trim();
-  if (useAi && geminiKey && utterance && dept !== 'voicemail' && !isSimpleMenuChoice) {
+  if (useAi && geminiKey && dept === 'general' && wordCount >= 4) {
     try {
-      const systemPrompt = buildReceptionistSystemPrompt(settings, matchedParts);
-      const historyText = history.slice(-4).map((h) => `${h.role === 'caller' ? 'Caller' : 'Receptionist'}: ${h.text}`).join('\n');
-      const userPrompt = `${historyText ? `Prior turns:\n${historyText}\n\n` : ''}Detected department: ${dept}\nCaller (${formatUsPhoneDisplay(callerPhone)}) just said: "${utterance}"\n\nRespond as the live phone receptionist in 2 short, warm spoken sentences (no markdown, no bullet points).`;
+      const systemPrompt = buildReceptionistSystemPrompt(settings, []);
+      const userPrompt = `Caller (${formatUsPhoneDisplay(callerPhone)}) asked: "${utterance}"\n\nAnswer warmly in 1–2 short sentences (under 30 words total, no markdown) and remind them they can text 253-245-4206, use aldridgeautosupply.com, or press zero to leave a message.`;
 
       const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_VOICE_MODEL}:generateContent?key=${encodeURIComponent(geminiKey)}`;
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 2400);
+      const timeout = setTimeout(() => controller.abort(), 1500);
       const resp = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -629,7 +633,7 @@ async function generateGroundedVoiceTurn({ utterance, dtmfDigit, callerPhone, hi
           contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
           generationConfig: {
             temperature: 0.2,
-            maxOutputTokens: 160,
+            maxOutputTokens: 100,
             thinkingConfig: { thinkingBudget: 0 }
           }
         })
@@ -638,7 +642,7 @@ async function generateGroundedVoiceTurn({ utterance, dtmfDigit, callerPhone, hi
       if (resp.ok) {
         const json = await resp.json();
         const candidate = json?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join(' ').trim();
-        if (candidate && candidate.length >= 20) {
+        if (candidate && candidate.length >= 15) {
           spoken = candidate.replace(/[*#_`]/g, '').replace(/\s+/g, ' ').trim();
           aiUsed = true;
         }
@@ -801,7 +805,7 @@ function buildIncomingTwiml(baseUrl, settings) {
   const turnUrl = `${baseUrl}/api/voice/twilio/turn`;
   const vmUrl = `${baseUrl}/api/voice/twilio/voicemail`;
   const voice = xmlEscape(resolveTtsVoice(settings));
-  const greeting = `Thank you for calling Aldridge Auto Supply! For the fastest response, we highly recommend texting us at 253-245-4206, or downloading our app at aldridgeautosupply.com. If you'd rather skip the AI and just leave us a message, press zero anytime. Otherwise, let's get started with letting me know what you're looking for — Repair, Parts, or U-Haul.`;
+  const greeting = `Hi, thank you for calling Aldridge Auto Supply! Texting 253-245-4206 or using our app at aldridgeautosupply.com is fastest, or press zero anytime to skip and leave a message. What are you looking for — Repair, Parts, or U-Haul?`;
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
@@ -809,9 +813,9 @@ function buildIncomingTwiml(baseUrl, settings) {
     <Say voice="${voice}">${xmlEscape(greeting)}</Say>
   </Gather>
   ${buildGatherOpenTag(turnUrl)}
-    <Say voice="${voice}">Sorry, I didn't catch that. Just say Repair, Parts, or U-Haul — or press 1 for Repair, 2 for Parts, 3 for U-Haul, or zero to leave a message.</Say>
+    <Say voice="${voice}">Sorry, I missed that — say Repair, Parts, or U-Haul, or press zero to leave a message.</Say>
   </Gather>
-  <Say voice="${voice}">No problem — go ahead and leave us a quick message after the tone, and we'll text it straight over to Chris.</Say>
+  <Say voice="${voice}">No problem — leave your message after the tone and we'll get it straight to Chris.</Say>
   <Record action="${xmlEscape(vmUrl)}" method="POST" maxLength="90" playBeep="true" transcribe="true" />
 </Response>`;
 }
@@ -834,7 +838,7 @@ function buildTurnTwiml(turnResult, baseUrl, settings) {
   ${buildGatherOpenTag(turnUrl)}
     <Say voice="${voice}">${xmlEscape(turnResult.spoken)}</Say>
   </Gather>
-  <Say voice="${voice}">Thanks so much for calling Aldridge Auto Supply! I sent your details right over to our shop line at 253-245-4206. Have a great day!</Say>
+  <Say voice="${voice}">Thanks for calling Aldridge Auto Supply! Text 253-245-4206 anytime. Have a great day!</Say>
   <Hangup />
 </Response>`;
 }
@@ -869,6 +873,7 @@ async function handleTwilioTurn(formParams, baseUrl, opts = {}) {
     utterance: speech,
     dtmfDigit: digits,
     callerPhone: row.caller_phone || from,
+    priorDept: row.department || 'general',
     history: transcript,
     useAi: opts.useAi !== false
   });
