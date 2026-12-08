@@ -186,8 +186,166 @@ function classifyDepartment(utterance, dtmfDigit = '') {
   return 'general';
 }
 
-function searchLivePartsForVoice(queryText, limit = 4) {
+const KNOWN_MAKES = [
+  'toyota', 'honda', 'dodge', 'ram', 'fiat', 'ford', 'chevrolet', 'chevy', 'subaru', 'nissan',
+  'jeep', 'chrysler', 'gmc', 'mazda', 'hyundai', 'kia', 'bmw', 'mercedes', 'volkswagen', 'vw',
+  'lexus', 'acura', 'buick', 'cadillac', 'pontiac', 'mitsubishi', 'volvo', 'audi', 'infiniti',
+  'lincoln', 'mercury', 'saturn', 'scion', 'suzuki', 'isuzu', 'mini'
+];
+
+const MODEL_ALIASES = {
+  '4runner': ['4runner', '4 runner', 'four runner'],
+  'tundra': ['tundra'],
+  'rav4': ['rav4', 'rav 4'],
+  'cr-v': ['cr-v', 'crv', 'cr v'],
+  'dakota': ['dakota'],
+  '500': ['fiat 500', ' 500 '],
+  'durango': ['durango'],
+  'camry': ['camry'],
+  'corolla': ['corolla'],
+  'tacoma': ['tacoma'],
+  'highlander': ['highlander'],
+  'prius': ['prius'],
+  'sienna': ['sienna'],
+  'sequoia': ['sequoia'],
+  'civic': ['civic'],
+  'accord': ['accord'],
+  'pilot': ['pilot'],
+  'odyssey': ['odyssey'],
+  'charger': ['charger'],
+  'challenger': ['challenger'],
+  'caravan': ['caravan', 'grand caravan'],
+  'journey': ['journey'],
+  'nitro': ['nitro'],
+  'caliber': ['caliber'],
+  'avenger': ['avenger'],
+  'ram 1500': ['ram 1500', 'ram 2500', 'ram 3500'],
+  'f-150': ['f-150', 'f150'],
+  'f-250': ['f-250', 'f250'],
+  'f-350': ['f-350', 'f350'],
+  'f-450': ['f-450', 'f450'],
+  'explorer': ['explorer'],
+  'escape': ['escape'],
+  'mustang': ['mustang'],
+  'focus': ['focus'],
+  'fusion': ['fusion'],
+  'ranger': ['ranger'],
+  'silverado': ['silverado'],
+  'equinox': ['equinox'],
+  'tahoe': ['tahoe'],
+  'suburban': ['suburban'],
+  'malibu': ['malibu'],
+  'impala': ['impala'],
+  'outback': ['outback'],
+  'forester': ['forester'],
+  'impreza': ['impreza'],
+  'legacy': ['legacy'],
+  'crosstrek': ['crosstrek'],
+  'altima': ['altima'],
+  'sentra': ['sentra'],
+  'maxima': ['maxima'],
+  'frontier': ['frontier'],
+  'titan': ['titan'],
+  'rogue': ['rogue'],
+  'xterra': ['xterra'],
+  'wrangler': ['wrangler'],
+  'cherokee': ['cherokee', 'grand cherokee']
+};
+
+const COMPONENT_GROUPS = [
+  { key: 'transmission', terms: ['transmission', 'transaxle', 'gearbox', 'tranny'] },
+  { key: 'engine', terms: ['engine', 'motor', 'long block', 'short block', 'cylinder head'] },
+  { key: 'transfer_case', terms: ['transfer case', 't-case'] },
+  { key: 'differential', terms: ['differential', 'rear end', 'diff'] },
+  { key: 'driveshaft', terms: ['driveshaft', 'drive shaft', 'propeller shaft'] },
+  { key: 'axle', terms: ['axle', 'cv axle', 'half shaft'] },
+  { key: 'headlight', terms: ['headlight', 'headlamp'] },
+  { key: 'taillight', terms: ['taillight', 'tail light', 'tail lamp'] },
+  { key: 'alternator', terms: ['alternator'] },
+  { key: 'starter', terms: ['starter'] },
+  { key: 'radiator', terms: ['radiator', 'cooling fan', 'condenser'] },
+  { key: 'bumper', terms: ['bumper'] },
+  { key: 'door', terms: ['door'] },
+  { key: 'fender', terms: ['fender'] },
+  { key: 'hood', terms: ['hood'] },
+  { key: 'mirror', terms: ['mirror'] },
+  { key: 'grille', terms: ['grille', 'grill'] },
+  { key: 'tailgate', terms: ['tailgate', 'liftgate', 'hatch', 'trunk lid'] },
+  { key: 'bed', terms: ['bed panel', 'truck bed', 'bedside'] },
+  { key: 'wheel', terms: ['wheel', 'rim', 'hubcap'] },
+  { key: 'caliper', terms: ['caliper', 'brake'] },
+  { key: 'strut', terms: ['strut', 'shock', 'control arm', 'knuckle', 'spindle', 'hub'] },
+  { key: 'steering', terms: ['steering rack', 'rack and pinion', 'steering column', 'steering wheel', 'power steering'] },
+  { key: 'module', terms: ['ecu', 'ecm', 'pcm', 'tcm', 'bcm', 'abs module', 'computer', 'module', 'fuse box'] },
+  { key: 'cluster', terms: ['cluster', 'speedometer', 'instrument'] },
+  { key: 'window', terms: ['window', 'regulator', 'windshield', 'glass'] },
+  { key: 'seat', terms: ['seat'] },
+  { key: 'ac', terms: ['compressor', 'a/c', 'ac compressor', 'blower motor', 'hvac'] },
+  { key: 'fuel', terms: ['fuel pump', 'fuel tank', 'injector', 'throttle body', 'intake'] }
+];
+
+function parseRequestedPartQuery(queryText) {
   const raw = String(queryText || '').trim();
+  const padded = ` ${raw.toLowerCase().replace(/[^a-z0-9/-]+/g, ' ')} `;
+  const yearMatch = padded.match(/\b(19[89]\d|20[0-2]\d)\b/);
+  const year = yearMatch ? Number(yearMatch[1]) : null;
+
+  let make = '';
+  for (const m of KNOWN_MAKES) {
+    if (new RegExp(`\\b${m}\\b`, 'i').test(padded)) {
+      make = m === 'chevy' ? 'chevrolet' : (m === 'vw' ? 'volkswagen' : m);
+      break;
+    }
+  }
+
+  let model = '';
+  for (const [canon, aliases] of Object.entries(MODEL_ALIASES)) {
+    if (aliases.some((a) => padded.includes(` ${a} `) || new RegExp(`\\b${a.replace(/[-/]/g, '[-\\s/]?')}\\b`, 'i').test(padded))) {
+      model = canon;
+      break;
+    }
+  }
+  // Fallback: capture unknown model word right after a known make (e.g., "dodge intrepid")
+  if (!model && make) {
+    const afterMake = padded.match(new RegExp(`\\b(?:${make}|chevy|vw)\\s+([a-z0-9-]{3,18})\\b`, 'i'));
+    if (afterMake && afterMake[1]) {
+      const candidate = afterMake[1].toLowerCase();
+      const nonModels = new Set(['part', 'parts', 'auto', 'used', 'oem', 'engine', 'transmission', 'headlight', 'door', 'bumper', 'alternator', 'starter', 'repair', 'service', 'truck', 'car', 'suv', 'van', 'in', 'for', 'with']);
+      if (!nonModels.has(candidate)) {
+        model = candidate;
+      }
+    }
+  }
+
+  let component = null;
+  for (const grp of COMPONENT_GROUPS) {
+    if (grp.terms.some((t) => new RegExp(`\\b${t.replace(/\s+/g, '\\s+')}s?\\b`, 'i').test(padded))) {
+      component = grp;
+      break;
+    }
+  }
+
+  const vin = extractVinFromText(raw);
+  return { raw, year, make, model, component, vin };
+}
+
+function rowMatchesYear(row, reqYear) {
+  if (!reqYear) return true;
+  const text = `${row.donor_year || ''} ${row.fitment_years || ''} ${row.title || ''}`;
+  const ranges = [...text.matchAll(/\b(19[89]\d|20[0-2]\d)\s*[-–/]\s*(19[89]\d|20[0-2]\d)\b/g)];
+  for (const r of ranges) {
+    const lo = Number(r[1]);
+    const hi = Number(r[2]);
+    if (reqYear >= Math.min(lo, hi) && reqYear <= Math.max(lo, hi)) return true;
+  }
+  const years = [...text.matchAll(/\b(19[89]\d|20[0-2]\d)\b/g)].map((m) => Number(m[1]));
+  if (!years.length) return false;
+  return years.includes(reqYear);
+}
+
+function searchLivePartsForVoice(queryText, limit = 4) {
+  const parsed = parseRequestedPartQuery(queryText);
+  const raw = parsed.raw;
   if (!raw) return [];
   const lower = raw.toLowerCase();
   const stopWords = new Set([
@@ -237,7 +395,34 @@ function searchLivePartsForVoice(queryText, limit = 4) {
       row.verified_vin || row.donor_vin || ''
     ].join(' ').toLowerCase();
 
-    let score = 0;
+    // Exact SKU, MPN, or 17-char VIN match bypasses fuzzy gates
+    const exactIdMatch =
+      (row.sku && tokens.includes(row.sku.toLowerCase())) ||
+      (row.oem_part_number && row.oem_part_number.length >= 5 && lower.includes(row.oem_part_number.toLowerCase())) ||
+      (parsed.vin && String(row.verified_vin || row.donor_vin || '').toUpperCase() === parsed.vin);
+
+    if (!exactIdMatch) {
+      // STRICT GATES: Never pitch a wrong make, wrong model (e.g. Dakota for Durango), wrong year, or wrong part (e.g. engine for transmission)
+      const rowMakeHay = `${row.donor_make || ''} ${row.fitment_make || ''} ${row.title || ''}`.toLowerCase();
+      if (parsed.make && !rowMakeHay.includes(parsed.make)) continue;
+
+      const rowModelHay = ` ${row.donor_model || ''} ${row.fitment_model || ''} ${row.title || ''} `.toLowerCase();
+      if (parsed.model) {
+        const aliases = MODEL_ALIASES[parsed.model] || [parsed.model];
+        const modelHit = aliases.some((a) => rowModelHay.includes(a.trim()));
+        if (!modelHit) continue;
+      }
+
+      if (parsed.year && !rowMatchesYear(row, parsed.year)) continue;
+
+      const rowPartHay = `${row.title || ''} ${row.category || ''}`.toLowerCase();
+      if (parsed.component) {
+        const compHit = parsed.component.terms.some((t) => new RegExp(`\\b${t.replace(/\s+/g, '\\s+')}s?\\b`, 'i').test(rowPartHay));
+        if (!compHit) continue;
+      }
+    }
+
+    let score = exactIdMatch ? 50 : 0;
     for (const tok of tokens) {
       if (row.sku && row.sku.toLowerCase() === tok) score += 20;
       else if (row.oem_part_number && row.oem_part_number.toLowerCase().includes(tok)) score += 15;
@@ -245,7 +430,7 @@ function searchLivePartsForVoice(queryText, limit = 4) {
       else if (hay.includes(tok)) score += 3;
     }
 
-    if (score > 0) {
+    if (score >= 6 || exactIdMatch) {
       scored.push({ row, score });
     }
   }
@@ -304,17 +489,21 @@ IMMUTABLE VERIFIED GROUND TRUTH (NEVER VIOLATE OR INVENT):
 LIVE MATCHED SHELF INVENTORY FOR THIS CALLER:
 ${matchesText}
 
-Always confirm what helpful text link we are sending them and ask one clear follow-up question (such as their name, vehicle year/make/model, or VIN) if we still need details to complete their intake.`;
+CRITICAL RULES:
+- NEVER suggest or substitute a part from a different vehicle model or different component (for example, never offer a Dodge Dakota engine when someone asks for a Dodge Durango transmission). If LIVE MATCHED SHELF INVENTORY says "No exact shelf match", tell them honestly it's not on our used OEM shelf right now, but we can source it through our commercial wholesale network.
+- Keep every reply warm, friendly, and brief (2–3 sentences).
+- Continually remind callers that for the fastest help they can text 253-245-4206, download our app at aldridgeautosupply.com, or press zero anytime to skip the AI and leave a message.`;
 }
 
 function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUrl) {
   const s = settings || getSettings();
   const labor = Number(s.labor_rate_hourly || 174.99).toFixed(2);
   const hoursShort = 'Monday through Friday 12 to 6 PM, and Saturday and Sunday 2 to 5 PM';
+  const quickExitHint = `Remember, you can text us at 253-245-4206, download our app at aldridgeautosupply.com, or press zero anytime to skip and leave a message.`;
 
   if (dept === 'uhaul') {
     return {
-      spoken: `You reached Aldridge Auto's, Authorized U-Haul Neighborhood Dealer 046117 at 5115 66th Street West, Building B in University Place. Our counter hours are ${hoursShort}, with 24-hour drop-off return and 24/7 Truck Share. Because we are a limited-stock neighborhood dealer and do not install hitches, I am texting you our direct U-Haul reservation link right now — or you can call our U-Haul line at 253-948-3487. What size truck or trailer and date are you looking for?`,
+      spoken: `You reached Aldridge Auto Supply, Authorized U-Haul Neighborhood Dealer 046117 at 5115 66th Street West, Building B in University Place. Counter hours are ${hoursShort}, with 24-hour drop-off return and 24/7 Truck Share — or call our U-Haul line at 253-948-3487. What size truck or trailer and date do you need? ${quickExitHint}`,
       callerSms: `Aldridge Auto's — U-Haul Dealer #046117 (5115 66th St W, Bldg B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off)\nReserve live inventory: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\nDirect U-Haul Line: (253) 948-3487`,
       actionNeeded: 'Verify U-Haul #046117 lot availability & follow up if caller needs dispatch help',
       shouldEnd: false
@@ -323,7 +512,7 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
 
   if (dept === 'sales') {
     return {
-      spoken: `Thanks for calling about our 2018 DRV Mobile Suites 40KSSB4 fifth-wheel RV at $59,990 firm, or the turnkey package with our 2014 Ford F-450 Lariat Dually at $99,990. I am sending Chris Aldridge a high-priority sales alert right now. Could you share your name and best timeframe to view or talk about the RV and truck?`,
+      spoken: `Thanks for calling about our 2018 DRV Mobile Suites 40KSSB4 fifth-wheel RV at $59,990 firm, or the turnkey package with our 2014 Ford F-450 Lariat Dually at $99,990. Could you share your name and best timeframe to connect with Chris? ${quickExitHint}`,
       callerSms: `Aldridge Auto's Estate Vehicle Inquiry Logged — Chris Aldridge will text/call you back from (253) 245-4206 regarding the 2018 DRV Mobile Suites 40KSSB4 ($59,990) / 2014 Ford F-450 Dually ($99,990 package).`,
       actionNeeded: 'HIGH PRIORITY: Call/text Estate RV & F-450 buyer back directly',
       shouldEnd: false
@@ -334,14 +523,14 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
     if (matchedParts.length > 0) {
       const top = matchedParts[0];
       return {
-        spoken: `Welcome to Aldridge Auto's B2B wholesale parts desk. We have ${top.title} on our shelf right now — retail is $${top.price_usd.toFixed(2)}, and our B2B Shop Pro wholesale rate is $${top.b2b_price_usd.toFixed(2)} (${top.b2b_discount_pct}% off), with up to 10% multi-item package savings available for Chris's approval. I am texting you the direct part link and our commercial wholesale signup page right now. What is your shop name and do you need same-day counter pickup in University Place?`,
+        spoken: `Welcome to our B2B wholesale parts desk! We have ${top.title} on our shelf — retail is $${top.price_usd.toFixed(2)}, and B2B Shop Pro is $${top.b2b_price_usd.toFixed(2)} (${top.b2b_discount_pct}% off), with up to 10% multi-item package savings for Chris's approval. What's your shop name and do you need same-day pickup in University Place? ${quickExitHint}`,
         callerSms: `Aldridge Auto's B2B Wholesale Desk (98467):\nMatched: ${top.title} (SKU ${top.sku}) — Retail $${top.price_usd.toFixed(2)} | Shop Pro $${top.b2b_price_usd.toFixed(2)}\nPart Link: ${top.url}\nCommercial B2B Portal: ${baseUrl}/b2b-wholesale-auto-parts\nText Chris directly: (253) 245-4206`,
         actionNeeded: `B2B Shop Inquiry for ${top.sku} — approve wholesale/bulk order & coordinate pickup`,
         shouldEnd: false
       };
     }
     return {
-      spoken: `Welcome to Aldridge Auto's B2B wholesale parts desk in University Place. Commercial repair shops, collision centers, and fleets get 20 to 25 percent off with B2B Shop Pro plus priority 98467 counter pickup on our verified OEM shelf stock. I am texting you our B2B wholesale portal link right now — tell me your shop name and the vehicle year, make, model, or part numbers you need.`,
+      spoken: `Welcome to our B2B wholesale parts desk! Local repair and body shops save 20 to 25 percent with B2B Shop Pro plus fast counter pickup in University Place. Tell me your shop name and the vehicle or part numbers you need — or ${quickExitHint}`,
       callerSms: `Aldridge Auto's B2B Wholesale Auto Parts (Tacoma / University Place 98467):\n20%–25% B2B Shop Pro pricing • VIN-verified OEM parts • Priority counter pickup\nApply / Browse: ${baseUrl}/b2b-wholesale-auto-parts\nText Parts Desk: (253) 245-4206`,
       actionNeeded: 'B2B Commercial Shop lead — check part request & activate Shop Pro wholesale account',
       shouldEnd: false
@@ -355,14 +544,25 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
         ? ` We can also install it right here in our University Place shop if you'd like.`
         : '';
       return {
-        spoken: `Good news — we have ${top.title} on our shelf right now for $${top.price_usd.toFixed(2)}. ${top.shipping_mode}.${installNote} I'm texting you the direct link now — do you want to double-check fitment with your VIN or ask about another part?`,
+        spoken: `Good news — we have ${top.title} on our shelf right now for $${top.price_usd.toFixed(2)}. ${top.shipping_mode}.${installNote} Do you want to double-check fitment with your VIN or ask about another part? ${quickExitHint}`,
         callerSms: `Aldridge Auto Supply — Verified OEM Part In Stock:\n${top.title} (${top.sku}) — $${top.price_usd.toFixed(2)}\n${top.shipping_mode}\nView & Order: ${top.url}\nQuestions? Text (253) 245-4206`,
         actionNeeded: `Follow up on OEM part ${top.sku} ($${top.price_usd.toFixed(2)}) — verify VIN fitment if needed`,
         shouldEnd: false
       };
     }
+    const parsedReq = parseRequestedPartQuery(utterance);
+    const askedSpecific = Boolean(parsedReq.make || parsedReq.model || parsedReq.component || parsedReq.vin);
+    if (askedSpecific) {
+      const requestedLabel = [parsedReq.year, parsedReq.make, parsedReq.model, parsedReq.component?.key?.replace('_', ' ')].filter(Boolean).join(' ');
+      return {
+        spoken: `I checked our live used OEM shelf and we don't have a ${requestedLabel || 'match for that exact part'} on the shelf right now — but we can source it fast through our commercial wholesale network! Give me your name or VIN to log a sourcing quote, or ${quickExitHint}`,
+        callerSms: `Aldridge Auto Supply — Wholesale Part Sourcing Request (${requestedLabel || 'OEM Part'}):\nBrowse live shelf or request sourcing in our app: ${baseUrl}/used-oem-auto-parts-tacoma-wa\nFastest quote: Text your 17-digit VIN & part needed to (253) 245-4206`,
+        actionNeeded: `Wholesale sourcing quote needed: ${requestedLabel || utterance}`,
+        shouldEnd: false
+      };
+    }
     return {
-      spoken: `Awesome — I can check our live OEM shelf right now! Tell me the year, make, model, and part you're looking for, or read me your VIN. I'm also texting you our live parts link.`,
+      spoken: `Awesome — I can check our live OEM shelf right now! Tell me the year, make, model, and part you're looking for, or read me your VIN. ${quickExitHint}`,
       callerSms: `Aldridge Auto Supply — Live OEM Parts Store (5115 66th St W, Bldg B, University Place 98467):\nSearch by VIN, Plate, or Year/Make/Model: ${baseUrl}/used-oem-auto-parts-tacoma-wa\nFastest reply: Text your VIN & part needed to (253) 245-4206`,
       actionNeeded: 'Check OEM shelf / commercial sourcing for caller part request',
       shouldEnd: false
@@ -371,7 +571,7 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
 
   if (dept === 'repair') {
     return {
-      spoken: `I'd be happy to help with Service and Repair! Our shop rate is $${labor} an hour, we offer a free Check Engine Light scan, and multi-point inspections are $100. Tell me your name, vehicle year, make, and model, and what's going on with it — and I'll text you our booking link too.`,
+      spoken: `I'd be happy to help with Service and Repair! Our shop rate is $${labor} an hour, we offer a free Check Engine Light scan, and multi-point inspections are $100. Tell me your name, vehicle year, make, and model, and what's going on with it — and ${quickExitHint}`,
       callerSms: `Aldridge Auto's 5.0★ Service & Repair (5115 66th St W, Bldg B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM\nRate: $${labor}/hr • Free Check Engine Scan • $100 Inspection\nBook Online: ${baseUrl}/auto-repair-university-place-wa\nText Us: (253) 245-4206`,
       actionNeeded: 'Review repair intake symptoms & text appointment slot to caller',
       shouldEnd: false
@@ -389,7 +589,7 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
   }
 
   return {
-    spoken: `Just let me know if you're looking for Repair, Parts, or U-Haul — or press zero anytime to skip the AI and leave us a message.`,
+    spoken: `Just let me know if you're looking for Repair, Parts, or U-Haul — or ${quickExitHint}`,
     callerSms: '',
     actionNeeded: 'General inquiry — review transcript',
     shouldEnd: false
