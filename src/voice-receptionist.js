@@ -149,13 +149,18 @@ function extractCallerName(text) {
 
 function classifyDepartment(utterance, dtmfDigit = '') {
   const digit = String(dtmfDigit || '').trim();
+  if (digit === '0') return 'voicemail';
   if (digit === '1') return 'repair';
   if (digit === '2') return 'parts';
   if (digit === '3') return 'uhaul';
-  if (digit === '0') return 'voicemail';
 
   const q = String(utterance || '').toLowerCase();
   if (!q) return 'general';
+
+  // Instant escape hatch for callers who want to skip AI and leave a message
+  if (/\b(skip|no ai|hate ai|skip ai|voicemail|leave a message|just a message|message|human|real person|person|operator|representative|speak to chris|talk to chris|talk to someone|manager|owner|call me back)\b/i.test(q)) {
+    return 'voicemail';
+  }
 
   if (/\b(u-?haul|truck rental|trailer rental|moving truck|cargo van|drop ?off|truck share|046117)\b/i.test(q)) {
     return 'uhaul';
@@ -177,9 +182,6 @@ function classifyDepartment(utterance, dtmfDigit = '') {
   }
   if (hasExplicitRepairAsk || /\b(battery|install|quote|estimate)\b/i.test(q)) {
     return 'repair';
-  }
-  if (/\b(voicemail|leave a message|speak to chris|talk to chris|manager|owner|call me back)\b/i.test(q)) {
-    return 'voicemail';
   }
   return 'general';
 }
@@ -378,8 +380,8 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
 
   if (dept === 'voicemail') {
     return {
-      spoken: `No problem — I will send your message straight to Chris Aldridge by text right now. Please leave your name, vehicle details, and what you need after the tone.`,
-      callerSms: `Aldridge Auto's received your call. Texting (253) 245-4206 is the fastest way to reach Chris. Hours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM. ${baseUrl}`,
+      spoken: `No problem at all — go ahead and leave your message after the tone, and I'll send it straight to Chris. For the fastest reply, you can also text 253-245-4206 or use our app at aldridgeautosupply.com.`,
+      callerSms: `Aldridge Auto Supply — Fastest way to reach us is texting (253) 245-4206 or using our app: ${baseUrl}\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM.`,
       actionNeeded: 'Listen/read caller voicemail & text back from (253) 245-4206',
       shouldEnd: true,
       recordVoicemail: true
@@ -387,7 +389,7 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
   }
 
   return {
-    spoken: `Thank you for calling Aldridge Auto Supply. Let's get started with letting me know what you are looking for. Repair, Parts, or U-Haul?`,
+    spoken: `Just let me know if you're looking for Repair, Parts, or U-Haul — or press zero anytime to skip the AI and leave us a message.`,
     callerSms: '',
     actionNeeded: 'General inquiry — review transcript',
     shouldEnd: false
@@ -590,14 +592,14 @@ function buildIncomingTwiml(baseUrl, settings) {
   const turnUrl = `${baseUrl}/api/voice/twilio/turn`;
   const vmUrl = `${baseUrl}/api/voice/twilio/voicemail`;
   const voice = xmlEscape(resolveTtsVoice(settings));
-  const greeting = `Thank you for calling Aldridge Auto Supply! Let's get started with letting me know what you're looking for — Repair, Parts, or U-Haul.`;
+  const greeting = `Thank you for calling Aldridge Auto Supply! For the fastest response, we highly recommend texting us at 253-245-4206, or downloading our app at aldridgeautosupply.com. If you'd rather skip the AI and just leave us a message, press zero anytime. Otherwise, let's get started with letting me know what you're looking for — Repair, Parts, or U-Haul.`;
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Gather input="speech dtmf" action="${xmlEscape(turnUrl)}" method="POST" timeout="6" speechTimeout="auto" numDigits="1" language="en-US">
     <Say voice="${voice}">${xmlEscape(greeting)}</Say>
   </Gather>
-  <Say voice="${voice}">Sorry, I didn't quite catch that. Go ahead and leave a quick message after the tone, and I'll text it straight over to Chris.</Say>
+  <Say voice="${voice}">No problem — go ahead and leave us a quick message after the tone, and we'll text it straight over to Chris.</Say>
   <Record action="${xmlEscape(vmUrl)}" method="POST" maxLength="90" playBeep="true" transcribe="true" />
 </Response>`;
 }
