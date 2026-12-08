@@ -158,11 +158,11 @@ function classifyDepartment(utterance, dtmfDigit = '') {
   if (!q) return 'general';
 
   // Instant escape hatch for callers who want to skip AI and leave a message
-  if (/\b(skip|no ai|hate ai|skip ai|voicemail|leave a message|just a message|message|human|real person|person|operator|representative|speak to chris|talk to chris|talk to someone|manager|owner|call me back)\b/i.test(q)) {
+  if (/\b(skip|no ai|hate ai|skip ai|voicemail|leave a message|just a message|human|real person|operator|representative|speak to chris|talk to chris|talk to someone|manager|owner|call me back)\b/i.test(q)) {
     return 'voicemail';
   }
 
-  if (/\b(u-?haul|truck rental|trailer rental|moving truck|cargo van|drop ?off|truck share|046117)\b/i.test(q)) {
+  if (/\b(u-?haul|u haul|you haul|u hall|you hall|truck rental|trailer rental|moving truck|cargo van|drop ?off|truck share|046117)\b/i.test(q)) {
     return 'uhaul';
   }
   if (/\b(rv|fifth.?wheel|5th.?wheel|drv|mobile suites|40kssb4|f-?450|dually|package deal|estate)\b/i.test(q)) {
@@ -171,8 +171,8 @@ function classifyDepartment(utterance, dtmfDigit = '') {
   if (/\b(wholesale|b2b|body shop|collision center|repair shop|commercial account|bulk order|shop pro|fleet account|dealer discount|multiple parts|package discount)\b/i.test(q)) {
     return 'b2b';
   }
-  const hasExplicitPartAsk = /\b(used part|oem part|auto parts?|parts? in stock|in stock|do you have|looking for a|need a|alternator|starter|headlight|taillight|bumper|door|mirror|transmission|axle|radiator|ecu|pcm|module|grille|fender|hood|bed panel|caliper|wheel|rim|sku|mpn)\b/i.test(q);
-  const hasExplicitRepairAsk = /\b(check engine|diagnostic|inspection|mechanic|auto repair|repair|brakes?|oil change|air conditioning|suspension|alignment|squeaking|grinding|overheating|won't start|stall|labor rate|appointment|book a bay|scan)\b/i.test(q);
+  const hasExplicitPartAsk = /\b(used part|oem part|auto parts?|parts?|parks?|in stock|do you have|looking for a|need a|alternator|starter|headlight|taillight|bumper|door|mirror|transmission|axle|radiator|ecu|pcm|module|grille|fender|hood|bed panel|caliper|wheel|rim|sku|mpn)\b/i.test(q);
+  const hasExplicitRepairAsk = /\b(check engine|diagnostic|inspection|mechanic|auto repair|repairs?|service|fix my|brakes?|oil change|air conditioning|suspension|alignment|squeaking|grinding|overheating|won't start|stall|labor rate|appointment|book a bay|scan)\b/i.test(q);
 
   if (hasExplicitRepairAsk && !hasExplicitPartAsk) {
     return 'repair';
@@ -352,18 +352,18 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
     if (matchedParts.length > 0) {
       const top = matchedParts[0];
       const installNote = top.bay_install_total > 0
-        ? ` We also offer certified bay installation here in University Place.`
+        ? ` We can also install it right here in our University Place shop if you'd like.`
         : '';
       return {
-        spoken: `Good news — we have ${top.title} in stock right now as a verified 1-of-1 OEM part for $${top.price_usd.toFixed(2)}. ${top.shipping_mode}. All used OEM parts are covered by our defect-only return policy with a security mark.${installNote} I am texting you the direct checkout link right now. Do you need anything else or want to confirm fitment with your 17-digit VIN?`,
-        callerSms: `Aldridge Auto's Verified OEM Part In Stock:\n${top.title} (${top.sku}) — $${top.price_usd.toFixed(2)}\n${top.shipping_mode}\nView & Order: ${top.url}\nQuestions? Reply/text (253) 245-4206`,
+        spoken: `Good news — we have ${top.title} on our shelf right now for $${top.price_usd.toFixed(2)}. ${top.shipping_mode}.${installNote} I'm texting you the direct link now — do you want to double-check fitment with your VIN or ask about another part?`,
+        callerSms: `Aldridge Auto Supply — Verified OEM Part In Stock:\n${top.title} (${top.sku}) — $${top.price_usd.toFixed(2)}\n${top.shipping_mode}\nView & Order: ${top.url}\nQuestions? Text (253) 245-4206`,
         actionNeeded: `Follow up on OEM part ${top.sku} ($${top.price_usd.toFixed(2)}) — verify VIN fitment if needed`,
         shouldEnd: false
       };
     }
     return {
-      spoken: `I can check our live OEM shelf stock from our 7 verified donor vehicles — including Toyota 4Runner, Tundra, RAV4, Honda CR-V, Dodge Dakota, and Fiat 500 — or source through our commercial wholesale network. I am texting you our live fitment search link right now. What year, make, model, and exact part — or 17-digit VIN — are you looking for?`,
-      callerSms: `Aldridge Auto's Live OEM Parts Store (5115 66th St W, Bldg B, University Place 98467):\nSearch by VIN, Plate, or Year/Make/Model: ${baseUrl}/used-oem-auto-parts-tacoma-wa\nText your VIN & part needed to (253) 245-4206`,
+      spoken: `Awesome — I can check our live OEM shelf right now! Tell me the year, make, model, and part you're looking for, or read me your VIN. I'm also texting you our live parts link.`,
+      callerSms: `Aldridge Auto Supply — Live OEM Parts Store (5115 66th St W, Bldg B, University Place 98467):\nSearch by VIN, Plate, or Year/Make/Model: ${baseUrl}/used-oem-auto-parts-tacoma-wa\nFastest reply: Text your VIN & part needed to (253) 245-4206`,
       actionNeeded: 'Check OEM shelf / commercial sourcing for caller part request',
       shouldEnd: false
     };
@@ -371,7 +371,7 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
 
   if (dept === 'repair') {
     return {
-      spoken: `You reached Aldridge Auto's 5-star Service and Repair in University Place. Our shop labor rate is $${labor} per hour, we offer a free Check Engine Light scan and $100 multi-point inspections, and we are open ${hoursShort}. I am texting you our online service booking link right now and logging your details for Chris. What is your name, vehicle year, make, model, and what symptoms are you experiencing?`,
+      spoken: `I'd be happy to help with Service and Repair! Our shop rate is $${labor} an hour, we offer a free Check Engine Light scan, and multi-point inspections are $100. Tell me your name, vehicle year, make, and model, and what's going on with it — and I'll text you our booking link too.`,
       callerSms: `Aldridge Auto's 5.0★ Service & Repair (5115 66th St W, Bldg B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM\nRate: $${labor}/hr • Free Check Engine Scan • $100 Inspection\nBook Online: ${baseUrl}/auto-repair-university-place-wa\nText Us: (253) 245-4206`,
       actionNeeded: 'Review repair intake symptoms & text appointment slot to caller',
       shouldEnd: false
@@ -588,6 +588,12 @@ function getOrCreateCallRow(callSid, callerPhone = '', source = 'twilio') {
   return db.prepare('SELECT * FROM voice_call_logs WHERE call_sid = ?').get(sid);
 }
 
+const VOICE_SPEECH_HINTS = 'Repair, Auto Repair, Service, Mechanic, Parts, Auto Parts, Used Parts, OEM Parts, U-Haul, U Haul, Truck, Trailer, Wholesale, B2B, Skip, Voicemail, Message, Zero';
+
+function buildGatherOpenTag(turnUrl) {
+  return `<Gather input="dtmf speech" action="${xmlEscape(turnUrl)}" method="POST" timeout="7" speechTimeout="2" speechModel="phone_call" enhanced="true" bargeIn="true" numDigits="1" language="en-US" hints="${xmlEscape(VOICE_SPEECH_HINTS)}">`;
+}
+
 function buildIncomingTwiml(baseUrl, settings) {
   const turnUrl = `${baseUrl}/api/voice/twilio/turn`;
   const vmUrl = `${baseUrl}/api/voice/twilio/voicemail`;
@@ -596,8 +602,11 @@ function buildIncomingTwiml(baseUrl, settings) {
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Gather input="speech dtmf" action="${xmlEscape(turnUrl)}" method="POST" timeout="6" speechTimeout="auto" numDigits="1" language="en-US">
+  ${buildGatherOpenTag(turnUrl)}
     <Say voice="${voice}">${xmlEscape(greeting)}</Say>
+  </Gather>
+  ${buildGatherOpenTag(turnUrl)}
+    <Say voice="${voice}">Sorry, I didn't catch that. Just say Repair, Parts, or U-Haul — or press 1 for Repair, 2 for Parts, 3 for U-Haul, or zero to leave a message.</Say>
   </Gather>
   <Say voice="${voice}">No problem — go ahead and leave us a quick message after the tone, and we'll text it straight over to Chris.</Say>
   <Record action="${xmlEscape(vmUrl)}" method="POST" maxLength="90" playBeep="true" transcribe="true" />
@@ -619,7 +628,7 @@ function buildTurnTwiml(turnResult, baseUrl, settings) {
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Gather input="speech dtmf" action="${xmlEscape(turnUrl)}" method="POST" timeout="6" speechTimeout="auto" numDigits="1" language="en-US">
+  ${buildGatherOpenTag(turnUrl)}
     <Say voice="${voice}">${xmlEscape(turnResult.spoken)}</Say>
   </Gather>
   <Say voice="${voice}">Thanks so much for calling Aldridge Auto Supply! I sent your details right over to our shop line at 253-245-4206. Have a great day!</Say>
