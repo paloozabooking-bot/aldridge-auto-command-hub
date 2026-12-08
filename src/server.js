@@ -226,6 +226,7 @@ const {
   handleTwilioVoicemail,
   handleTwilioStatusCallback,
   simulateVoiceCall,
+  sendTwilioSms,
   getGalaxyForwardingConfig,
   listVoiceCalls,
   getVoiceStats
@@ -649,6 +650,16 @@ const server = http.createServer(async (req, res) => {
       const canonicalBase = resolvePublicAppBaseUrl(getSettings()) || baseUrl;
       const sim = await simulateVoiceCall(body, canonicalBase);
       sendJson(res, 200, sim);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/voice/test-sms') {
+      const body = JSON.parse((await readRawBody(req)) || '{}');
+      const cfg = getSettings();
+      const target = body.to || cfg.voice_forward_number || cfg.phone || '(253) 245-4206';
+      const msg = body.body || `Aldridge Auto Supply AI Receptionist SMS Test — Live from ${cfg.twilio_phone_number || 'Twilio'}.`;
+      const result = await sendTwilioSms(target, msg, cfg);
+      sendJson(res, 200, { ok: result.sent, result });
       return;
     }
 

@@ -71,9 +71,46 @@ async function main() {
       now,
       now
     );
-    console.log('  ✓ Seeded verified 2010 Toyota Tundra headlight SKU (ALD-V34-TUNDRA-HL)');
+    const dakotaDonor = boot.donors.find((d) => String(d.vin || '').toUpperCase() === '1D7HE48K56S679400') || boot.donors[0];
+    db.prepare(`
+      INSERT INTO inventory_items (
+        sku, title, category, condition, brand, oem_part_number, hollander_number,
+        donor_vehicle_id, verified_vin, fitment_years, fitment_make, fitment_model,
+        price_we_pull, weight_lbs, length_in, width_in, height_in, shipping_class,
+        quantity, status, photos_json, description, bin_location, security_mark_code,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      'ALD-V34-DAKOTA-ENG',
+      '2006 Dodge Dakota 4.7L V8 OEM Engine Assembly',
+      'Engines & Drivetrain',
+      'Used',
+      'Dodge',
+      '53021800AB',
+      '300-06234',
+      dakotaDonor.id,
+      '1D7HE48K56S679400',
+      '2006',
+      'Dodge',
+      'Dakota',
+      1650,
+      380,
+      36,
+      30,
+      32,
+      'local_pickup_only',
+      1,
+      'active',
+      JSON.stringify(['/assets/oem-parts.jpg']),
+      'Tested OEM engine assembly from verified 2006 Dodge Dakota.',
+      'BAY-1',
+      'SEC-V34DAK',
+      now,
+      now
+    );
+    console.log('  ✓ Seeded verified 2010 Toyota Tundra headlight + 2006 Dodge Dakota engine SKUs');
 
-    // 2. Test AI Voice Receptionist: 5 Realistic Caller Scenarios + Twilio TwiML Webhooks
+    // 2. Test AI Voice Receptionist: Realistic Caller Scenarios + Twilio TwiML Webhooks
     const incomingRes = await fetch(`${base}/api/voice/twilio/incoming`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -92,6 +129,17 @@ async function main() {
           assert.ok(res.matched_parts.length >= 1 && res.matched_parts[0].sku === 'ALD-V34-TUNDRA-HL', 'Matched live Tundra headlight SKU');
           assert.ok(res.spoken_reply.includes('$280.00'), 'Quotes exact live shelf price');
           assert.ok(res.caller_sms_preview.includes('/parts/ALD-V34-TUNDRA-HL'), 'Caller SMS includes direct part URL');
+          assert.ok(res.spoken_reply.includes('253-245-4206') && res.spoken_reply.includes('press zero'), 'Offers text/app/press-0 skip');
+        }
+      },
+      {
+        name: 'Wrong Model / Part Negative Match (2005 Dodge Durango Transmission must NOT return 2006 Dodge Dakota Engine)',
+        payload: { caller_name: 'Chris', caller_phone: '(253) 555-0116', utterance: 'I am looking for a 2005 Dodge Durango transmission' },
+        expectDept: 'parts',
+        assertFn: (res) => {
+          assert.strictEqual(res.matched_parts.length, 0, 'Durango transmission must NOT match Dakota engine');
+          assert.ok(/don't have/i.test(res.spoken_reply) && /wholesale/i.test(res.spoken_reply), 'Honestly states not on shelf and offers wholesale sourcing');
+          assert.ok(res.spoken_reply.includes('aldridgeautosupply.com') && res.spoken_reply.includes('press zero'), 'Offers app and press-0 skip');
         }
       },
       {
