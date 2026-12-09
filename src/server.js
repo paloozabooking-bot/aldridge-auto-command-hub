@@ -1112,7 +1112,7 @@ const server = http.createServer(async (req, res) => {
         shopify_target: cfg.shopify_domain || 'aldridgesales.myshopify.com',
         ebay_target: `${cfg.ebay_seller_id || 'AABCAS'} (ebay.com US)`,
         shop_labor_rate_hourly: Number(cfg.shop_labor_rate || 174.99),
-        sw_version: 'v34.0',
+        sw_version: 'v35.1',
         ai_voice_receptionist_enabled: true,
         twilio_voice_configured: Boolean(cfg.twilio_account_sid && cfg.twilio_auth_token && cfg.twilio_phone_number),
         geo_ai_discovery_endpoints: ['/llms.txt', '/llms-full.txt', '/agents.md'],

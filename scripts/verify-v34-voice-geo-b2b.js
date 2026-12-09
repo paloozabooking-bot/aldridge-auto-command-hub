@@ -20,14 +20,14 @@ async function main() {
   console.log(`[Verify v34.0] Running against isolated temp DATA_DIR=${tmpDir} on ${base}`);
 
   try {
-    // 1. Verify /api/health v34.0 flags
+    // 1. Verify /api/health v35.1 flags
     const healthRes = await fetch(`${base}/api/health`);
     assert.strictEqual(healthRes.status, 200);
     const health = await healthRes.json();
-    assert.strictEqual(health.sw_version, 'v34.0');
+    assert.strictEqual(health.sw_version, 'v35.1');
     assert.strictEqual(health.ai_voice_receptionist_enabled, true);
     assert.strictEqual(health.b2b_growth_engine_enabled, true);
-    console.log('  ✓ /api/health reports sw_version=v34.0 with Voice, GEO & B2B enabled');
+    console.log('  ✓ /api/health reports sw_version=v35.1 with Voice, GEO & B2B enabled');
 
     // Seed 1 verified active OEM part from the 2010 Toyota Tundra donor (5TFHW5F12AX134337)
     const boot = await (await fetch(`${base}/api/bootstrap`)).json();
