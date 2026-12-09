@@ -1,11 +1,11 @@
-const CACHE_NAME = 'aldridge-autos-hub-v35.1';
+const CACHE_NAME = 'aldridge-autos-hub-v35.2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
-  '/styles.css?v=35.1',
-  '/app.js?v=35.1',
-  '/review-workspace.js?v=35.1',
-  '/voice-geo-b2b.js?v=35.1',
+  '/styles.css?v=35.2',
+  '/app.js?v=35.2',
+  '/review-workspace.js?v=35.2',
+  '/voice-geo-b2b.js?v=35.2',
   '/storefront-menu.js?v=30.0',
   '/sourcing-storefront.js?v=30.0',
   '/vin-aggregator-ui.js?v=30.0',
@@ -43,6 +43,8 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/uploads/') ||
     url.pathname.startsWith('/review-thumbs/') ||
     url.pathname.startsWith('/parts/') ||
+    url.pathname === '/privacy-policy' ||
+    url.pathname === '/terms-and-conditions' ||
     url.pathname === '/llms.txt' ||
     url.pathname === '/llms-full.txt' ||
     url.pathname === '/agents.md' ||

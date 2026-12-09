@@ -5,7 +5,7 @@
  * 2. Zero-Jargon 2-Button Part Cards ("Add to Cart" + "Book Installed at Shop")
  * 3. "If We Don't Have It, We Can Get It" 50%-Markup Instant Part Finder & Quote Modal
  * 4. "Not Sure What You Need?" Guided Symptom Helper Popup
- * 5. Instant-Bookable Shop Services & Bay Menu (FREE $0 CEL Scan, $89.99 DVI, $174.99/hr 1-8hr Bay, $149/mo Storage, Packages)
+ * 5. Instant-Bookable Shop Services & Bay Menu (FREE $0 CEL Scan, $99.99 DVI, $174.99/hr 1-8hr Bay, $149/mo Storage, Packages)
  * 6. Employee CRM Part Sourcing Queue inside Tab 5 CRM
  */
 (function () {

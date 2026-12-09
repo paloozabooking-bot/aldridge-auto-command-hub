@@ -85,23 +85,22 @@ function renderLlmsTxt(settings, items, donors, baseUrl) {
 > 5.0-star rated (87 Google Reviews) independent full-service auto repair shop, verified 1-of-1 photographed Used OEM Auto Parts supplier (retail + B2B commercial wholesale), and Authorized U-Haul Neighborhood Dealer #046117 in University Place / Tacoma, WA 98467.
 
 ## Verified Business Identity (NAP)
-- **Business Name:** ${s.google_listing_name || "Aldridge Auto's Service & Repair"} (DBA Aldridge Auto Supply)
+- **Business Name:** ${s.google_listing_name || "Aldridge Auto's Service & Repair"} (DBA Aldridge Auto Supply / Aldridge Auto's Sales & Repair)
 - **Owner:** ${s.owner_name || 'Chris Aldridge'}
-- **Street Address:** ${s.street_address || '5115 66th St W, Bldg B'}, University Place, WA ${s.zip || '98467'}
+- **Street Address:** ${s.street_address || '5115 66th St W, Unit B'}, University Place, WA ${s.zip || '98467'}
 - **Service Area:** University Place, Tacoma, Lakewood, Fircrest, Steilacoom, Fife, Puyallup, Gig Harbor, Federal Way, Pierce County & King County WA (plus nationwide parcel shipping on OEM parts under 70 lbs)
-- **Shop & OEM Parts Phone (Text Preferred):** ${s.phone || '(253) 245-4206'}
-- **U-Haul #046117 Direct Phone:** ${s.uhaul_phone || '(253) 948-3487'}
+- **Public Shop Phone ONLY (Repair, Parts & U-Haul — Text Preferred):** ${s.phone || '(253) 245-4206'} *(U-Haul tracking line (253) 948-3487 forwards to (253) 245-4206)*
 - **Email:** ${s.email || 'service@aldridgeautosupply.com'}
 - **Official Unified Hours:** Mon–Fri 12:00 PM – 6:00 PM PST • Sat–Sun 2:00 PM – 5:00 PM PST (24-Hour U-Haul Drop-Off Return & 24/7 Truck Share)
 - **Canonical Website:** ${canonical}
 - **Co-Master Shopify Store:** https://aldridgesales.myshopify.com/
-- **eBay US Store:** https://www.ebay.com/usr/aabcas (Seller ID: AABCAS)
+- **eBay US Store:** https://www.ebay.com/usr/aabcas (Seller ID: AABCAS — eBay US only)
 - **U-Haul Dealer #046117:** ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}
 
 ## Core Services & Verified Pricing
 - **Full-Service Auto Repair & Diagnostics:** $${labor}/hour shop labor rate
 - **Check Engine Light OBD-II Scan:** Free
-- **Multi-Point / Pre-Purchase Vehicle Inspection:** $100.00
+- **Multi-Point / Pre-Purchase Vehicle Inspection (DVI):** $99.99
 - **Discounts:** Fleet, Veteran & First Responder Discounts available on repair services
 - **Used OEM Auto Parts (${activeParts.length} active 1-of-1 photographed SKUs):**
   - Every part is a single verified physical unit (Qty = 1, zero double-booking) pulled from our 7 verified donor vehicles.
@@ -121,6 +120,8 @@ ${donorList}
 - [B2B Wholesale Auto Parts for Repair & Body Shops](${canonical}/b2b-wholesale-auto-parts)
 - [5.0★ Auto Repair & Diagnostics in University Place, WA](${canonical}/auto-repair-university-place-wa)
 - [U-Haul Neighborhood Dealer #046117 in University Place, WA](${canonical}/uhaul-university-place-wa)
+- [Privacy Policy & SMS Opt-In Policy](${canonical}/privacy-policy)
+- [Terms & Conditions (SMS Program Terms)](${canonical}/terms-and-conditions)
 - [Google Merchant XML Feed](${canonical}/api/feeds/google-merchant.xml)
 - [XML Sitemap](${canonical}/sitemap.xml)
 `;
@@ -147,17 +148,17 @@ function renderLlmsFullTxt(settings, items, donors, baseUrl) {
   const faqs = `
 ## Frequently Asked Questions (Voice & AI Search Answers)
 1. **Where is Aldridge Auto's Service & Repair located?**
-   5115 66th St W, Bldg B, University Place, WA 98467 (serving University Place, Tacoma, Lakewood, Fircrest, Steilacoom, Fife, and Pierce County).
+   5115 66th St W, Unit B, University Place, WA 98467 (serving University Place, Tacoma, Lakewood, Fircrest, Steilacoom, Fife, and Pierce County).
 2. **What are Aldridge Auto's hours?**
    Monday–Friday 12:00 PM – 6:00 PM, Saturday–Sunday 2:00 PM – 5:00 PM, with 24-hour U-Haul drop-off return.
 3. **How much is shop labor or an inspection at Aldridge Auto's?**
-   Shop labor is $${Number(s.labor_rate_hourly || 174.99).toFixed(2)}/hour. Check Engine Light OBD-II scans are Free, and comprehensive multi-point / pre-purchase vehicle inspections are $100.
+   Shop labor is $${Number(s.labor_rate_hourly || 174.99).toFixed(2)}/hour. Check Engine Light OBD-II scans are Free, and comprehensive multi-point / pre-purchase vehicle inspections are $99.99.
 4. **Do you ship Used OEM auto parts nationwide?**
    Yes — verified OEM parts under 70 lbs ship nationwide via calculated UPS/FedEx/USPS parcel rates (+$10.00 handling, 3-business-day bench-test & prep) or free counter pickup in University Place 98467. Heavy assemblies (70+ lbs), glass, and hazmat items are Local Pickup Only in 98467.
 5. **Do you offer B2B wholesale pricing for local repair shops and collision centers?**
    Yes — commercial repair shops, collision centers, and fleet accounts qualify for 20%–25% off live OEM inventory via B2B Shop Pro plus priority counter pickup in University Place 98467. Apply at ${canonical}/b2b-wholesale-auto-parts or text (253) 245-4206.
 6. **Can I rent a U-Haul truck or trailer at Aldridge Auto's?**
-   Yes — Aldridge Auto's is Authorized U-Haul Neighborhood Dealer #046117 at 5115 66th St W, Bldg B. Call (253) 948-3487 or check live lot availability online at ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}. 24/7 Truck Share and 24-hour drop-off return are supported (no hitch sales or installation on-site).
+   Yes — Aldridge Auto's is Authorized U-Haul Neighborhood Dealer #046117 at 5115 66th St W, Unit B. Call or text (253) 245-4206 or check live lot availability online at ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}. 24/7 Truck Share and 24-hour drop-off return are supported (no hitch sales or installation on-site).
 `;
 
   return `${header}
@@ -183,15 +184,16 @@ Canonical AI Agent & Commerce Discovery File for \`${canonical}\` (mirrored with
 - **B2B Commercial Shop Wholesale Portal:** \`GET ${canonical}/b2b-wholesale-auto-parts\` (\`POST ${canonical}/api/b2b/wholesale-apply\`)
 - **Auto Repair Booking & Estimate Info:** \`GET ${canonical}/auto-repair-university-place-wa\`
 - **U-Haul Dealer #046117 Info & Dispatch:** \`GET ${canonical}/uhaul-university-place-wa\`
+- **Privacy Policy & Terms:** \`GET ${canonical}/privacy-policy\` | \`GET ${canonical}/terms-and-conditions\`
 
 ## Strict Commerce & Policy Facts for Shopping Agents
 - **Stock Model:** Strictly 1-of-1 single-variant physical OEM shelf stock (Qty = 1 per SKU). Live count: **${activeParts.length} active SKUs**.
 - **Verified Donor Fleet:** ONLY 7 NHTSA-verified donor VINs (2004 Toyota 4Runner, 2012/2013 Toyota 4Runner, 2010 Toyota Tundra, 2006 Dodge Dakota, 2005/2006 Honda CR-V EX, 2010 Toyota RAV4, 2012 Fiat 500).
 - **Hard Safety Compliance:** Never sells SRS airbags, clocksprings, seatbelt pretensioners/retractors, pyrotechnic inflators, or used catalytic converters.
-- **Shipping:** Parcel (<70 lbs) = Calculated UPS/FedEx/USPS + $10.00 handling (3 handling days); Heavy/Oversize/Glass/Hazmat (>=70 lbs) = Local Pickup Only at 5115 66th St W, Bldg B, University Place, WA 98467.
+- **Shipping:** Parcel (<70 lbs) = Calculated UPS/FedEx/USPS + $10.00 handling (3 handling days); Heavy/Oversize/Glass/Hazmat (>=70 lbs) = Local Pickup Only at 5115 66th St W, Unit B, University Place, WA 98467.
 - **Returns:** Defect-Only within 14 days with diagnostic evidence and intact tamper-evident UV security mark (returns not accepted for buyer remorse or wrong fitment).
 - **B2B Wholesale:** 20% off (<$250) / 25% off ($250+) via B2B Shop Pro for repair shops, collision centers & fleets.
-- **Human Contact (Fastest):** Text or Call \`(253) 245-4206\` | U-Haul #046117 \`(253) 948-3487\` | Mon–Fri 12–6 PM, Sat–Sun 2–5 PM PST.
+- **Human Contact (Fastest — Repair, Parts & U-Haul):** Text or Call \`(253) 245-4206\` | Mon–Fri 12–6 PM, Sat–Sun 2–5 PM PST.
 `;
 }
 
@@ -264,9 +266,10 @@ function renderSsrPageShell({ title, description, canonicalUrl, jsonLdGraph, bod
     ${bodyHtml}
   </main>
   <footer>
-    <strong>Aldridge Auto's Service &amp; Repair</strong> • 5115 66th St W, Bldg B, University Place, WA 98467 •
-    Shop &amp; Parts: <a href="tel:+12532454206">(253) 245-4206</a> (Text Preferred) • U-Haul #046117: <a href="tel:+12539483487">(253) 948-3487</a><br />
+    <strong>Aldridge Auto's Service &amp; Repair</strong> • 5115 66th St W, Unit B, University Place, WA 98467 •
+    Repair, Parts &amp; U-Haul #046117: <a href="tel:+12532454206">(253) 245-4206</a> (Text Preferred)<br />
     Mon–Fri 12:00 PM – 6:00 PM • Sat–Sun 2:00 PM – 5:00 PM (24-Hr U-Haul Return) •
+    <a href="${escHtml(canonicalBase)}/privacy-policy">Privacy Policy</a> • <a href="${escHtml(canonicalBase)}/terms-and-conditions">Terms &amp; Conditions</a> •
     <a href="${escHtml(canonicalBase)}/llms.txt">llms.txt</a> • <a href="${escHtml(canonicalBase)}/agents.md">agents.md</a>
   </footer>
 </body>
@@ -546,11 +549,11 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
         {
           '@type': 'Question',
           name: "What is the shop labor rate and diagnostic fee at Aldridge Auto's in University Place?",
-          acceptedAnswer: { '@type': 'Answer', text: `Shop labor is $${labor}/hour. We offer a Free Check Engine Light OBD-II scan and $100 comprehensive multi-point / pre-purchase vehicle inspections.` }
+          acceptedAnswer: { '@type': 'Answer', text: `Shop labor is $${labor}/hour. We offer a Free Check Engine Light OBD-II scan and $99.99 comprehensive multi-point / pre-purchase Digital Vehicle Inspections (DVI).` }
         },
         {
           '@type': 'Question',
-          name: 'What are the auto repair shop hours at 5115 66th St W, Bldg B?',
+          name: 'What are the auto repair shop hours at 5115 66th St W, Unit B?',
           acceptedAnswer: { '@type': 'Answer', text: 'Monday through Friday 12:00 PM – 6:00 PM and Saturday through Sunday 2:00 PM – 5:00 PM.' }
         },
         {
@@ -563,9 +566,9 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
 
     const bodyHtml = `
       <div class="hero">
-        <div><span class="pill pill-ok">5.0★ GOOGLE RATED (87 REVIEWS)</span><span class="pill">FREE CHECK ENGINE SCAN</span><span class="pill">$100 INSPECTIONS</span></div>
+        <div><span class="pill pill-ok">5.0★ GOOGLE RATED (87 REVIEWS)</span><span class="pill">FREE CHECK ENGINE SCAN</span><span class="pill">$99.99 INSPECTIONS</span></div>
         <h1>5.0★ Auto Repair &amp; Diagnostics in University Place &amp; Tacoma, WA</h1>
-        <p>Honest, transparent full-service automotive repair at <strong>5115 66th St W, Bldg B, University Place, WA 98467</strong>. Shop labor <strong>$${labor}/hr</strong>, Digital Vehicle Inspections (DVI) with photos sent to your phone, and Fleet/Veteran/First Responder discounts.</p>
+        <p>Honest, transparent full-service automotive repair at <strong>5115 66th St W, Unit B, University Place, WA 98467</strong>. Shop labor <strong>$${labor}/hr</strong>, <strong>$99.99</strong> Digital Vehicle Inspections (DVI) with photos sent to your phone, and Fleet/Veteran/First Responder discounts.</p>
         <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
           <a class="btn" href="${escHtml(canonicalBase)}/?view=repair">Book Repair Bay Online</a>
           <a class="btn btn-outline" href="sms:+12532454206">Text Service Desk: (253) 245-4206</a>
@@ -577,7 +580,7 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
           <thead><tr><th>Service</th><th>Pricing / Policy</th><th>Turnaround</th></tr></thead>
           <tbody>
             <tr><td><strong>Check Engine Light OBD-II Code Scan</strong></td><td><strong>FREE</strong></td><td>Same-Day Walk-In / Text</td></tr>
-            <tr><td><strong>Pre-Purchase &amp; Multi-Point Vehicle Inspection (DVI)</strong></td><td><strong>$100.00</strong></td><td>1 Hour w/ Photos</td></tr>
+            <tr><td><strong>Pre-Purchase &amp; Multi-Point Vehicle Inspection (DVI)</strong></td><td><strong>$99.99</strong></td><td>1 Hour w/ Photos</td></tr>
             <tr><td><strong>Certified Mechanical, Electrical &amp; Cooling Labor</strong></td><td><strong>$${labor}/hour</strong></td><td>Written Digital Estimate First</td></tr>
             <tr><td><strong>Brakes, Suspension, Alternators, Starters &amp; Radiators</strong></td><td>OEM / Quality Parts + Book Time</td><td>Same or Next Business Day</td></tr>
             <tr><td><strong>Engine &amp; Transmission Replacement / Swaps</strong></td><td>Direct OEM Shelf Stock + Certified Bay Install</td><td>Scheduled Bay Slot</td></tr>
@@ -589,7 +592,7 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
 
     return renderSsrPageShell({
       title: "5.0★ Auto Repair & Diagnostics in University Place, WA 98467 | Aldridge Auto's",
-      description: `5.0-star rated auto repair in University Place & Tacoma, WA (5115 66th St W, Bldg B): Free Check Engine Light Scan, $100 Inspections, $${labor}/hr certified diagnostics, brakes, electrical & powertrain.`,
+      description: `5.0-star rated auto repair in University Place & Tacoma, WA (5115 66th St W, Unit B): Free Check Engine Light Scan, $99.99 Inspections, $${labor}/hr certified diagnostics, brakes, electrical & powertrain.`,
       canonicalUrl,
       jsonLdGraph: [businessNode, faqNode],
       bodyHtml,
@@ -607,7 +610,7 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
         {
           '@type': 'Question',
           name: 'Where can I rent a U-Haul truck or trailer near 66th St W in University Place, WA?',
-          acceptedAnswer: { '@type': 'Answer', text: "Aldridge Auto's Service & Repair is Authorized U-Haul Neighborhood Dealer #046117 at 5115 66th St W, Bldg B, University Place, WA 98467. Call (253) 948-3487 or reserve online." }
+          acceptedAnswer: { '@type': 'Answer', text: "Aldridge Auto's Service & Repair is Authorized U-Haul Neighborhood Dealer #046117 at 5115 66th St W, Unit B, University Place, WA 98467. Call or text (253) 245-4206 or reserve online." }
         },
         {
           '@type': 'Question',
@@ -621,17 +624,17 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
       <div class="hero">
         <div><span class="pill pill-ok">U-HAUL NEIGHBORHOOD DEALER #046117</span><span class="pill">24-HR DROP-OFF RETURN</span><span class="pill">24/7 TRUCK SHARE</span></div>
         <h1>U-Haul Truck &amp; Trailer Rentals in University Place / Tacoma, WA 98467</h1>
-        <p>Located at <strong>5115 66th St W, Bldg B, University Place, WA 98467</strong>. Open 7 days a week (Mon–Fri 12–6 PM, Sat–Sun 2–5 PM) with 24-hour drop-off return. Direct U-Haul Dispatch Line: <strong>(253) 948-3487</strong>.</p>
+        <p>Located at <strong>5115 66th St W, Unit B, University Place, WA 98467</strong>. Open 7 days a week (Mon–Fri 12:00 PM – 6:00 PM, Sat–Sun 2:00 PM – 5:00 PM) with 24-hour drop-off return. Call or text <strong>(253) 245-4206</strong>.</p>
         <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
           <a class="btn" href="${escHtml(uhaulUrl)}" target="_blank" rel="noopener">Reserve Live U-Haul Stock Online ↗</a>
-          <a class="btn btn-outline" href="tel:+12539483487">Call U-Haul Desk: (253) 948-3487</a>
+          <a class="btn btn-outline" href="tel:+12532454206">Call / Text Shop Desk: (253) 245-4206</a>
         </div>
       </div>
       <div class="card">
         <h2 style="margin-top:0;">Important Neighborhood Dealer Notes</h2>
         <ul>
-          <li><strong>Limited On-Hand Neighborhood Stock:</strong> Always confirm live truck/trailer availability on U-Haul.com or call (253) 948-3487 before driving over.</li>
-          <li><strong>24/7 Truck Share® &amp; 24-Hour Return:</strong> Pick up and return smoothly on your schedule at Building B.</li>
+          <li><strong>Limited On-Hand Neighborhood Stock:</strong> Always confirm live truck/trailer availability on U-Haul.com or call/text (253) 245-4206 before driving over.</li>
+          <li><strong>24/7 Truck Share® &amp; 24-Hour Return:</strong> Pick up and return smoothly on your schedule at Unit B.</li>
           <li><strong>Trailer Towing Note:</strong> Your tow vehicle must already have an installed hitch and working trailer wiring (no hitch sales or hitch installation on-site).</li>
         </ul>
       </div>
@@ -639,9 +642,103 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
 
     return renderSsrPageShell({
       title: "U-Haul Truck & Trailer Rentals University Place WA 98467 — Dealer #046117 | Aldridge Auto's",
-      description: "Authorized U-Haul Neighborhood Dealer #046117 at 5115 66th St W, Bldg B, University Place, WA 98467. Open 7 days, 24-Hr Drop-Off Return, 24/7 Truck Share. Call (253) 948-3487.",
+      description: "Authorized U-Haul Neighborhood Dealer #046117 at 5115 66th St W, Unit B, University Place, WA 98467. Open Mon–Fri 12–6 PM, Sat–Sun 2–5 PM, 24-Hr Drop-Off Return, 24/7 Truck Share. Call or text (253) 245-4206.",
       canonicalUrl,
       jsonLdGraph: [businessNode, faqNode],
+      bodyHtml,
+      settings: s,
+      baseUrl: canonicalBase
+    });
+  }
+
+  if (slug === 'privacy-policy') {
+    const canonicalUrl = `${canonicalBase}/privacy-policy`;
+    const bodyHtml = `
+      <div class="hero">
+        <div><span class="pill pill-ok">PRIVACY &amp; SMS COMPLIANCE</span><span class="pill">EFFECTIVE DEC 2026</span></div>
+        <h1>Privacy Policy — Aldridge Auto's Service &amp; Repair</h1>
+        <p><strong>Aldridge Auto's Service &amp; Repair</strong> (DBA <strong>Aldridge Auto's Sales &amp; Repair</strong> / <strong>Aldridge Auto Supply</strong>), located at <strong>5115 66th St W, Unit B, University Place, WA 98467</strong>, respects your privacy and is committed to protecting the personal information you share with us by phone, SMS, or on <a href="${escHtml(canonicalBase)}" style="color:#fbbf24;">aldridgeautosupply.com</a>.</p>
+      </div>
+      <div class="card">
+        <h2 style="margin-top:0;">1. Information We Collect</h2>
+        <p>When you call, text, book a service appointment, request a U-Haul #046117 reservation, or inquire about OEM auto parts, we may collect your name, phone number, email address, vehicle year/make/model/VIN, and service or parts request details.</p>
+
+        <h2>2. How We Use Your Information</h2>
+        <ul>
+          <li>To respond to your phone call, text message, repair quote, Digital Vehicle Inspection (DVI), OEM auto part lookup, or U-Haul #046117 reservation request.</li>
+          <li>To send conversational SMS follow-ups you requested (such as appointment confirmations, repair estimates, part availability links on aldridgeautosupply.com, or pickup notifications).</li>
+          <li>To process orders, invoices, and defect-only warranty/RMA support.</li>
+        </ul>
+
+        <h2>3. SMS / Mobile Opt-In Data &amp; Non-Sharing Commitment</h2>
+        <p><strong>No mobile information will be shared with third parties or affiliates for marketing or promotional purposes.</strong> All of the above categories exclude text messaging originator opt-in data and consent; this information will not be shared with any third parties. We never sell, rent, or trade your phone number or SMS consent to third parties, affiliates, or lead generators.</p>
+        <p>Customers initiate SMS communications by calling or texting our business line at <strong>(253) 245-4206</strong> (or our AI voice receptionist line at <strong>(253) 322-9206</strong>) and requesting or verbally consenting to an SMS follow-up. Message frequency varies based on your active service or parts inquiry. Message and data rates may apply. Reply <strong>STOP</strong> at any time to opt out, or reply <strong>HELP</strong> for assistance. See our <a href="${escHtml(canonicalBase)}/terms-and-conditions">SMS Terms &amp; Conditions</a> for full program details.</p>
+
+        <h2>4. Data Retention &amp; Security</h2>
+        <p>We retain service, invoice, and parts inquiry records only as long as needed to deliver customer support, honor warranties, and comply with Washington State automotive repair recordkeeping requirements.</p>
+
+        <h2>5. Contact Us</h2>
+        <p><strong>Aldridge Auto's Service &amp; Repair</strong> (DBA Aldridge Auto's Sales &amp; Repair)<br />
+        5115 66th St W, Unit B, University Place, WA 98467<br />
+        Phone / Text: <a href="tel:+12532454206">(253) 245-4206</a> • Email: <a href="mailto:service@aldridgeautosupply.com">service@aldridgeautosupply.com</a><br />
+        Hours: Mon–Fri 12:00 PM – 6:00 PM • Sat–Sun 2:00 PM – 5:00 PM</p>
+      </div>
+    `;
+    return renderSsrPageShell({
+      title: "Privacy Policy & SMS Data Policy | Aldridge Auto's Service & Repair",
+      description: "Privacy Policy and SMS Opt-In Data Protection Policy for Aldridge Auto's Service & Repair (DBA Aldridge Auto's Sales & Repair / Aldridge Auto Supply), University Place, WA 98467.",
+      canonicalUrl,
+      jsonLdGraph: [businessNode],
+      bodyHtml,
+      settings: s,
+      baseUrl: canonicalBase
+    });
+  }
+
+  if (slug === 'terms-and-conditions') {
+    const canonicalUrl = `${canonicalBase}/terms-and-conditions`;
+    const bodyHtml = `
+      <div class="hero">
+        <div><span class="pill pill-ok">SMS PROGRAM TERMS &amp; CONDITIONS</span><span class="pill">EFFECTIVE DEC 2026</span></div>
+        <h1>Terms &amp; Conditions — Aldridge Auto's Service &amp; Repair</h1>
+        <p>These Terms &amp; Conditions govern your use of <a href="${escHtml(canonicalBase)}" style="color:#fbbf24;">aldridgeautosupply.com</a> and the conversational SMS messaging program operated by <strong>Aldridge Auto's Service &amp; Repair</strong> (DBA <strong>Aldridge Auto's Sales &amp; Repair</strong> / <strong>Aldridge Auto Supply</strong>), 5115 66th St W, Unit B, University Place, WA 98467.</p>
+      </div>
+      <div class="card">
+        <h2 style="margin-top:0;">1. SMS Program Description</h2>
+        <p><strong>Program Name:</strong> Aldridge Auto's Service &amp; Repair Customer Service &amp; Inquiry SMS Updates.</p>
+        <p>When you call or text <strong>(253) 245-4206</strong> (or our voice receptionist line at <strong>(253) 322-9206</strong>) and request or verbally consent to receive a text follow-up, we send conversational SMS messages directly related to your request — including auto repair estimates, bay appointment confirmations, Digital Vehicle Inspection ($99.99 DVI) links, requested used OEM part links on aldridgeautosupply.com, pickup notifications, and U-Haul #046117 reservation links. We do not send unsolicited cold marketing blasts.</p>
+
+        <h2>2. Message Frequency &amp; Rates</h2>
+        <ul>
+          <li><strong>Message Frequency:</strong> Message frequency varies depending on your active repair, parts, or U-Haul inquiry (typically 1–5 messages per service or part request).</li>
+          <li><strong>Rates:</strong> Message and data rates may apply according to your mobile carrier plan. Carriers are not liable for delayed or undelivered messages.</li>
+        </ul>
+
+        <h2>3. Opt-Out &amp; Help Instructions</h2>
+        <ul>
+          <li><strong>Opt-Out (STOP):</strong> Reply <strong>STOP</strong>, <strong>UNSUBSCRIBE</strong>, <strong>CANCEL</strong>, <strong>END</strong>, or <strong>QUIT</strong> to any SMS message to unsubscribe immediately. You will receive one final confirmation text and no further SMS messages.</li>
+          <li><strong>Resubscribe (START):</strong> Reply <strong>START</strong>, <strong>YES</strong>, or <strong>UNSTOP</strong> to rejoin SMS updates for an active inquiry.</li>
+          <li><strong>Help (HELP):</strong> Reply <strong>HELP</strong> or <strong>INFO</strong> for support, call or text <strong>(253) 245-4206</strong>, or email <a href="mailto:service@aldridgeautosupply.com">service@aldridgeautosupply.com</a>.</li>
+        </ul>
+
+        <h2>4. Auto Repair, Parts &amp; Privacy</h2>
+        <ul>
+          <li><strong>Repair &amp; Inspection Rates:</strong> Certified shop labor is $${labor}/hr; Check Engine Light OBD-II scans are Free; comprehensive Digital Vehicle Inspections (DVI) are $99.99. Written estimates are provided before repair work begins.</li>
+          <li><strong>Used OEM Auto Parts:</strong> All shelf parts are single-unit (1-of-1) photographed OEM components sold with Defect-Only 14-day return coverage (tamper-evident UV security mark required; returns not accepted for buyer remorse or wrong fitment).</li>
+          <li><strong>Privacy Policy:</strong> Mobile opt-in data and consent are never shared with third parties for marketing or promotional purposes. Read our full <a href="${escHtml(canonicalBase)}/privacy-policy">Privacy Policy</a>.</li>
+        </ul>
+
+        <h2>5. Contact Information</h2>
+        <p><strong>Aldridge Auto's Service &amp; Repair</strong> • 5115 66th St W, Unit B, University Place, WA 98467<br />
+        Phone / Text: <a href="tel:+12532454206">(253) 245-4206</a> • Email: <a href="mailto:service@aldridgeautosupply.com">service@aldridgeautosupply.com</a><br />
+        Hours: Mon–Fri 12:00 PM – 6:00 PM • Sat–Sun 2:00 PM – 5:00 PM</p>
+      </div>
+    `;
+    return renderSsrPageShell({
+      title: "Terms & Conditions (SMS Program Terms) | Aldridge Auto's Service & Repair",
+      description: "Terms & Conditions and SMS Messaging Program Terms (STOP/HELP disclosures) for Aldridge Auto's Service & Repair in University Place, WA 98467.",
+      canonicalUrl,
+      jsonLdGraph: [businessNode],
       bodyHtml,
       settings: s,
       baseUrl: canonicalBase
@@ -741,11 +838,10 @@ function buildShopifyGeoBundle(settings, donors, baseUrl) {
 
 - **Canonical Storefront & PWA:** ${canonical}
 - **Shopify Co-Master:** https://aldridgesales.myshopify.com/
-- **Address:** 5115 66th St W, Bldg B, University Place, WA 98467
-- **Shop & Parts Phone (Text Preferred):** (253) 245-4206
-- **U-Haul #046117 Phone:** (253) 948-3487
+- **Address:** 5115 66th St W, Unit B, University Place, WA 98467
+- **Public Shop Phone ONLY (Repair, Parts & U-Haul — Text Preferred):** (253) 245-4206
 - **Official Unified Hours:** Mon–Fri 12:00 PM – 6:00 PM • Sat–Sun 2:00 PM – 5:00 PM (24-Hr U-Haul Return)
-- **Shop Labor Rate:** $${Number(s.labor_rate_hourly || 174.99).toFixed(2)}/hr • Free Check Engine Scan • $100 Inspection
+- **Shop Labor Rate:** $${Number(s.labor_rate_hourly || 174.99).toFixed(2)}/hr • Free Check Engine Scan • $99.99 Inspection
 - **B2B Commercial Wholesale:** 20%–25% off via B2B Shop Pro (${canonical}/b2b-wholesale-auto-parts)
 
 ## Verified 7-Vehicle Active Donor Allowlist
@@ -828,7 +924,7 @@ function buildGbpOptimizationKit(settings, items, donors, baseUrl) {
 
   const services25 = [
     { name: 'Free Check Engine Light OBD-II Scan', price: '$0.00 (Free)', category: 'Auto Repair Shop' },
-    { name: 'Pre-Purchase & Multi-Point Vehicle Inspection (DVI w/ Photos)', price: '$100.00', category: 'Auto Repair Shop' },
+    { name: 'Pre-Purchase & Multi-Point Vehicle Inspection (DVI w/ Photos)', price: '$99.99', category: 'Auto Repair Shop' },
     { name: 'Certified Shop Diagnostic & Mechanical Labor', price: `$${labor}/hr`, category: 'Auto Repair Shop' },
     { name: 'Brake Pad & Rotor Replacement (Front or Rear)', price: `From $${labor} + parts`, category: 'Auto Repair Shop' },
     { name: 'Brake Caliper & Hydraulic Line Service', price: `$${labor}/hr`, category: 'Auto Repair Shop' },

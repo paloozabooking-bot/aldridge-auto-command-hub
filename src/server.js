@@ -534,6 +534,8 @@ const server = http.createServer(async (req, res) => {
         `<url><loc>${canonicalBase}/b2b-wholesale-auto-parts</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.95</priority></url>`,
         `<url><loc>${canonicalBase}/auto-repair-university-place-wa</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
         `<url><loc>${canonicalBase}/uhaul-university-place-wa</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
+        `<url><loc>${canonicalBase}/privacy-policy</loc><lastmod>${todayIso}</lastmod><changefreq>monthly</changefreq><priority>0.6</priority></url>`,
+        `<url><loc>${canonicalBase}/terms-and-conditions</loc><lastmod>${todayIso}</lastmod><changefreq>monthly</changefreq><priority>0.6</priority></url>`,
         `<url><loc>${canonicalBase}/?view=parts</loc><lastmod>${todayIso}</lastmod><changefreq>daily</changefreq><priority>0.85</priority></url>`,
         `<url><loc>${canonicalBase}/?view=repair</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`,
         `<url><loc>${canonicalBase}/?view=uhaul</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`
@@ -550,11 +552,11 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // Server-Rendered SEO Landing Pages (crawlable by Google & AI engines without JS)
+    // Server-Rendered SEO Landing Pages & Compliance Pages (crawlable by Google, AI engines & Twilio without JS)
     const cleanLandingSlug = pathname.replace(/^\/pages\//, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
     if (
       method === 'GET' &&
-      ['used-oem-auto-parts-tacoma-wa', 'b2b-wholesale-auto-parts', 'auto-repair-university-place-wa', 'uhaul-university-place-wa'].includes(cleanLandingSlug)
+      ['used-oem-auto-parts-tacoma-wa', 'b2b-wholesale-auto-parts', 'auto-repair-university-place-wa', 'uhaul-university-place-wa', 'privacy-policy', 'terms-and-conditions'].includes(cleanLandingSlug)
     ) {
       const cfg = getSettings();
       const canonicalBase = resolvePublicAppBaseUrl(cfg);
@@ -1112,7 +1114,7 @@ const server = http.createServer(async (req, res) => {
         shopify_target: cfg.shopify_domain || 'aldridgesales.myshopify.com',
         ebay_target: `${cfg.ebay_seller_id || 'AABCAS'} (ebay.com US)`,
         shop_labor_rate_hourly: Number(cfg.shop_labor_rate || 174.99),
-        sw_version: 'v35.1',
+        sw_version: 'v35.2',
         ai_voice_receptionist_enabled: true,
         twilio_voice_configured: Boolean(cfg.twilio_account_sid && cfg.twilio_auth_token && cfg.twilio_phone_number),
         geo_ai_discovery_endpoints: ['/llms.txt', '/llms-full.txt', '/agents.md'],

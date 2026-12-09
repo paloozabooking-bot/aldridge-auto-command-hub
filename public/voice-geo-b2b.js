@@ -115,7 +115,7 @@
               <button type="button" class="btn btn-outline btn-sm v34-sim-preset" data-preset="b2b">B2B Shop Bulk</button>
               <button type="button" class="btn btn-outline btn-sm v34-sim-preset" data-preset="repair">Repair Quote</button>
               <button type="button" class="btn btn-outline btn-sm v34-sim-preset" data-preset="uhaul">U-Haul #046117</button>
-              <button type="button" class="btn btn-outline btn-sm v34-sim-preset" data-preset="sales">RV / F-450 Sale</button>
+              <button type="button" class="btn btn-outline btn-sm v34-sim-preset" data-preset="sales">2018 DRV RV Sale ($59,990)</button>
             </div>
             <div style="display:flex;gap:0.45rem;margin-bottom:0.5rem;">
               <input type="text" id="v34-sim-input" class="input" placeholder="Type what a caller says (e.g. Do you have a 2010 Toyota Tundra headlight?)" />
@@ -220,7 +220,7 @@
       b2b: { caller_name: 'TSL Auto Parts Desk', utterance: 'Calling from TSL Automotive in Tacoma, we need wholesale B2B pricing on multiple Toyota 4Runner parts for a shop job.' },
       repair: { caller_name: 'Sarah', utterance: 'My 2012 Honda CR-V check engine light is on and brakes are squeaking, how much is a diagnostic and repair?' },
       uhaul: { caller_name: 'Devon', utterance: 'Do you have a U-Haul moving truck or trailer available this weekend and can I drop it off after hours?' },
-      sales: { caller_name: 'Greg', utterance: 'I am calling about the 2018 DRV Mobile Suites fifth wheel RV and Ford F-450 package deal for sale.' }
+      sales: { caller_name: 'Greg', utterance: 'I am calling about the 2018 DRV Mobile Suites 40KSSB4 fifth wheel RV for sale.' }
     };
 
     host.querySelectorAll('.v34-sim-preset').forEach((btn) => {
