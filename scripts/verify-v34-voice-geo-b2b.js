@@ -20,14 +20,14 @@ async function main() {
   console.log(`[Verify v34.0] Running against isolated temp DATA_DIR=${tmpDir} on ${base}`);
 
   try {
-    // 1. Verify /api/health v35.1 flags
+    // 1. Verify /api/health v35.2 flags
     const healthRes = await fetch(`${base}/api/health`);
     assert.strictEqual(healthRes.status, 200);
     const health = await healthRes.json();
-    assert.strictEqual(health.sw_version, 'v35.1');
+    assert.strictEqual(health.sw_version, 'v35.2');
     assert.strictEqual(health.ai_voice_receptionist_enabled, true);
     assert.strictEqual(health.b2b_growth_engine_enabled, true);
-    console.log('  ✓ /api/health reports sw_version=v35.1 with Voice, GEO & B2B enabled');
+    console.log('  ✓ /api/health reports sw_version=v35.2 with Voice, GEO & B2B enabled');
 
     // Seed 1 verified active OEM part from the 2010 Toyota Tundra donor (5TFHW5F12AX134337)
     const boot = await (await fetch(`${base}/api/bootstrap`)).json();
@@ -172,11 +172,20 @@ async function main() {
         }
       },
       {
-        name: 'Estate RV / F-450 Sales Inquiry',
-        payload: { caller_name: 'Greg', caller_phone: '(253) 555-0115', utterance: 'Calling about the 2018 DRV Mobile Suites fifth wheel RV and Ford F-450 package.' },
+        name: 'Digital Vehicle Inspection ($99.99 locked)',
+        payload: { caller_name: 'Kim', caller_phone: '(253) 555-0117', utterance: 'How much is a pre-purchase vehicle inspection for my 2010 Toyota RAV4?' },
+        expectDept: 'repair',
+        assertFn: (res) => {
+          assert.ok(res.spoken_reply.includes('$99.99'), 'Quotes locked $99.99 inspection price');
+          assert.ok(!res.spoken_reply.includes('$89.99') && !res.spoken_reply.includes('$100'), 'Never quotes old $89.99 or $100 inspection price');
+        }
+      },
+      {
+        name: 'Estate RV Inquiry (2018 DRV Mobile Suites $59,990 standalone — 2014 F-450 SOLD)',
+        payload: { caller_name: 'Greg', caller_phone: '(253) 555-0115', utterance: 'Calling about the 2018 DRV Mobile Suites fifth wheel RV and Ford F-450.' },
         expectDept: 'sales',
         assertFn: (res) => {
-          assert.ok(res.spoken_reply.includes('$59,990') && res.spoken_reply.includes('$99,990'), 'Quotes exact RV & F-450 pricing');
+          assert.ok(res.spoken_reply.includes('$59,990') && /sold/i.test(res.spoken_reply) && !res.spoken_reply.includes('$99,990'), 'Quotes $59,990 firm standalone RV and notes 2014 F-450 is sold');
           assert.ok(res.owner_sms_lead_card.includes('DEPT: SALES'), 'Owner SMS card flags SALES lead');
         }
       }
@@ -348,8 +357,18 @@ async function main() {
       assert.ok(html.includes('application/ld+json') && html.includes('FAQPage'), `${slug} emits FAQPage JSON-LD`);
     }
 
+    const privacyRes = await fetch(`${base}/privacy-policy`);
+    assert.strictEqual(privacyRes.status, 200, '/privacy-policy returns 200');
+    const privacyHtml = await privacyRes.text();
+    assert.ok(/No mobile information will be shared with third parties/i.test(privacyHtml) && privacyHtml.includes('(253) 245-4206'), '/privacy-policy contains mandatory TCR SMS opt-in non-sharing clause');
+
+    const termsRes = await fetch(`${base}/terms-and-conditions`);
+    assert.strictEqual(termsRes.status, 200, '/terms-and-conditions returns 200');
+    const termsHtml = await termsRes.text();
+    assert.ok(termsHtml.includes('STOP') && termsHtml.includes('HELP') && termsHtml.includes('$99.99'), '/terms-and-conditions contains STOP/HELP disclosures and $99.99 inspection');
+
     const sitemap = await (await fetch(`${base}/sitemap.xml`)).text();
-    assert.ok(sitemap.includes('/b2b-wholesale-auto-parts') && sitemap.includes('/parts/ALD-V34-TUNDRA-HL'));
+    assert.ok(sitemap.includes('/b2b-wholesale-auto-parts') && sitemap.includes('/parts/ALD-V34-TUNDRA-HL') && sitemap.includes('/privacy-policy') && sitemap.includes('/terms-and-conditions'));
 
     const shopBundle = await (await fetch(`${base}/api/seo/shopify-bundle`)).json();
     assert.ok(shopBundle.bundle.files['templates/agents.md.liquid'].includes('aldridgesales.myshopify.com'));

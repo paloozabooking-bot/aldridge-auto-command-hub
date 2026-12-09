@@ -185,7 +185,7 @@
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:0.8rem;">
           <div>
             <div class="eyebrow-label" style="color:#2563eb;">ZERO HARDCODED DEFAULTS • ITEM-SPECIFIC MARKET PRICING &amp; BOOK LABOR ($174.99/HR) • CONDITION-EDITED BAY DISCLAIMER</div>
-            <h3 style="margin:0.15rem 0 0.3rem;">Item-by-Item Manual Review &amp; Global Workflow Propagation Studio (v35.1)</h3>
+            <h3 style="margin:0.15rem 0 0.3rem;">Item-by-Item Manual Review &amp; Global Workflow Propagation Studio (v35.2)</h3>
             <p style="margin:0;font-size:0.82rem;color:var(--text-secondary);">
               Sorted <strong>Highest Price → Lowest Price</strong> (Top 200 Active default). Every item carries its own researched market/condition price, exact book labor hours ($174.99/hr), bay install total, and item-specific installation disclaimer across all feeds (auto-stripped on eBay US).
             </p>

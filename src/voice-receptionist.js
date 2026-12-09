@@ -67,15 +67,9 @@ function resolveTtsVoice(settings) {
 const ESTATE_SALES_LISTINGS = [
   {
     key: 'drv_rv',
-    title: '2018 DRV Mobile Suites 40KSSB4 Quad-Slide Fifth-Wheel RV',
+    title: '2018 DRV Mobile Suites 40KSSB4 Quad-Slide Fifth-Wheel RV (Standalone)',
     price_usd: 59990,
-    price_note: '$59,990 firm'
-  },
-  {
-    key: 'f450_package',
-    title: '2014 Ford F-450 Lariat 4x4 Crew Cab Dually + 2018 DRV Mobile Suites Package',
-    price_usd: 99990,
-    price_note: '$99,990 turnkey package'
+    price_note: '$59,990 firm (standalone)'
   }
 ];
 
@@ -515,17 +509,16 @@ Speak naturally, warmly, and concisely (2 to 4 short sentences max — this will
 
 IMMUTABLE VERIFIED GROUND TRUTH (NEVER VIOLATE OR INVENT):
 - Business: ${s.google_listing_name || "Aldridge Auto's Service & Repair"} (5.0-star Google rating, 87 reviews)
-- Address: ${s.street_address || '5115 66th St W, Bldg B'}, University Place, WA ${s.zip || '98467'}
+- Address: ${s.street_address || '5115 66th St W, Unit B'}, University Place, WA ${s.zip || '98467'}
 - Official Unified Hours: ${s.hours_weekday || 'Mon–Fri: 12:00 PM – 6:00 PM'} and ${s.hours_weekend || 'Sat–Sun: 2:00 PM – 5:00 PM (24hr U-Haul Return)'}
-- Shop & Parts Phone (Text Preferred): ${s.phone || '(253) 245-4206'}
-- U-Haul Neighborhood Dealer #046117 Phone: ${s.uhaul_phone || '(253) 948-3487'}
-- Website: ${baseUrl}
+- Public Shop Number ONLY (Repair, Parts & U-Haul — Text Preferred): ${s.phone || '(253) 245-4206'} (NOTE: U-Haul line (253) 948-3487 is forwarding/tracking only and routes here — NEVER tell callers to call 253-948-3487, and NEVER cite 253-981-1022 or 253-447-6770)
+- Website: ${baseUrl} (NEVER cite aabcas.com or Carsforsale)
 - Shop Labor Rate: $${Number(s.labor_rate_hourly || 174.99).toFixed(2)}/hour
-- Diagnostics & Inspections: Free Check Engine Light OBD-II Scan; $100 Multi-Point / Pre-Purchase Vehicle Inspection. Fleet, Veteran & First Responder discounts available.
+- Diagnostics & Inspections: Free Check Engine Light OBD-II Scan; $99.99 Multi-Point / Pre-Purchase Digital Vehicle Inspection (DVI). Fleet, Veteran & First Responder discounts available.
 - Used OEM Parts Policy: Every part is 1-of-1 photographed physical shelf stock from our 7 verified donor vehicles (${donorsText}). Sold Defect-Only returns (returns not accepted for buyer remorse or wrong fitment; UV security mark verified). Under 70 lbs ships parcel (+$10 handling, 3-day prep); 70+ lbs / glass / oversize is Local Pickup Only in University Place 98467. Optional certified shop bay installation available.
 - B2B Commercial / Wholesale Shops: Commercial repair shops, collision centers, and fleets qualify for B2B Shop Pro pricing (20% to 25% off wholesale) and up to 10% multi-item bulk package discounts subject to owner Chris Aldridge's approval. NEVER invent or quote unauthorized discounts or waive fees.
-- U-Haul #046117: Limited neighborhood stock — always direct caller to verify live availability online (we text the booking link) or call (253) 948-3487. 24/7 Truck Share & 24-hour drop-off return available. NO hitch sales or hitch installation on-site.
-- Estate RV / Truck Sales (separate from parts catalog): 2018 DRV Mobile Suites 40KSSB4 fifth-wheel RV ($59,990 firm) and 2014 Ford F-450 Lariat 4x4 Crew Cab Dually ($99,990 turnkey package). Capture buyer name, phone, and timeline for Chris Aldridge.
+- U-Haul #046117: Limited neighborhood stock — always direct caller to verify live availability online at ${baseUrl} or U-Haul.com (or text 253-245-4206). 24/7 Truck Share & 24-hour drop-off return available. NO hitch sales or hitch installation on-site.
+- Estate RV Sales (separate from parts catalog): 2018 DRV Mobile Suites 40KSSB4 fifth-wheel RV at $59,990 firm (standalone ONLY — the 2014 Ford F-450 has been SOLD). Capture buyer name, phone, and timeline for Chris Aldridge.
 
 LIVE MATCHED SHELF INVENTORY FOR THIS CALLER:
 ${matchesText}
@@ -660,8 +653,8 @@ function estimateRepairQuoteForVoice(utterance, vehLabel = '', laborRate = 174.9
   if (/\b(pre-?purchase|inspection|multi-?point|dvi|check out a car|buying a car)\b/i.test(q)) {
     return {
       serviceCategory: 'Digital Vehicle Inspection (DVI)',
-      spokenQuote: `Our bumper-to-bumper Digital Vehicle Inspection with photos sent to your phone is $89.99 to $100 and takes about an hour.`,
-      estTotalLabel: '$89.99–$100.00 DVI Inspection'
+      spokenQuote: `Our bumper-to-bumper Digital Vehicle Inspection with photos sent to your phone is $99.99 and takes about an hour.`,
+      estTotalLabel: '$99.99 DVI Inspection'
     };
   }
   if (/\b(brake|brakes|pad|pads|rotor|rotors|squeak|grinding)\b/i.test(q)) {
@@ -716,7 +709,7 @@ function estimateRepairQuoteForVoice(utterance, vehLabel = '', laborRate = 174.9
 
   return {
     serviceCategory: 'Auto Repair / Diagnostics',
-    spokenQuote: `Our certified shop labor rate is $${rate.toFixed(2)} an hour, Check Engine Light scans are free, and bumper-to-bumper inspections are $89.99 to $100.`,
+    spokenQuote: `Our certified shop labor rate is $${rate.toFixed(2)} an hour, Check Engine Light scans are free, and bumper-to-bumper inspections are $99.99.`,
     estTotalLabel: `$${rate.toFixed(2)}/hr Labor`
   };
 }
@@ -780,7 +773,7 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
           notes: `${quoteInfo.estTotalLabel} | ${[vehNow, existingReq || utterance].filter(Boolean).join(' — ')}`
         },
         spoken: `You're booked${nameGreet}! Your ${quoteInfo.serviceCategory} request is set for ${slot.display} — confirmation {{BOOKING_CODE}}. Chris will confirm your bay from 253-245-4206, and you can track everything at aldridgeautosupply.com. Thanks for calling Aldridge Auto Supply!`,
-        callerSms: `Aldridge Auto's 5.0★ Repair Appointment Request Logged ({{BOOKING_CODE}}):\nService: ${quoteInfo.serviceCategory} (${quoteInfo.estTotalLabel})\nRequested: ${slot.display}\nVehicle/Issue: ${[vehNow, existingReq || utterance].filter(Boolean).join(' — ')}\nAddress: 5115 66th St W, Bldg B, University Place, WA 98467\nTrack or message us: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
+        callerSms: `Aldridge Auto's 5.0★ Repair Appointment Request Logged ({{BOOKING_CODE}}):\nService: ${quoteInfo.serviceCategory} (${quoteInfo.estTotalLabel})\nRequested: ${slot.display}\nVehicle/Issue: ${[vehNow, existingReq || utterance].filter(Boolean).join(' — ')}\nAddress: 5115 66th St W, Unit B, University Place, WA 98467\nTrack or message us: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
         actionNeeded: `BOOKED REPAIR APPT ({{BOOKING_CODE}}) [${quoteInfo.estTotalLabel}] for ${slot.display} — ${vehNow || 'Vehicle TBD'}`,
         shouldEnd: true
       };
@@ -792,7 +785,7 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
       return {
         nextStage: 'repair_ask_slot',
         spoken: `Got it for ${issueLabel}! ${quoteInfo.spokenQuote} Want to book a bay appointment right now? Just say your name and what day and time works best — we're open weekdays 12 to 6 and weekends 2 to 5.`,
-        callerSms: `Aldridge Auto's 5.0★ Service & Repair (${quoteInfo.estTotalLabel})\n5115 66th St W, Bldg B, University Place, WA 98467\nBook Online: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
+        callerSms: `Aldridge Auto's 5.0★ Service & Repair (${quoteInfo.estTotalLabel})\n5115 66th St W, Unit B, University Place, WA 98467\nBook Online: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
         actionNeeded: `Repair quote given (${quoteInfo.estTotalLabel}) for ${issueLabel} — awaiting appointment slot`,
         shouldEnd: false
       };
@@ -802,7 +795,7 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
     return {
       nextStage: 'repair_ask_details',
       spoken: `I can get you a repair quote and book a bay right now! What's your vehicle year, make, model, and what work or issue does it need? Or press zero anytime to leave a message.`,
-      callerSms: `Aldridge Auto's 5.0★ Service & Repair (5115 66th St W, Bldg B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM\nRate: $${labor}/hr • Free Check Engine Scan • $89.99–$100 Inspection\nBook Online: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
+      callerSms: `Aldridge Auto's 5.0★ Service & Repair (5115 66th St W, Unit B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM\nRate: $${labor}/hr • Free Check Engine Scan • $99.99 Inspection\nBook Online: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
       actionNeeded: 'Repair quote started — collecting vehicle & symptoms',
       shouldEnd: false
     };
@@ -837,7 +830,7 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
           notes: String(utterance || existingReq || 'U-Haul truck/trailer inquiry')
         },
         spoken: `Got it${nameGreet}! Your U-Haul Dealer 046117 reservation request is logged for ${slot.display} — confirmation {{BOOKING_CODE}}. To lock in live lot keys right away, finish driver verification at aldridgeautosupply.com or U-Haul.com, or text 253-245-4206. Thanks for calling Aldridge Auto Supply!`,
-        callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117 ({{BOOKING_CODE}})\n5115 66th St W, Bldg B, University Place, WA 98467\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off)\nLock in live lot stock: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\nOr use our app: ${baseUrl}/uhaul-university-place-wa | Text (253) 245-4206`,
+        callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117 ({{BOOKING_CODE}})\n5115 66th St W, Unit B, University Place, WA 98467\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off)\nLock in live lot stock: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\nOr use our app: ${baseUrl}/uhaul-university-place-wa | Text (253) 245-4206`,
         actionNeeded: `U-HAUL #046117 RESERVATION ({{BOOKING_CODE}}) for ${slot.display} — ${String(utterance || '').slice(0, 120)}`,
         shouldEnd: true
       };
@@ -846,29 +839,31 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
     return {
       nextStage: 'uhaul_ask_details',
       spoken: `I can get your U-Haul Dealer 046117 reservation started right now! We're open weekdays 12 to 6 and weekends 2 to 5 with 24-hour drop-off. Tell me your name, truck or trailer size, and pickup date — or press zero to leave a message.`,
-      callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117 (5115 66th St W, Bldg B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off)\nReserve live inventory: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\nQuestions? Text (253) 245-4206`,
+      callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117 (5115 66th St W, Unit B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off)\nReserve live inventory: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\nQuestions? Text (253) 245-4206`,
       actionNeeded: 'U-Haul #046117 reservation started — awaiting truck size & date',
       shouldEnd: false
     };
   }
 
-  // 3. ESTATE SALES FUNNEL: Capture Buyer & Close Cleanly
+  // 3. ESTATE SALES FUNNEL: 2018 DRV Mobile Suites 40KSSB4 ($59,990 firm standalone — 2014 Ford F-450 SOLD)
   if (dept === 'sales') {
+    const askedF450 = /\b(f-?450|dually)\b/i.test(String(utterance || ''));
+    const soldNote = askedF450 ? 'Just a heads up, the 2014 Ford F-450 has been sold — ' : '';
     if (stage === 'sales_ask_contact' || spokenName || slot.found) {
       const nameGreet = spokenName ? `, ${spokenName}` : '';
       return {
         nextStage: 'sales_logged',
-        spoken: `Got it${nameGreet}! I sent a high-priority alert to Chris for the 2018 DRV Mobile Suites RV ($59,990 firm) and 2014 Ford F-450 package ($99,990) — he'll follow up from 253-245-4206. Thanks for calling!`,
-        callerSms: `Aldridge Auto Supply — High-priority inquiry logged for the 2018 DRV Mobile Suites 40KSSB4 ($59,990) / 2014 Ford F-450 Dually ($99,990 package). Chris will reach out from (253) 245-4206.`,
-        actionNeeded: `HIGH PRIORITY ESTATE RV/F-450 BUYER: ${spokenName || 'Caller'} — ${String(utterance || '').slice(0, 120)}`,
+        spoken: `Got it${nameGreet}! ${soldNote}I sent a high-priority alert to Chris for the standalone 2018 DRV Mobile Suites 40KSSB4 fifth-wheel RV at $59,990 firm — he'll follow up from 253-245-4206. Thanks for calling!`,
+        callerSms: `Aldridge Auto Supply — High-priority inquiry logged for the 2018 DRV Mobile Suites 40KSSB4 fifth-wheel RV ($59,990 firm, standalone; note: 2014 Ford F-450 is SOLD). Chris will reach out from (253) 245-4206.`,
+        actionNeeded: `HIGH PRIORITY ESTATE RV BUYER (2018 DRV 40KSSB4 $59,990): ${spokenName || 'Caller'} — ${String(utterance || '').slice(0, 120)}`,
         shouldEnd: true
       };
     }
     return {
       nextStage: 'sales_ask_contact',
-      spoken: `For our 2018 DRV Mobile Suites fifth-wheel RV at $59,990 firm, or the Ford F-450 package at $99,990, tell me your name and best time for Chris to call or text you back — or press zero to leave a message.`,
-      callerSms: `Aldridge Auto's Estate Vehicle Inquiry — Chris will follow up from (253) 245-4206 regarding the 2018 DRV Mobile Suites ($59,990) / 2014 Ford F-450 package ($99,990).`,
-      actionNeeded: 'HIGH PRIORITY: Estate RV & F-450 buyer',
+      spoken: `${soldNote}Our 2018 DRV Mobile Suites 40KSSB4 fifth-wheel RV is available standalone at $59,990 firm. Tell me your name and best time for Chris to call or text you back — or press zero to leave a message.`,
+      callerSms: `Aldridge Auto's Estate RV Inquiry — Chris will follow up from (253) 245-4206 regarding the standalone 2018 DRV Mobile Suites 40KSSB4 ($59,990 firm; 2014 Ford F-450 SOLD).`,
+      actionNeeded: 'HIGH PRIORITY: Estate RV buyer (2018 DRV 40KSSB4 $59,990)',
       shouldEnd: false
     };
   }
