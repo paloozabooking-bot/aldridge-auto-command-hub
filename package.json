@@ -1,6 +1,6 @@
 {
   "name": "auto-command-hub",
-  "version": "1.0.0",
+  "version": "35.1.0",
   "description": "Co-Master Automotive Operations, Multi-Marketplace Sync Engine, AI Camera Part Intake, Auto Repair, U-Haul & Direct Parts Storefront PWA",
   "main": "src/server.js",
   "scripts": {
