@@ -56,6 +56,28 @@ const {
   stripBayInstallBlocks
 } = require('./item-pricing-labor-engine');
 
+const SHOPIFY_SAFETY_HOLD_TAG = 'ALDRIDGE_SAFETY_HOLD';
+const SHOPIFY_HOLD_RELEASED_TAG = 'ALDRIDGE_HOLD_RELEASED';
+const APPROVED_SAFETY_HOLDS_MANIFEST = (() => {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(__dirname, 'approved-safety-holds.json'), 'utf8'));
+    const holds = Array.isArray(raw?.holds) ? raw.holds : [];
+    return {
+      approved_by: String(raw?.approved_by || 'Chris Aldridge'),
+      approved_at: String(raw?.approved_at || ''),
+      holds: holds.map((h) => ({
+        sku: String(h?.sku || '').trim().toUpperCase(),
+        reason: String(h?.reason || 'Approved safety hold — physical inspection required before sale.')
+      })).filter((h) => h.sku)
+    };
+  } catch (_) {
+    return { approved_by: 'Chris Aldridge', approved_at: '', holds: [] };
+  }
+})();
+const APPROVED_SAFETY_HOLD_MAP = new Map(
+  APPROVED_SAFETY_HOLDS_MANIFEST.holds.map((h) => [h.sku, h])
+);
+
 function extractRawPhotoArray(item) {
   return Array.isArray(item?.photos)
     ? item.photos
@@ -3459,7 +3481,14 @@ async function pushSingleItemToShopify(item, settings, uploadsDir) {
   const tax = resolvePartTaxonomyAndMetafields({ ...item, title: title80, weight_lbs: dims.weight_lbs }, cfg);
   const heavyPickupOnly = isHeavyLocalPickupItem(item, cfg);
   const dimsLabel = `${dims.length_in}x${dims.width_in}x${dims.height_in}`;
-  const tags = [...tax.seoTags, `Dims:${dimsLabel}`].join(', ');
+  const skuUpperForTags = String(item.sku || '').trim().toUpperCase();
+  const cleanSeoTags = [...tax.seoTags, `Dims:${dimsLabel}`].filter(
+    (t) => String(t || '').trim().toUpperCase() !== SHOPIFY_SAFETY_HOLD_TAG
+  );
+  if (APPROVED_SAFETY_HOLD_MAP.has(skuUpperForTags)) {
+    cleanSeoTags.push(SHOPIFY_HOLD_RELEASED_TAG);
+  }
+  const tags = [...new Set(cleanSeoTags)].join(', ');
 
   // STRICT SINGLE VARIANT ONLY (Default Title, Qty 1, exact physical weight_lbs)
   const variants = [
@@ -4154,7 +4183,9 @@ async function hydrateInventoryFromShopifyCoMaster({
   const tokenRef = { token: auth.token };
   const graphqlUrl = `https://${domain}/admin/api/2025-01/graphql.json`;
 
-  const onlyActiveFilter = onlyActive && !reactivateAccidentallyArchived ? 'status:active OR tag:Overflow_294_Reserve' : null;
+  const onlyActiveFilter = onlyActive && !reactivateAccidentallyArchived
+    ? `status:active OR tag:Overflow_294_Reserve OR tag:${SHOPIFY_SAFETY_HOLD_TAG}`
+    : null;
   const query = `
     query HydrateAllowlistProducts($cursor: String, $queryFilter: String) {
       products(first: 100, after: $cursor, query: $queryFilter) {
@@ -4263,12 +4294,14 @@ async function hydrateInventoryFromShopifyCoMaster({
     const isCleanSlateVictim = statusUpper === 'ARCHIVED' && /ARCHIVED-CLEAN-SLATE/i.test(tagBlob);
     const isActive = statusUpper === 'ACTIVE';
     const isOverflowReserveDraft = statusUpper === 'DRAFT' && tags.includes('Overflow_294_Reserve');
+    const isSafetyHoldTagged = tags.some((t) => String(t || '').trim().toUpperCase() === SHOPIFY_SAFETY_HOLD_TAG);
+    const isHoldReleasedTagged = tags.some((t) => String(t || '').trim().toUpperCase() === SHOPIFY_HOLD_RELEASED_TAG);
 
-    if (onlyActive && !isActive && !isOverflowReserveDraft) {
+    if (onlyActive && !isActive && !isOverflowReserveDraft && !isSafetyHoldTagged) {
       skippedArchived++;
       continue;
     }
-    if (!isActive && !isOverflowReserveDraft && !(reactivateAccidentallyArchived && isCleanSlateVictim)) {
+    if (!isActive && !isOverflowReserveDraft && !isSafetyHoldTagged && !(reactivateAccidentallyArchived && isCleanSlateVictim)) {
       skippedArchived++;
       continue;
     }
@@ -4276,7 +4309,10 @@ async function hydrateInventoryFromShopifyCoMaster({
     const v0 = (node.variants?.nodes || [])[0];
     const sku = String(v0?.sku || '').trim().toUpperCase();
     const qty = Number(v0?.inventoryQuantity ?? 0);
-    if (!sku || qty <= 0) {
+    const manifestHoldEntry = sku ? APPROVED_SAFETY_HOLD_MAP.get(sku) || null : null;
+    const isManifestSafetyHold = Boolean(manifestHoldEntry && !isHoldReleasedTagged);
+    const isSafetyHoldItem = isSafetyHoldTagged || isManifestSafetyHold;
+    if (!sku || (qty <= 0 && !isSafetyHoldTagged)) {
       skippedArchived++;
       continue;
     }
@@ -4335,7 +4371,7 @@ async function hydrateInventoryFromShopifyCoMaster({
 
     const numericId = BigInt(extractNumericId(node.id) || '0');
     const richnessScore =
-      (isActive ? 1000 : isOverflowReserveDraft ? 500 : 0) +
+      (isSafetyHoldItem ? 1500 : isActive ? 1000 : isOverflowReserveDraft ? 500 : 0) +
       (meta['custom.donor_vin'] ? 100 : 0) +
       (meta['custom.oem_part_number'] ? 50 : 0) +
       (meta['custom.packed_dimensions'] ? 25 : 0) +
@@ -4356,6 +4392,11 @@ async function hydrateInventoryFromShopifyCoMaster({
         slot,
         meta,
         isOverflowReserveDraft,
+        isSafetyHoldTagged,
+        isHoldReleasedTagged,
+        isManifestSafetyHold,
+        isSafetyHoldItem,
+        manifestHoldEntry,
         tags,
         cleanTitle,
         plainDesc,
@@ -4379,6 +4420,7 @@ async function hydrateInventoryFromShopifyCoMaster({
   );
 
   let hydratedCount = 0;
+  let hydratedHoldCount = 0;
   let updatedCount = 0;
   let reactivatedOnShopify = 0;
   const errors = [];
@@ -4506,9 +4548,10 @@ async function hydrateInventoryFromShopifyCoMaster({
           hydQuote
         )
       );
+      const fallbackMpnObj = resolveStructuredOemMpn({ sku: w.sku, title: finalHydTitle, fitment_years: w.fitYear, fitment_make: w.slot.make });
       const oemMpn =
         String(w.meta['custom.oem_part_number'] || w.meta['custom.oem_mpn'] || w.meta['mm-google-shopping.mpn'] || '').trim() ||
-        resolveStructuredOemMpn({ sku: w.sku, title: finalHydTitle, fitment_years: w.fitYear, fitment_make: w.slot.make });
+        String(typeof fallbackMpnObj === 'object' ? (fallbackMpnObj?.mpn || '') : (fallbackMpnObj || '')).trim();
       const binLoc =
         String(w.meta['custom.bin_location'] || '').trim() ||
         `${w.slot.model.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 8)}-${String(w.slot.years[0]).slice(-2)}-BAYB`;
@@ -4518,15 +4561,17 @@ async function hydrateInventoryFromShopifyCoMaster({
       const varId = extractNumericId(w.v0?.id);
       const invItemId = extractNumericId(w.v0?.inventoryItem?.id);
 
-      const hydratedStatus = w.isOverflowReserveDraft ? 'draft' : 'active';
+      const hydratedStatus = w.isSafetyHoldItem
+        ? 'hold'
+        : (w.isOverflowReserveDraft ? 'draft' : 'active');
       const channelsJson = JSON.stringify({
-        shopify: true,
-        shopify_marketplace_connect: !w.isOverflowReserveDraft,
-        ebay_motors: !w.isOverflowReserveDraft,
-        google_merchant: !w.isOverflowReserveDraft,
-        meta_catalog: !w.isOverflowReserveDraft,
-        crosslist: !w.isOverflowReserveDraft,
-        top200_selected: !w.isOverflowReserveDraft
+        shopify: !w.isSafetyHoldItem,
+        shopify_marketplace_connect: !w.isOverflowReserveDraft && !w.isSafetyHoldItem,
+        ebay_motors: !w.isOverflowReserveDraft && !w.isSafetyHoldItem,
+        google_merchant: !w.isOverflowReserveDraft && !w.isSafetyHoldItem,
+        meta_catalog: !w.isOverflowReserveDraft && !w.isSafetyHoldItem,
+        crosslist: !w.isOverflowReserveDraft && !w.isSafetyHoldItem,
+        top200_selected: !w.isOverflowReserveDraft && !w.isSafetyHoldItem
       });
 
       if (Array.isArray(w.tags) && w.tags.includes('Top_200_Pinned')) {
@@ -4587,10 +4632,46 @@ async function hydrateInventoryFromShopifyCoMaster({
           WHERE UPPER(sku) = ?
         `).run(prodId, varId, invItemId, JSON.stringify(w.photoUrls), weightLbs, lengthIn, widthIn, heightIn, shipClass, hydratedStatus, now, w.sku);
         updatedCount++;
+      } else if (w.isSafetyHoldItem) {
+        // Even with skipExisting=true, never let a Shopify/manifest safety-held SKU stay active in SQLite
+        db.prepare("UPDATE inventory_items SET status = 'hold', updated_at = ? WHERE UPPER(sku) = ? AND status != 'hold'").run(now, w.sku);
+      }
+
+      // Persist durable safety-hold or explicit hold-release audit state into item_review_audits
+      if (w.isSafetyHoldItem) {
+        hydratedHoldCount++;
+        const holdNote = w.manifestHoldEntry?.reason || `Safety Hold restored from Shopify Co-Master (${SHOPIFY_SAFETY_HOLD_TAG})`;
+        const holdBy = w.manifestHoldEntry ? APPROVED_SAFETY_HOLDS_MANIFEST.approved_by : 'Chris Aldridge';
+        const holdAt = (w.manifestHoldEntry && APPROVED_SAFETY_HOLDS_MANIFEST.approved_at) || now;
+        const existingAudit = db.prepare('SELECT review_status FROM item_review_audits WHERE UPPER(sku) = ?').get(w.sku);
+        if (!existingAudit) {
+          db.prepare(`
+            INSERT INTO item_review_audits (
+              sku, review_status, review_notes, root_cause_category, root_cause_notes,
+              change_log_json, platform_overrides_json, reviewed_by, reviewed_at, updated_at
+            ) VALUES (?, 'hold', ?, 'safety_hold', ?, '[]', '{}', ?, ?, ?)
+          `).run(w.sku, holdNote, w.isSafetyHoldTagged ? 'shopify_tag_restored' : 'approved_holds_manifest', holdBy, holdAt, now);
+        } else if (String(existingAudit.review_status || '').toLowerCase() === 'unreviewed') {
+          db.prepare(`
+            UPDATE item_review_audits
+            SET review_status = 'hold', review_notes = ?, reviewed_by = ?, reviewed_at = ?, updated_at = ?
+            WHERE UPPER(sku) = ?
+          `).run(holdNote, holdBy, holdAt, now, w.sku);
+        }
+      } else if (w.isHoldReleasedTagged && w.manifestHoldEntry) {
+        const existingAudit = db.prepare('SELECT review_status FROM item_review_audits WHERE UPPER(sku) = ?').get(w.sku);
+        if (!existingAudit) {
+          db.prepare(`
+            INSERT INTO item_review_audits (
+              sku, review_status, review_notes, root_cause_category, root_cause_notes,
+              change_log_json, platform_overrides_json, reviewed_by, reviewed_at, updated_at
+            ) VALUES (?, 'approved', ?, 'safety_hold_released', 'shopify_hold_released_tag', '[]', '{}', 'Chris Aldridge', ?, ?)
+          `).run(w.sku, `Hold released after physical inspection (${SHOPIFY_HOLD_RELEASED_TAG})`, now, now);
+        }
       }
 
       // If requested, reactivate verified allowlist products that were accidentally archived by ARCHIVED-CLEAN-SLATE
-      if (reactivateAccidentallyArchived && w.isCleanSlateVictim && prodId) {
+      if (reactivateAccidentallyArchived && w.isCleanSlateVictim && !w.isSafetyHoldItem && prodId) {
         const cleanTags = [
           ...new Set([
             ...w.tags.filter((t) => !/ARCHIVED-CLEAN-SLATE|PRE-VIN-PURGED|DISPOSED-FLEET-ARCHIVED/i.test(String(t || ''))),
@@ -4641,7 +4722,7 @@ async function hydrateInventoryFromShopifyCoMaster({
     reactivateAccidentallyArchived ? 'restore_and_reactivate_verified' : 'startup_hydrate_verified',
     'ALL',
     errors.length ? 'partial' : 'success',
-    `Hydrated ${hydratedCount} verified 7-vehicle SKUs from ${domain} (scanned=${allNodes.length}, winners=${winnersByTitleKey.size}, reactivated_on_shopify=${reactivatedOnShopify}, skipped_non_allowlist=${skippedNonAllowlist}, skipped_archived=${skippedArchived}, errors=${errors.length}).`
+    `Hydrated ${hydratedCount} verified 7-vehicle SKUs from ${domain} (scanned=${allNodes.length}, winners=${winnersByTitleKey.size}, safety_holds_restored=${hydratedHoldCount}, reactivated_on_shopify=${reactivatedOnShopify}, skipped_non_allowlist=${skippedNonAllowlist}, skipped_archived=${skippedArchived}, errors=${errors.length}).`
   );
 
   return {
@@ -4651,6 +4732,7 @@ async function hydrateInventoryFromShopifyCoMaster({
     scanned: allNodes.length,
     winners_count: winnersByTitleKey.size,
     hydrated_count: hydratedCount,
+    hydrated_hold_count: hydratedHoldCount,
     updated_count: updatedCount,
     reactivated_on_shopify: reactivatedOnShopify,
     skipped_non_allowlist: skippedNonAllowlist,
@@ -4983,6 +5065,7 @@ async function archiveSkusOnShopifyAndDb({
                   id
                   status
                   title
+                  tags
                   variants(first: 5) {
                     nodes { inventoryItem { id } }
                   }
@@ -4998,7 +5081,9 @@ async function archiveSkusOnShopifyAndDb({
         const fData = await findResp.json();
         for (const n of fData?.data?.products?.nodes || []) {
           const m = String(n?.id || '').match(/(\d+)$/);
-          if (m && String(n?.status || '').toUpperCase() !== 'ARCHIVED') {
+          const nTags = Array.isArray(n?.tags) ? n.tags.map((t) => String(t || '').trim().toUpperCase()) : [];
+          const missingHoldTag = targetDbStatus === 'hold' && !nTags.includes(SHOPIFY_SAFETY_HOLD_TAG);
+          if (m && (String(n?.status || '').toUpperCase() !== 'ARCHIVED' || missingHoldTag)) {
             productIdsToArchive.add(m[1]);
           }
           for (const vn of n?.variants?.nodes || []) {
@@ -5030,6 +5115,7 @@ async function archiveSkusOnShopifyAndDb({
 
     for (const productId of productIdsToArchive) {
       try {
+        const productGid = `gid://shopify/Product/${productId}`;
         const gqlResp = await shopifyFetchWithRetry(
           `https://${domain}/admin/api/${SHOPIFY_SHIPPING_GRAPHQL_VERSION}/graphql.json`,
           {
@@ -5044,7 +5130,7 @@ async function archiveSkusOnShopifyAndDb({
               }`,
               variables: {
                 product: {
-                  id: `gid://shopify/Product/${productId}`,
+                  id: productGid,
                   status: 'ARCHIVED'
                 }
               }
@@ -5060,10 +5146,46 @@ async function archiveSkusOnShopifyAndDb({
           if (data?.errors?.length || uerrs.length) {
             errors.push(`${sku} (${productId}): ${JSON.stringify(data.errors || uerrs).slice(0, 180)}`);
           } else {
+            let holdTaggedOnShopify = false;
+            if (targetDbStatus === 'hold') {
+              try {
+                const tagResp = await shopifyFetchWithRetry(
+                  `https://${domain}/admin/api/${SHOPIFY_SHIPPING_GRAPHQL_VERSION}/graphql.json`,
+                  {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                    body: JSON.stringify({
+                      query: `mutation TagSafetyHold($id: ID!, $addTags: [String!]!, $removeTags: [String!]!) {
+                        tagsAdd(id: $id, tags: $addTags) {
+                          node { id }
+                          userErrors { field message }
+                        }
+                        tagsRemove(id: $id, tags: $removeTags) {
+                          node { id }
+                          userErrors { field message }
+                        }
+                      }`,
+                      variables: {
+                        id: productGid,
+                        addTags: [SHOPIFY_SAFETY_HOLD_TAG],
+                        removeTags: [SHOPIFY_HOLD_RELEASED_TAG]
+                      }
+                    })
+                  },
+                  { authMode: auth.authMode, settings, tokenRef }
+                );
+                if (tagResp.ok) {
+                  const tData = await tagResp.json();
+                  const tErrs = tData?.data?.tagsAdd?.userErrors || [];
+                  holdTaggedOnShopify = !tData?.errors?.length && tErrs.length === 0;
+                }
+              } catch (_) {}
+            }
             archivedShopify.push({
               sku,
               shopify_product_id: productId,
               shopify_status: data?.data?.productUpdate?.product?.status || 'ARCHIVED',
+              safety_hold_tag_applied: holdTaggedOnShopify,
               title: data?.data?.productUpdate?.product?.title || row.title
             });
           }
@@ -5412,5 +5534,8 @@ module.exports = {
   hydrateInventoryFromShopifyCoMaster,
   purgeAllShopifyPreVinListings,
   pushSingleItemToShopify,
-  handleShopifyWebhook
+  handleShopifyWebhook,
+  SHOPIFY_SAFETY_HOLD_TAG,
+  SHOPIFY_HOLD_RELEASED_TAG,
+  APPROVED_SAFETY_HOLDS_MANIFEST
 };
