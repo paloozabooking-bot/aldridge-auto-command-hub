@@ -194,14 +194,14 @@
       <div style="margin-bottom:0.85rem;padding:0.8rem 0.95rem;border-radius:8px;background:rgba(37,99,235,0.045);border:1px solid rgba(37,99,235,0.28);">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.65rem;flex-wrap:wrap;margin-bottom:0.55rem;">
           <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
-            <strong style="font-size:0.86rem;">🛡️ Universal Fix Ruleset ${esc(sum.version || 'v1.0')} (23 Rules • R1–R23)</strong>
+            <strong style="font-size:0.86rem;">🛡️ Universal Fix Ruleset ${esc(sum.version || 'v1.0')} (31 Rules • R1–R31)</strong>
             <span class="badge badge-ok">✓ ${sum.can_approve} Can Approve (${sum.clean} 100% Clean)</span>
             <span class="badge badge-warn" style="background:#fee2e2;color:#b91c1c;">⛔ ${sum.blocked} Blocked</span>
             <span class="badge badge-warn" style="background:#7f1d1d;color:#fff;">🛑 ${sum.safety_hold} Safety Hold (R18)</span>
             <span class="badge badge-warn">⚠ ${sum.fix_only} Fix-Only</span>
           </div>
           <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">
-            <button type="button" class="btn btn-outline btn-sm" id="btn-rw-run-sweep" onclick="window.runRwCatalogSweep()">🧹 Run 23-Rule Sweep Now</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-rw-run-sweep" onclick="window.runRwCatalogSweep()">🧹 Run 31-Rule Sweep Now</button>
           </div>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.6rem;flex-wrap:wrap;padding-top:0.5rem;border-top:1px dashed rgba(37,99,235,0.23);">
@@ -292,10 +292,10 @@
       <div class="surface-card" style="margin-bottom:1.1rem;border-left:4px solid #2563eb;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:0.8rem;">
           <div>
-            <div class="eyebrow-label" style="color:#2563eb;">UNIVERSAL 23-RULE GATE (R1–R23) • ITEM-SPECIFIC PRICING &amp; BOOK LABOR ($174.99/HR) • NIGHTLY SWEEP</div>
+            <div class="eyebrow-label" style="color:#2563eb;">UNIVERSAL 31-RULE GATE (R1–R31) • ITEM-SPECIFIC PRICING &amp; BOOK LABOR ($174.99/HR) • NIGHTLY SWEEP</div>
             <h3 style="margin:0.15rem 0 0.3rem;">Item-by-Item Manual Review &amp; Global Workflow Propagation Studio (v36.0)</h3>
             <p style="margin:0;font-size:0.82rem;color:var(--text-secondary);">
-              Sorted <strong>Highest Price → Lowest Price</strong> (Top 200 Active default). Every item is evaluated live against all 23 Universal Fix Rules — <strong>Approve is blocked</strong> whenever any BLOCK or Safety HOLD rule fails. Nothing auto-approves.
+              Sorted <strong>Highest Price → Lowest Price</strong> (Top 200 Active default). Every item is evaluated live against all 31 Universal Fix Rules — <strong>Approve is blocked</strong> whenever any BLOCK or Safety HOLD rule fails. Nothing auto-approves.
             </p>
           </div>
           <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
@@ -435,8 +435,8 @@
               <option value="hold" ${f.ruleset_state === 'hold' ? 'selected' : ''}>🛑 Safety Hold (R18)</option>
               <option value="fix" ${f.ruleset_state === 'fix' ? 'selected' : ''}>⚠ Has Fix Flag</option>
             </select>
-            <select class="select" style="font-size:0.78rem;padding:0.28rem 0.5rem;width:auto;max-width:210px;" onchange="window.setRwFilter('rule', this.value)" title="Filter by specific rule R1–R23">
-              <option value="all" ${f.rule === 'all' ? 'selected' : ''}>All 23 Rules (R1–R23)</option>
+            <select class="select" style="font-size:0.78rem;padding:0.28rem 0.5rem;width:auto;max-width:210px;" onchange="window.setRwFilter('rule', this.value)" title="Filter by specific rule R1–R31">
+              <option value="all" ${f.rule === 'all' ? 'selected' : ''}>All 31 Rules (R1–R31)</option>
               ${ruleFilterOptions}
             </select>
             <select class="select" style="font-size:0.78rem;padding:0.28rem 0.5rem;width:auto;font-weight:700;" onchange="window.setRwFilter('sort', this.value)" title="Sort order">
@@ -1019,7 +1019,7 @@
 
   window.runRwCatalogSweep = async function () {
     const btn = document.getElementById('btn-rw-run-sweep');
-    if (btn) { btn.disabled = true; btn.textContent = '⏳ Running 23-Rule Sweep...'; }
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Running 31-Rule Sweep...'; }
     try {
       const res = await apiJson('/api/review-workspace/sweep/run', {
         method: 'POST',
@@ -1028,7 +1028,7 @@
       const sw = res.sweep || {};
       rwState.latestSweep = sw;
       toast(
-        `✓ 23-Rule Sweep ${sw.run_code || ''}: ${sw.total_scanned || 0} scanned • ${sw.clean_count || 0} clean • ${sw.blocked_count || 0} blocked • ${sw.hold_count || 0} safety holds • ${sw.drift_count || 0} R17 drift.`,
+        `✓ 31-Rule Sweep ${sw.run_code || ''}: ${sw.total_scanned || 0} scanned • ${sw.clean_count || 0} clean • ${sw.blocked_count || 0} blocked • ${sw.hold_count || 0} safety holds • ${sw.drift_count || 0} R17 drift.`,
         'ok'
       );
       const cur = rwState.items[rwState.currentIndex]?.sku || null;
@@ -1036,7 +1036,7 @@
     } catch (err) {
       toast(`Sweep failed: ${err.message}`, 'err');
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '🧹 Run 23-Rule Sweep Now'; }
+      if (btn) { btn.disabled = false; btn.textContent = '🧹 Run 31-Rule Sweep Now'; }
     }
   };
 

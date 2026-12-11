@@ -2523,8 +2523,8 @@ async function batchReviewDecision(body = {}, opts = {}) {
     err.statusCode = 400;
     throw err;
   }
-  if (action === 'deny_by_rule' && !/^R([1-9]|1[0-9]|2[0-3])$/.test(ruleId)) {
-    const err = new Error('deny_by_rule requires a valid rule_id (R1–R23).');
+  if (action === 'deny_by_rule' && !/^R([1-9]|[12][0-9]|3[01])$/.test(ruleId)) {
+    const err = new Error('deny_by_rule requires a valid rule_id (R1–R31).');
     err.statusCode = 400;
     throw err;
   }

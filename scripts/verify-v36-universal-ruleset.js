@@ -68,19 +68,19 @@ function makeCleanItem(overrides = {}) {
   };
 }
 
-function testAll23RulesUnit() {
-  assert.strictEqual(RULESET_VERSION, 'v1.1');
-  assert.strictEqual(UNIVERSAL_RULES_SPEC.length, 23, 'Must define all 23 rules R1–R23');
+function testAll31RulesUnit() {
+  assert.strictEqual(RULESET_VERSION, 'v1.2');
+  assert.strictEqual(UNIVERSAL_RULES_SPEC.length, 31, 'Must define all 31 rules R1–R31');
 
   const clean = makeCleanItem();
   const cleanVerdict = evaluateUniversalRules(clean, { allItems: [clean] });
-  assert.strictEqual(cleanVerdict.passed_all, true, `Clean baseline should pass all 23 rules, got: ${JSON.stringify(cleanVerdict.failures)}`);
+  assert.strictEqual(cleanVerdict.passed_all, true, `Clean baseline should pass all 31 rules, got: ${JSON.stringify(cleanVerdict.failures)}`);
   assert.strictEqual(cleanVerdict.can_approve, true);
-  console.log('  ✓ Baseline clean item passes all 23 rules (R1–R23)');
+  console.log('  ✓ Baseline clean item passes all 31 rules (R1–R31)');
 
   const hasRule = (verdict, id) => verdict.failures.some((f) => f.rule_id === id);
 
-  // R1–R22
+  // R1–R23
   assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ hollander_number: '', interchange_number: '' })), 'R1'));
   assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ fitment_engine: '' })), 'R2'));
   assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ oem_part_number: 'OEM-2010TOYO-CALIPER1' })), 'R3'));
@@ -95,11 +95,24 @@ function testAll23RulesUnit() {
   assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra 5.7L Radiator Support OEM', category: 'Body Panels & Bumpers', description: 'Metal support listed as OEM ABS plastic. Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in.' })), 'R9'));
   assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra 5.7L V8 3UR-FBE Genuine Factory OEM Front Left Brake Caliper Assembly' })), 'R10'));
   assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra 5.7L Front Left Assembl' })), 'R10'));
-  const dupeA = makeCleanItem({ sku: 'ALD-DUP-A' });
-  const dupeB = makeCleanItem({ sku: 'ALD-DUP-B' });
-  assert.ok(hasRule(evaluateUniversalRules(dupeA, { allItems: [dupeA, dupeB] }), 'R11'));
+
+  // R11 strengthened: catches real duplicate clusters (e.g., Intake Box x2, Dakota Left Mirror x2), NEVER falsely flags windshield vs wiper motor/arms/washer bottle!
+  const dupeA = makeCleanItem({ sku: 'ALD-DUP-A', title: '2010 Toyota Tundra 5.7L Air Intake Box OEM', photos: ['https://cdn.shopify.com/s/files/1/intake-a.jpg'] });
+  const dupeB = makeCleanItem({ sku: 'ALD-DUP-B', title: '2010 Toyota Tundra 5.7L Air Intake Box OEM', photos: ['https://cdn.shopify.com/s/files/1/intake-b.jpg'] });
+  assert.ok(hasRule(evaluateUniversalRules(dupeA, { allItems: [dupeA, dupeB] }), 'R11'), 'R11 catches duplicate intake box cluster');
+  const wsGlass = makeCleanItem({ sku: 'ALD-WS-1', title: '2010 Toyota Tundra Windshield Glass OEM', category: 'Windshield & Wipers', photos: ['https://cdn.shopify.com/s/files/1/ws.jpg'] });
+  const wpMotor = makeCleanItem({ sku: 'ALD-WP-2', title: '2010 Toyota Tundra Wiper Motor Linkage OEM', category: 'Windshield & Wipers', photos: ['https://cdn.shopify.com/s/files/1/wpm.jpg'] });
+  const wpArms = makeCleanItem({ sku: 'ALD-WP-3', title: '2010 Toyota Tundra Wiper Arms OEM', category: 'Windshield & Wipers', photos: ['https://cdn.shopify.com/s/files/1/wpa.jpg'] });
+  const wsBottle = makeCleanItem({ sku: 'ALD-WB-4', title: '2010 Toyota Tundra Washer Bottle Reservoir OEM', category: 'Windshield & Wipers', photos: ['https://cdn.shopify.com/s/files/1/wb.jpg'] });
+  assert.strictEqual(hasRule(evaluateUniversalRules(wsGlass, { allItems: [wsGlass, wpMotor, wpArms, wsBottle] }), 'R11'), false, 'R11 must NOT flag windshield vs wiper motor/arms/washer bottle as duplicates');
+
   assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ condition_grade: 'used_tested_oem', description: 'Unit has bent fins and cracked tab. Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in.' })), 'R12'));
-  assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra 5.7L Fuse Box OEM', category: 'Electrical & Modules', install_labor_hours: 15.5, labor_hours: 15.5 })), 'R13'));
+
+  // R13 strengthened: catches 15.5h template default on $75 intake box & 7.5h on Tundra shifter & 6.2h on column shifter
+  assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra 5.7L Fuse Box OEM', category: 'Electrical & Modules', price_we_pull: 75, install_labor_hours: 15.5, labor_hours: 15.5 })), 'R13'));
+  assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra 5.7L Intake Box OEM', price_we_pull: 75, install_labor_hours: 15.5, labor_hours: 15.5 })), 'R13'));
+  assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra 5.7L Column Shifter OEM', price_we_pull: 95, install_labor_hours: 6.2, labor_hours: 6.2 })), 'R13'));
+
   assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra Aftermarket Punisher Grille', brand: 'Toyota OEM', condition_grade: 'used_tested_oem' })), 'R14'));
   assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra 5.7L Side View Mirror OEM', placement_on_vehicle: '' })), 'R15'));
   assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ verified_vin: '5TFHW5F19AX134337' })), 'R16'));
@@ -107,13 +120,65 @@ function testAll23RulesUnit() {
   const vR18a = evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra 5.7L Fuel Tank OEM', category: 'Fuel & Emissions', description: 'Fuel tank has a diagonal cut on the upper seam. Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in.' }));
   assert.ok(hasRule(vR18a, 'R18') && vR18a.requires_safety_hold && !vR18a.can_approve);
   assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra 5.7L HVAC Heater Box OEM', category: 'Heating & AC', description: 'Includes brake bleed, wheel alignment required. Generic 6 lbs • 10 x 8 x 6 in. Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in.' })), 'R19'));
-  assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ photos: ['https://cdn.shopify.com/real-1.jpg', 'https://cdn.shopify.com/real-2.jpg'], description: 'Photo 2 is a stock illustration for reference only. Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in.' })), 'R20'));
+
+  // R20 strengthened (bidirectional): description claims stock illustration when Photo 2 is real AND .ref2. stock photo without disclosure
+  assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ photos: ['https://cdn.shopify.com/real-1.jpg', 'https://cdn.shopify.com/real-2.jpg'], description: 'Photo 2 is a stock/reference illustration. Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in.' })), 'R20'));
+  assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ photos: ['https://cdn.shopify.com/real-1.jpg', 'https://cdn.shopify.com/part.ref2.jpg'], description: 'Clean OEM part. Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in.' })), 'R20'));
+
+  // R21 strengthened: boilerplate OR omitting specific description defects (chipped fan blade, missing boot & debris, fibrous repair material, cracked fan shroud, broken-off cowl section)
   assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ defect_disclosure: 'Tested OEM part — verified donor VIN.', condition_grade: 'for_parts_needs_repair', description: 'Unit has heavy rust and torn dust boot. Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in.' })), 'R21'));
+  assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ defect_disclosure: 'Minor scratches only.', condition_grade: 'for_parts_needs_repair', description: 'Cooling fan has a chipped fan blade and cracked fan shroud. Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in.' })), 'R21'));
+  assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ defect_disclosure: 'Normal wear.', condition_grade: 'for_parts_needs_repair', description: 'Shifter has missing boot and debris; broken-off cowl section and white fibrous repair material on lens. Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in.' })), 'R21'));
+
   assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ quantity: 1, description: 'Includes all four shocks (both units included). Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in.' })), 'R22'));
 
   // R23: Missing 3% ASPCA donation clause (FIX)
   const vR23 = evaluateUniversalRules(makeCleanItem({ description: 'Clean OEM caliper. Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in.' }));
   assert.ok(hasRule(vR23, 'R23'), 'R23 must catch missing 3% ASPCA donation clause');
+
+  // R24 (BLOCK, v1.2): Shipping profile inconsistent with actual weight/dims (16 lb glass or 34 lb muffler on 70+ lb / Oversize profile)
+  const vR24a = evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra Rear Quarter Glass OEM', weight_lbs: 16, length_in: 30, width_in: 18, height_in: 4, shipping_class: 'local_pickup_only', shipping_profile: 'Local Pickup Only / 70+ lb / Oversize' }));
+  assert.ok(hasRule(vR24a, 'R24') && !vR24a.can_approve, 'R24 must BLOCK 16 lb quarter glass on 70+ lb / Oversize profile');
+  const vR24b = evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra Exhaust Muffler OEM', weight_lbs: 34, length_in: 36, width_in: 14, height_in: 10, shipping_class: 'local_pickup_only' }));
+  assert.ok(hasRule(vR24b, 'R24') && !vR24b.can_approve, 'R24 must BLOCK 34 lb muffler on Local Pickup Only profile');
+
+  // R25 (FIX, v1.2): Wrong disclaimer category for part type
+  assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra 5.7L Fuse Box OEM', bay_install_disclaimer: 'POWERTRAIN/DRIVETRAIN DISCLAIMER: Verify fluid levels.' })), 'R25'));
+  assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra Wiper Arms OEM', bay_install_disclaimer: 'BODY / FITMENT DISCLAIMER: Verify paint match.' })), 'R25'));
+
+  // R26 (FIX, v1.2): Photo is wide vehicle/interior shot; part not shown close up
+  assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ photo_frame_type: 'wide_vehicle' })), 'R26'));
+  assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ description: 'Photo shows whole front of truck; panel at the frame edge. Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in. 3% ASPCA.' })), 'R26'));
+
+  // R27 (BLOCK, v1.2): Description weight/dims are template default (45/48 lb 48x30x14) wildly wrong for part
+  const vR27 = evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra Wiper Arms OEM', weight_lbs: 3.5, length_in: 22, width_in: 4, height_in: 3, description: 'Wiper arms. Packed Weight & Dimensions: 45 lbs • 48 x 30 x 14 in • Local Pickup Only. 3% ASPCA.' }));
+  assert.ok(hasRule(vR27, 'R27') && !vR27.can_approve, 'R27 must BLOCK 45 lb 48x30x14 template default on 3.5 lb wiper arms');
+
+  // R28 (FIX, v1.2): Piece count / set membership unstated
+  assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra Roof Rack Brackets OEM', quantity: 1, photo_piece_count: 2, description: 'Photo shows two brackets removed from donor. Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in. 3% ASPCA.' })), 'R28'));
+
+  // R29 (BLOCK, v1.2): Cover-only photo; functional part hidden
+  const vR29a = evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra Fuse Box OEM', photo_frame_type: 'cover_only' }));
+  assert.ok(hasRule(vR29a, 'R29') && !vR29a.can_approve, 'R29 must BLOCK cover_only fuse box photo');
+  const vR29b = evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra Wiper Motor Linkage OEM', description: 'Wiper motor is located underneath the cowl (cover only shown). Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in. 3% ASPCA.' }));
+  assert.ok(hasRule(vR29b, 'R29') && !vR29b.can_approve, 'R29 must BLOCK hidden wiper motor underneath cowl');
+
+  // R30 (FIX, v1.2): Key / accessory inclusion unstated for lock/keyed parts
+  assert.ok(hasRule(evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra Ignition Lock Cylinder OEM', description: 'OEM ignition lock cylinder. Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in. 3% ASPCA.' })), 'R30'));
+  assert.strictEqual(hasRule(evaluateUniversalRules(makeCleanItem({ title: '2010 Toyota Tundra Ignition Lock Cylinder OEM', description: 'OEM ignition lock cylinder — key included. Packed Weight & Dimensions: 12.5 lbs • 12 x 8 x 6 in. 3% ASPCA.' })), 'R30'), false);
+
+  // R31 (BLOCK, v1.2): Same photo reused across two SKUs (URL match AND real MD5 binary file match!)
+  const pReuseA = makeCleanItem({ sku: 'ALD-PEDAL-326', title: '2010 Toyota Tundra Accelerator Pedal OEM', photos: ['https://cdn.shopify.com/s/files/1/same-pedal.jpg'] });
+  const pReuseB = makeCleanItem({ sku: 'ALD-PEDAL-332', title: '2010 Toyota Tundra Accelerator Pedal OEM', photos: ['https://cdn.shopify.com/s/files/1/same-pedal.jpg'] });
+  const vR31Url = evaluateUniversalRules(pReuseA, { allItems: [pReuseA, pReuseB] });
+  assert.ok(hasRule(vR31Url, 'R31') && !vR31Url.can_approve, 'R31 must BLOCK cross-SKU identical photo URL reuse');
+  const imgBytes = Buffer.from('FAKE-IDENTICAL-JPG-BYTES-FOR-MD5-DEDUP');
+  fs.writeFileSync(path.join(tmpDir, 'copy-a.jpg'), imgBytes);
+  fs.writeFileSync(path.join(tmpDir, 'copy-b.jpg'), imgBytes);
+  const md5A = makeCleanItem({ sku: 'ALD-MD5-A', title: '2010 Toyota Tundra Starter Motor OEM', photos: ['/uploads/copy-a.jpg'] });
+  const md5B = makeCleanItem({ sku: 'ALD-MD5-B', title: '2010 Toyota Tundra Alternator OEM', photos: ['/uploads/copy-b.jpg'] });
+  const vR31Md5 = evaluateUniversalRules(md5A, { allItems: [md5A, md5B], uploadsDir: tmpDir });
+  assert.ok(hasRule(vR31Md5, 'R31') && !vR31Md5.can_approve, 'R31 must BLOCK cross-SKU identical photo MD5 hash even with different filenames');
 
   // Verify 3% ASPCA donation clause is auto-injected across Shopify, eBay US, Crosslist (OfferUp + FB Marketplace), and Craigslist even when source description omits it!
   const { getSettings } = require('../src/db');
@@ -128,11 +193,11 @@ function testAll23RulesUnit() {
   ]) {
     assert.ok(/3%/.test(out) && /ASPCA/i.test(out), `${label} exporter MUST include 3% ASPCA donation clause (R23)`);
   }
-  console.log('  ✓ All 23 rules (R1–R23) + 3% ASPCA clause auto-injection across Shopify/eBay/Crosslist/FB/OfferUp/Craigslist verified');
+  console.log('  ✓ All 31 rules (R1–R31, v1.2) + strengthened R11/R13/R20/R21 + MD5 R31 + cross-platform R23 ASPCA verified');
 }
 
 async function run() {
-  testAll23RulesUnit();
+  testAll31RulesUnit();
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
@@ -144,9 +209,9 @@ async function run() {
     const rsRes = await fetch(`${base}/api/review-workspace/ruleset`);
     assert.strictEqual(rsRes.status, 200);
     const rsJson = await rsRes.json();
-    assert.strictEqual(rsJson.total_rules, 23);
-    assert.strictEqual(rsJson.ruleset_version, 'v1.1');
-    console.log('  ✓ GET /api/review-workspace/ruleset returns all 23 rules (v1.1)');
+    assert.strictEqual(rsJson.total_rules, 31);
+    assert.strictEqual(rsJson.ruleset_version, 'v1.2');
+    console.log('  ✓ GET /api/review-workspace/ruleset returns all 31 rules (v1.2)');
 
     // 2. INTAKE GATE: POST /api/intake/validate-ruleset blocks bad item (422) and passes clean item (200)
     const badIntakeRes = await fetch(`${base}/api/intake/validate-ruleset`, {
@@ -215,7 +280,7 @@ async function run() {
 
     // 4. Tab 0B Queue + Approval Gate + Batch Decisions + Batch-Fix Tickets + Nightly Sweep
     const qAll = await (await fetch(`${base}/api/review-workspace/queue?tier=all`)).json();
-    assert.strictEqual(qAll.ruleset_version, 'v1.1');
+    assert.strictEqual(qAll.ruleset_version, 'v1.2');
     assert.strictEqual(qAll.ruleset_summary.clean, 1);
     assert.strictEqual(qAll.ruleset_summary.blocked, 1);
     assert.strictEqual(qAll.ruleset_summary.safety_hold, 1);
@@ -255,10 +320,12 @@ async function run() {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ trigger_source: 'nightly', actor: 'render_nightly_sweep' })
     })).json();
+    assert.strictEqual(sweepRes.sweep.ruleset_version, 'v1.2');
     assert.strictEqual(sweepRes.sweep.total_scanned, 3);
     assert.strictEqual(sweepRes.sweep.clean_count, 1);
     assert.strictEqual(sweepRes.sweep.drift_count, 0);
-    console.log('  ✓ Tab 0B Review Gate, Batch Decisions, R23 Batch-Fix Ticket & Nightly Sweep verified');
+    assert.ok(Array.isArray(sweepRes.sweep.batch_fix_tickets), 'Nightly sweep generates batch_fix_tickets for one-click approval');
+    console.log('  ✓ Tab 0B Review Gate, Batch Decisions, R23 Batch-Fix Ticket & Nightly Sweep (with batch_fix_tickets) verified');
 
     // 5. VOICE-TREE v1.1 + ONE-RING + ANTI-LOOP WARM TRANSFER + PDF QUOTE + ICS + UNIFIED CRM TIMELINE
     // 5A. U-Haul reservation holder / on-site checkout -> priority <Dial timeout="15"> + whisper screen!
