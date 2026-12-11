@@ -1427,6 +1427,16 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
     now
   );
 
+  // Immediately sync inventory_items.status with Hold / Archive decisions so held items leave the public storefront & feeds at once!
+  if (nextReviewStatus === 'hold') {
+    db.prepare("UPDATE inventory_items SET status = 'hold', updated_at = ? WHERE id = ?").run(now, existingRow.id);
+  } else if (nextReviewStatus === 'archived') {
+    db.prepare("UPDATE inventory_items SET status = 'archived', quantity = 0, updated_at = ? WHERE id = ?").run(now, existingRow.id);
+  } else if (String(existingRow.status || '').toLowerCase() === 'hold') {
+    // Releasing a previously held SKU back to approved / needs_fix / unreviewed restores storefront eligibility
+    db.prepare("UPDATE inventory_items SET status = 'active', updated_at = ? WHERE id = ?").run(now, existingRow.id);
+  }
+
   // Immediately clear any cached Crosslist ZIP so refreshed exports pick up the live edit
   if (global.__aldridgeCrosslistZipCache && typeof global.__aldridgeCrosslistZipCache.clear === 'function') {
     global.__aldridgeCrosslistZipCache.clear();
@@ -1435,16 +1445,46 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
   const freshRow = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(existingRow.id);
   const hydrated = hydrateInventoryItem(freshRow);
 
-  // REQUIREMENT 2: Push live immediately to Shopify ONLY when Approved (so denied/held/blocked listings never push live)
+  // LIVE SHOPIFY PROPAGATION:
+  //  - Approved -> pushSingleItemFn publishes/updates live on Shopify (sole publisher -> eBay US)
+  //  - Hold / Archived -> archiveShopifyFn immediately sets Shopify status=ARCHIVED & inventory=0 so held items leave Shopify/eBay!
   let shopifySync = null;
-  const shouldSyncShopify = body.sync_shopify !== false && nextReviewStatus === 'approved';
-  if (shouldSyncShopify && typeof opts.pushSingleItemFn === 'function') {
+  let shopifyAction = 'none';
+  const wantsShopifySync = body.sync_shopify !== false;
+  const shouldPublishShopify = wantsShopifySync && nextReviewStatus === 'approved';
+  const shouldUnpublishShopify = wantsShopifySync && (nextReviewStatus === 'hold' || nextReviewStatus === 'archived');
+
+  if (shouldPublishShopify && typeof opts.pushSingleItemFn === 'function') {
+    shopifyAction = 'published';
     try {
       shopifySync = await opts.pushSingleItemFn(hydrated, settings, opts.uploadsDir);
     } catch (err) {
       shopifySync = { ok: false, pushed: false, error: err.message };
     }
+  } else if (shouldUnpublishShopify && typeof opts.archiveShopifyFn === 'function') {
+    shopifyAction = nextReviewStatus === 'hold' ? 'archived_hold' : 'archived';
+    try {
+      shopifySync = await opts.archiveShopifyFn({
+        skus: [hydrated.sku],
+        archiveNonParts: false,
+        dbStatus: nextReviewStatus,
+        preserveQuantity: nextReviewStatus === 'hold',
+        reasonLabel: nextNotes || nextRootCategory || `Tab 0B ${nextReviewStatus} by ${actor}`
+      });
+    } catch (err) {
+      shopifySync = { ok: false, pushed: false, error: err.message };
+    }
   }
+
+  const shopifySyncedOk = Boolean(
+    shopifySync &&
+    (
+      shopifySync.pushed ||
+      shopifySync.updated ||
+      shopifySync.mode === 'live_api' ||
+      (shouldUnpublishShopify && shopifySync.can_call_shopify && shopifySync.ok !== false)
+    )
+  );
 
   // Immediately verify all 8 channel feeds & 16-platform canonical payloads for this SKU
   const liveFeedVerification = verifyItemsAcrossAllFeeds([freshRow], settings, opts.baseUrl || settings.canonical_domain || 'https://aldridgeautosupply.com');
@@ -1455,7 +1495,7 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
     `review_${nextReviewStatus}`,
     hydrated.sku,
     liveFeedVerification.all_channels_clean ? 'success' : 'partial',
-    `Manual review saved (${nextReviewStatus}) by ${actor}: ${diffs.length} field(s) updated, root_cause=${nextRootCategory || 'none'}, feeds_clean=${liveFeedVerification.all_channels_clean}, shopify=${shopifySync ? (shopifySync.pushed || shopifySync.ok !== false ? 'synced' : (shopifySync.reason || shopifySync.error || 'skipped')) : 'disabled'}.`
+    `Manual review saved (${nextReviewStatus}, db_status=${freshRow.status}) by ${actor}: ${diffs.length} field(s) updated, root_cause=${nextRootCategory || 'none'}, feeds_clean=${liveFeedVerification.all_channels_clean}, shopify=${shopifySyncedOk ? (shouldUnpublishShopify ? 'archived_off_shopify' : 'synced') : (shopifySync?.reason || shopifySync?.error || 'local_only')}.`
   );
 
   return {
@@ -1477,9 +1517,14 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
     applied_rules: ruleResult.appliedRules,
     shopify_sync: shopifySync,
     live_sync_report: {
-      shopify_attempted: shouldSyncShopify,
-      shopify_synced: Boolean(shopifySync && (shopifySync.pushed || shopifySync.updated || shopifySync.mode === 'live_api')),
-      shopify_detail: shopifySync,
+      shopify_action: shopifyAction,
+      shopify_attempted: shouldPublishShopify || shouldUnpublishShopify,
+      shopify_synced: shopifySyncedOk,
+      shopify_detail: shopifySync || {
+        reason: nextReviewStatus === 'needs_fix'
+          ? 'Saved Needs Fix locally (not published live)'
+          : 'Saved locally (Shopify sync disabled)'
+      },
       feeds: liveFeedVerification
     }
   };
@@ -2596,18 +2641,49 @@ async function batchReviewDecision(body = {}, opts = {}) {
         now
       );
 
+      if (nextStatus === 'hold') {
+        db.prepare("UPDATE inventory_items SET status = 'hold', updated_at = ? WHERE UPPER(sku) = UPPER(?)").run(now, item.sku);
+      } else if (nextStatus === 'archived') {
+        db.prepare("UPDATE inventory_items SET status = 'archived', quantity = 0, updated_at = ? WHERE UPPER(sku) = UPPER(?)").run(now, item.sku);
+      } else if (nextStatus === 'approved' && String(item.status || '').toLowerCase() === 'hold') {
+        db.prepare("UPDATE inventory_items SET status = 'active', updated_at = ? WHERE UPPER(sku) = UPPER(?)").run(now, item.sku);
+      }
+
       if (nextStatus === 'approved' && syncShopify && typeof opts.pushSingleItemFn === 'function') {
         try {
-          const pRes = await opts.pushSingleItemFn(item, settings, uploadsDir);
-          shopifyPushes.push({ sku: item.sku, pushed: Boolean(pRes?.pushed) });
+          const freshRow = db.prepare('SELECT * FROM inventory_items WHERE UPPER(sku) = UPPER(?)').get(item.sku);
+          const pRes = await opts.pushSingleItemFn(freshRow ? hydrateInventoryItem(freshRow) : item, settings, uploadsDir);
+          shopifyPushes.push({ sku: item.sku, action: 'published', pushed: Boolean(pRes?.pushed) });
         } catch (err) {
-          shopifyPushes.push({ sku: item.sku, pushed: false, error: err.message });
+          shopifyPushes.push({ sku: item.sku, action: 'published', pushed: false, error: err.message });
+        }
+      } else if ((nextStatus === 'hold' || nextStatus === 'archived') && syncShopify && typeof opts.archiveShopifyFn === 'function') {
+        try {
+          const aRes = await opts.archiveShopifyFn({
+            skus: [item.sku],
+            archiveNonParts: false,
+            dbStatus: nextStatus,
+            preserveQuantity: nextStatus === 'hold',
+            reasonLabel: noteText
+          });
+          shopifyPushes.push({
+            sku: item.sku,
+            action: nextStatus === 'hold' ? 'archived_hold' : 'archived',
+            pushed: Boolean(aRes?.archived_shopify_count > 0),
+            archived_shopify_count: Number(aRes?.archived_shopify_count || 0),
+            reason: aRes?.reason || ''
+          });
+        } catch (err) {
+          shopifyPushes.push({ sku: item.sku, action: 'archived_hold', pushed: false, error: err.message });
         }
       }
     }
   }
 
   if (!dryRun && affected.length > 0) {
+    if (global.__aldridgeCrosslistZipCache && typeof global.__aldridgeCrosslistZipCache.clear === 'function') {
+      global.__aldridgeCrosslistZipCache.clear();
+    }
     logSync(
       'internal',
       'manual_review_workspace',
@@ -2632,6 +2708,113 @@ async function batchReviewDecision(body = {}, opts = {}) {
   };
 }
 
+/**
+ * Reconciles every SKU marked review_status IN ('hold', 'archived') in item_review_audits
+ * so inventory_items.status immediately reflects 'hold' / 'archived' (removing them from
+ * the public storefront, /parts/:sku, /api/orders, /api/health, and all marketplace feeds),
+ * and optionally archives & zeroes them on Shopify (sole publisher -> eBay US).
+ */
+async function reconcileHeldItemsOffStorefrontAndShopify({
+  syncShopify = false,
+  archiveShopifyFn = null,
+  actor = 'hold_reconciler',
+  extraHoldSkus = []
+} = {}) {
+  const now = new Date().toISOString();
+  const auditRows = db.prepare(`
+    SELECT sku, review_status, review_notes
+    FROM item_review_audits
+    WHERE review_status IN ('hold', 'archived')
+  `).all();
+
+  const holdSkus = new Set(
+    auditRows.filter((r) => r.review_status === 'hold').map((r) => String(r.sku || '').trim().toUpperCase()).filter(Boolean)
+  );
+  const archivedSkus = new Set(
+    auditRows.filter((r) => r.review_status === 'archived').map((r) => String(r.sku || '').trim().toUpperCase()).filter(Boolean)
+  );
+  for (const extra of Array.isArray(extraHoldSkus) ? extraHoldSkus : []) {
+    const clean = String(extra || '').trim().toUpperCase();
+    if (clean) holdSkus.add(clean);
+  }
+
+  const updatedToHold = [];
+  const updatedToArchived = [];
+  for (const skuUp of holdSkus) {
+    const row = db.prepare('SELECT id, sku, status FROM inventory_items WHERE UPPER(sku) = ?').get(skuUp);
+    if (row && String(row.status || '').toLowerCase() !== 'hold') {
+      db.prepare("UPDATE inventory_items SET status = 'hold', updated_at = ? WHERE id = ?").run(now, row.id);
+      updatedToHold.push(row.sku);
+    }
+  }
+  for (const skuUp of archivedSkus) {
+    const row = db.prepare('SELECT id, sku, status, quantity FROM inventory_items WHERE UPPER(sku) = ?').get(skuUp);
+    if (row && (String(row.status || '').toLowerCase() !== 'archived' || Number(row.quantity || 0) > 0)) {
+      db.prepare("UPDATE inventory_items SET status = 'archived', quantity = 0, updated_at = ? WHERE id = ?").run(now, row.id);
+      updatedToArchived.push(row.sku);
+    }
+  }
+
+  if ((updatedToHold.length || updatedToArchived.length) && global.__aldridgeCrosslistZipCache && typeof global.__aldridgeCrosslistZipCache.clear === 'function') {
+    global.__aldridgeCrosslistZipCache.clear();
+  }
+
+  let shopifyHoldArchive = null;
+  let shopifyArchivedArchive = null;
+  if (syncShopify && typeof archiveShopifyFn === 'function') {
+    if (holdSkus.size > 0) {
+      try {
+        shopifyHoldArchive = await archiveShopifyFn({
+          skus: [...holdSkus],
+          archiveNonParts: false,
+          dbStatus: 'hold',
+          preserveQuantity: true,
+          reasonLabel: `Safety Hold Reconciliation (${actor})`
+        });
+      } catch (err) {
+        shopifyHoldArchive = { ok: false, error: err.message };
+      }
+    }
+    if (archivedSkus.size > 0) {
+      try {
+        shopifyArchivedArchive = await archiveShopifyFn({
+          skus: [...archivedSkus],
+          archiveNonParts: false,
+          dbStatus: 'archived',
+          preserveQuantity: false,
+          reasonLabel: `Archived SKU Reconciliation (${actor})`
+        });
+      } catch (err) {
+        shopifyArchivedArchive = { ok: false, error: err.message };
+      }
+    }
+  }
+
+  if (updatedToHold.length || updatedToArchived.length || syncShopify) {
+    logSync(
+      'outbound',
+      'manual_review_workspace',
+      'reconcile_held_items',
+      'HOLDS',
+      'success',
+      `Reconciled ${holdSkus.size} held & ${archivedSkus.size} archived SKU(s) (${actor}): flipped ${updatedToHold.length} active->hold, ${updatedToArchived.length} active->archived in SQLite; Shopify archived=${Number(shopifyHoldArchive?.archived_shopify_count || 0) + Number(shopifyArchivedArchive?.archived_shopify_count || 0)}.`
+    );
+  }
+
+  return {
+    ok: true,
+    actor,
+    total_hold_skus: holdSkus.size,
+    total_archived_skus: archivedSkus.size,
+    hold_skus: [...holdSkus],
+    updated_to_hold_count: updatedToHold.length,
+    updated_to_hold: updatedToHold,
+    updated_to_archived_count: updatedToArchived.length,
+    shopify_hold_archive: shopifyHoldArchive,
+    shopify_archived_archive: shopifyArchivedArchive
+  };
+}
+
 module.exports = {
   ROOT_CAUSE_CATEGORIES,
   DEFAULT_PLATFORM_REGISTRY,
@@ -2653,6 +2836,7 @@ module.exports = {
   applyBatchFixTicket,
   buildReviewExportSnapshot,
   batchReviewDecision,
+  reconcileHeldItemsOffStorefrontAndShopify,
   verifyItemsAcrossAllFeeds,
   getReviewWorkspaceQueue,
   saveManualItemReview,

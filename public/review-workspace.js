@@ -370,12 +370,17 @@
       <span class="badge ${ch.passed ? 'badge-ok' : 'badge-warn'}" style="font-size:0.7rem;${ch.passed ? '' : 'background:#fee2e2;color:#b91c1c;'}">
         ${ch.passed ? '✓' : '✕'} ${esc(ch.label)}
       </span>`).join('');
+    const shopifyLabel = rep.shopify_synced
+      ? (rep.shopify_action === 'archived_hold'
+          ? '✓ HELD OFF STOREFRONT & ARCHIVED ON SHOPIFY'
+          : (rep.shopify_action === 'archived' ? '✓ ARCHIVED ON SHOPIFY' : '✓ PUSHED LIVE'))
+      : esc(rep.shopify_detail?.reason || rep.shopify_detail?.error || 'Saved locally (Shopify sync not active)');
     return `
       <div style="margin-bottom:0.85rem;padding:0.65rem 0.85rem;border-radius:8px;background:${okAll ? 'rgba(23,163,74,0.08)' : 'rgba(230,38,38,0.08)'};border:1px solid ${okAll ? 'rgba(23,163,74,0.35)' : 'rgba(230,38,38,0.35)'};font-size:0.78rem;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem;">
           <strong style="color:${okAll ? '#15803d' : '#b91c1c'};">
             ⚡ Last Save Live Push (${esc(rep.sku)}):
-            Shopify = ${rep.shopify_synced ? '✓ PUSHED LIVE' : esc(rep.shopify_detail?.reason || rep.shopify_detail?.error || 'Not pushed (denied/local)')} •
+            Shopify = ${shopifyLabel} •
             Feeds = ${okAll ? '✓ 0 ERRORS ACROSS ALL CHANNELS' : `${feeds.total_errors} ERROR(S)`}
           </strong>
         </div>

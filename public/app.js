@@ -2976,12 +2976,26 @@ document.addEventListener('DOMContentLoaded', async () => {
     await loadBootstrap();
   });
 
-  // Trigger Shopify Co-Master Sync
-  document.getElementById('btn-trigger-shopify-sync').addEventListener('click', async () => {
-    const res = await api('/api/sync/shopify', { method: 'POST' });
-    showToast(res.message || `Synced ${res.synced_count} products with Shopify Co-Master!`);
-    await loadBootstrap();
-  });
+  // Trigger Shopify Co-Master Sync (with progress state, hold reconciliation & visible error handling)
+  const shopifySyncBtn = document.getElementById('btn-trigger-shopify-sync');
+  if (shopifySyncBtn) {
+    shopifySyncBtn.addEventListener('click', async () => {
+      const origLabel = shopifySyncBtn.textContent;
+      shopifySyncBtn.disabled = true;
+      shopifySyncBtn.textContent = '⏳ Syncing Co-Master & Holds w/ Shopify...';
+      showToast('Starting Co-Master + Safety-Hold sync with Shopify...');
+      try {
+        const res = await api('/api/sync/shopify', { method: 'POST', body: JSON.stringify({}) });
+        showToast(res.message || `Synced ${res.synced_count || 0} products & reconciled ${res.holds_reconciled?.total_hold_skus || 0} holds with Shopify!`);
+      } catch (err) {
+        showToast(`Shopify Sync Failed: ${err.message || 'Unknown error'} (check Sync Activity Log)`);
+      } finally {
+        shopifySyncBtn.disabled = false;
+        shopifySyncBtn.textContent = origLabel;
+        try { await loadBootstrap(); } catch (_) {}
+      }
+    });
+  }
 
   // 1-Click Retroactive Batch QR Info & App Card Generator for All 57 On-Hand SKUs
   const batchQrBtn = document.getElementById('btn-batch-generate-qr-cards');

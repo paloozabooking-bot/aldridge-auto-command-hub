@@ -107,6 +107,7 @@ const {
   applyBatchFixTicket,
   buildReviewExportSnapshot,
   batchReviewDecision,
+  reconcileHeldItemsOffStorefrontAndShopify,
   getReviewWorkspaceQueue,
   saveManualItemReview,
   hardcodeFixIntoPipeline,
@@ -592,7 +593,10 @@ const server = http.createServer(async (req, res) => {
         SELECT i.*, d.vin AS donor_vin, d.year AS donor_year, d.make AS donor_make, d.model AS donor_model
         FROM inventory_items i
         LEFT JOIN donor_vehicles d ON d.id = i.donor_vehicle_id
+        LEFT JOIN item_review_audits a ON UPPER(a.sku) = UPPER(i.sku)
         WHERE i.status = 'active'
+          AND i.quantity > 0
+          AND COALESCE(a.review_status, 'unreviewed') NOT IN ('hold', 'archived')
         ORDER BY i.price_we_pull DESC
       `).all();
       const donors = db.prepare('SELECT * FROM donor_vehicles ORDER BY id ASC').all();
@@ -605,9 +609,16 @@ const server = http.createServer(async (req, res) => {
     if (method === 'GET' && pathname.startsWith('/parts/') && pathname.length > '/parts/'.length) {
       const skuParam = decodeURIComponent(pathname.slice('/parts/'.length).replace(/\/+$/, '')).trim();
       const item = db.prepare('SELECT * FROM inventory_items WHERE UPPER(sku) = UPPER(?) LIMIT 1').get(skuParam);
-      if (!item) {
-        res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end('<h1>OEM Part Not Found or Sold</h1><p><a href="/">Browse Live Aldridge Auto Parts Inventory</a></p>');
+      const revAudit = item ? db.prepare('SELECT review_status FROM item_review_audits WHERE UPPER(sku) = UPPER(?)').get(item.sku) : null;
+      const isHeld = Boolean(item && (item.status === 'hold' || revAudit?.review_status === 'hold'));
+      const isUnavailable = !item || item.status !== 'active' || Number(item.quantity || 0) <= 0 || isHeld || revAudit?.review_status === 'archived';
+      if (isUnavailable) {
+        res.writeHead(isHeld ? 410 : 404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(
+          isHeld
+            ? `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><title>Item On Safety Hold — Aldridge Auto Supply</title></head><body style="font-family:system-ui,sans-serif;max-width:640px;margin:3rem auto;padding:1.5rem;"><h1>Part Currently Unavailable (Safety Inspection Hold)</h1><p>SKU <strong>${skuParam.replace(/[<>&"]/g, '')}</strong> has been pulled from sale pending physical shop inspection and is not available for purchase or installation.</p><p><a href="/">Browse Verified Available OEM Parts</a> • Call/Text (253) 245-4206</p></body></html>`
+            : '<h1>OEM Part Not Found or Sold</h1><p><a href="/">Browse Live Aldridge Auto Parts Inventory</a></p>'
+        );
         return;
       }
       const donor = item.donor_vehicle_id
@@ -958,8 +969,12 @@ const server = http.createServer(async (req, res) => {
       const requestedOrg = urlObj.searchParams.get('org') || req.headers['x-org-slug'] || req.headers.host || 1;
       const organization = resolveOrganization(requestedOrg);
       const donorMap = buildDonorMap();
+      const heldOrArchivedSet = new Set(
+        db.prepare("SELECT UPPER(sku) AS sku FROM item_review_audits WHERE review_status IN ('hold', 'archived')").all().map((r) => r.sku)
+      );
       const items = db.prepare("SELECT * FROM inventory_items WHERE status = 'active' AND quantity > 0 ORDER BY id DESC")
         .all()
+        .filter((r) => !heldOrArchivedSet.has(String(r.sku || '').trim().toUpperCase()))
         .map((r) => hydrateInventoryItem(r, donorMap))
         .filter((item) => isAllowedActiveDonorVehicle(item).allowed && validatePartCompliance(item).compliant);
       const pendingVerificationItems = db.prepare("SELECT * FROM inventory_items WHERE status = 'pending_verification' ORDER BY id DESC")
@@ -1158,10 +1173,21 @@ const server = http.createServer(async (req, res) => {
     if (method === 'GET' && pathname === '/api/health') {
       const cfg = getSettings();
       const donorMap = buildDonorMap();
+      const heldOrArchivedSet = new Set(
+        db.prepare("SELECT UPPER(sku) AS sku FROM item_review_audits WHERE review_status IN ('hold', 'archived')").all().map((r) => r.sku)
+      );
       const activeCount = db.prepare("SELECT * FROM inventory_items WHERE status = 'active' AND quantity > 0")
         .all()
+        .filter((r) => !heldOrArchivedSet.has(String(r.sku || '').trim().toUpperCase()))
         .map((r) => hydrateInventoryItem(r, donorMap))
         .filter((r) => isAllowedActiveDonorVehicle(r).allowed && validatePartCompliance(r).compliant).length;
+      const heldCount = db.prepare(`
+        SELECT COUNT(DISTINCT UPPER(sku)) AS c FROM (
+          SELECT sku FROM inventory_items WHERE status = 'hold'
+          UNION
+          SELECT sku FROM item_review_audits WHERE review_status = 'hold'
+        )
+      `).get().c;
       const duplicateArchivedCount = db.prepare("SELECT COUNT(*) AS c FROM inventory_items WHERE status = 'duplicate_archived'").get().c;
       const vinSessionsCount = db.prepare('SELECT COUNT(*) AS c FROM vin_intake_sessions').get().c;
       const revSummary = getPhotoReviewSummary();
@@ -1169,6 +1195,7 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         service: "Aldridge Auto's Command Hub + Mobile PWA",
         active_skus: activeCount,
+        held_skus_count: Number(heldCount || 0),
         duplicate_archived_skus: duplicateArchivedCount,
         vin_intake_sessions_count: vinSessionsCount,
         mandatory_vin_intake_only: true,
@@ -1730,12 +1757,29 @@ const server = http.createServer(async (req, res) => {
         const result = await batchReviewDecision(body, {
           actor: body.actor || 'Chris Aldridge',
           pushSingleItemFn: pushSingleItemToShopify,
+          archiveShopifyFn: archiveSkusOnShopifyAndDb,
           uploadsDir: UPLOADS_DIR,
           baseUrl
         });
         sendJson(res, 200, result);
       } catch (err) {
         sendJson(res, err.statusCode || 400, { ok: false, error: err.message || 'Batch review decision failed.' });
+      }
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/review-workspace/reconcile-holds') {
+      try {
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const result = await reconcileHeldItemsOffStorefrontAndShopify({
+          syncShopify: body.sync_shopify !== false,
+          archiveShopifyFn: archiveSkusOnShopifyAndDb,
+          actor: body.actor || 'Chris Aldridge',
+          extraHoldSkus: Array.isArray(body.skus) ? body.skus : []
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, err.statusCode || 500, { ok: false, error: err.message || 'Hold reconciliation failed.' });
       }
       return;
     }
@@ -1810,6 +1854,7 @@ const server = http.createServer(async (req, res) => {
         const result = await saveManualItemReview(skuOrId, body, {
           actor: body.reviewed_by || 'Chris Aldridge',
           pushSingleItemFn: pushSingleItemToShopify,
+          archiveShopifyFn: archiveSkusOnShopifyAndDb,
           uploadsDir: UPLOADS_DIR,
           baseUrl
         });
@@ -3098,32 +3143,60 @@ const server = http.createServer(async (req, res) => {
 
     // Co-Master Shopify Sync, Crosslist Auto-Sync & Webhook Receiver
     if (method === 'POST' && pathname === '/api/sync/shopify') {
-      const raw = await readRawBody(req);
-      let opts = {};
-      if (raw) {
-        try {
-          opts = JSON.parse(raw);
-          const patch = {};
-          if (opts.shopify_admin_token && String(opts.shopify_admin_token).trim()) {
-            patch.shopify_admin_token = String(opts.shopify_admin_token).trim();
-          }
-          if (opts.shopify_client_id && String(opts.shopify_client_id).trim()) {
-            patch.shopify_client_id = String(opts.shopify_client_id).trim();
-          }
-          if (opts.shopify_domain && String(opts.shopify_domain).trim()) {
-            patch.shopify_domain = String(opts.shopify_domain).trim();
-          }
-          if (Object.keys(patch).length > 0) updateSettings(patch);
-        } catch (_) {}
+      try {
+        const raw = await readRawBody(req);
+        let opts = {};
+        if (raw) {
+          try {
+            opts = JSON.parse(raw);
+            const patch = {};
+            if (opts.shopify_admin_token && String(opts.shopify_admin_token).trim()) {
+              patch.shopify_admin_token = String(opts.shopify_admin_token).trim();
+            }
+            if (opts.shopify_client_id && String(opts.shopify_client_id).trim()) {
+              patch.shopify_client_id = String(opts.shopify_client_id).trim();
+            }
+            if (opts.shopify_domain && String(opts.shopify_domain).trim()) {
+              patch.shopify_domain = String(opts.shopify_domain).trim();
+            }
+            if (Object.keys(patch).length > 0) updateSettings(patch);
+          } catch (_) {}
+        }
+        // 1. Reconcile all /review HOLD & ARCHIVED items off storefront & archive/zero them on Shopify FIRST!
+        const holdsReconcile = await reconcileHeldItemsOffStorefrontAndShopify({
+          syncShopify: true,
+          archiveShopifyFn: archiveSkusOnShopifyAndDb,
+          actor: 'shopify_comaster_sync_btn'
+        });
+        const enrichmentSummary = opts.enrich !== false ? enrichAllActiveInventoryInDb() : null;
+        const dedupeSummary = deduplicateCatalog();
+        const updateExisting = Boolean(opts.update_existing || opts.updateExisting);
+        const result = await syncAllToShopifyCoMaster({ updateExisting });
+        if (updateExisting && result.mode === 'live_api' && (!result.errors || result.errors.length === 0)) {
+          updateSettings({ shopify_enrichment_synced_v6: new Date().toISOString() });
+        }
+        const holdsArchivedShopify = Number(holdsReconcile?.shopify_hold_archive?.archived_shopify_count || 0);
+        const summaryMsg =
+          result.mode === 'live_api'
+            ? `Shopify Co-Master synced live (${result.synced_count || 0} created, ${result.updated_count || 0} updated, ${holdsReconcile.total_hold_skus} held SKU(s) off storefront, ${holdsArchivedShopify} archived on Shopify).`
+            : `${result.message || 'Shopify sync staged.'} (${holdsReconcile.total_hold_skus} held SKU(s) removed from public storefront; ${holdsReconcile.updated_to_hold_count} flipped active→hold.)`;
+        sendJson(res, 200, {
+          ok: true,
+          ...result,
+          message: summaryMsg,
+          holds_reconciled: holdsReconcile,
+          holds_archived_shopify: holdsArchivedShopify,
+          enrichment: enrichmentSummary,
+          deduplication: dedupeSummary
+        });
+      } catch (err) {
+        logSync('outbound', 'shopify_co_master', 'sync_error', 'ALL', 'error', `Shopify Co-Master sync failed: ${err.message || err}`);
+        sendJson(res, 500, {
+          ok: false,
+          error: err.message || 'Shopify Co-Master sync failed.',
+          message: `Shopify sync error: ${err.message || 'Unknown error'}`
+        });
       }
-      const enrichmentSummary = opts.enrich !== false ? enrichAllActiveInventoryInDb() : null;
-      const dedupeSummary = deduplicateCatalog();
-      const updateExisting = Boolean(opts.update_existing || opts.updateExisting);
-      const result = await syncAllToShopifyCoMaster({ updateExisting });
-      if (updateExisting && result.mode === 'live_api' && (!result.errors || result.errors.length === 0)) {
-        updateSettings({ shopify_enrichment_synced_v6: new Date().toISOString() });
-      }
-      sendJson(res, 200, { ...result, enrichment: enrichmentSummary, deduplication: dedupeSummary });
       return;
     }
 
@@ -4090,24 +4163,33 @@ const server = http.createServer(async (req, res) => {
       const itemsReq = Array.isArray(b.items) ? b.items : [];
       const heavySkus = [];
       const parcelSkus = [];
+      const unavailableSkus = [];
       for (const line of itemsReq) {
         const sku = String(line?.sku || '').trim();
         if (!sku) continue;
         const dbItem = db.prepare('SELECT * FROM inventory_items WHERE sku = ?').get(sku);
-        if (!dbItem) continue;
+        const revAudit = dbItem ? db.prepare('SELECT review_status FROM item_review_audits WHERE UPPER(sku) = UPPER(?)').get(dbItem.sku) : null;
+        const isHeldOrInactive = !dbItem || dbItem.status !== 'active' || Number(dbItem.quantity || 0) <= 0 || (revAudit && (revAudit.review_status === 'hold' || revAudit.review_status === 'archived'));
+        if (isHeldOrInactive) {
+          unavailableSkus.push(sku);
+          continue;
+        }
         if (isHeavyLocalPickupOrderItem(dbItem, heavyThreshold)) heavySkus.push(dbItem.sku);
         else parcelSkus.push(dbItem.sku);
       }
       const hasHeavyLocalPickup = heavySkus.length > 0;
       sendJson(res, 200, {
-        ok: true,
+        ok: unavailableSkus.length === 0,
         has_heavy_local_pickup: hasHeavyLocalPickup,
         mixed_cart: hasHeavyLocalPickup && parcelSkus.length > 0,
         locked_fulfillment_mode: hasHeavyLocalPickup ? 'local_pickup_we_pull' : null,
-        warning_banner: hasHeavyLocalPickup ? MIXED_CART_LOCAL_PICKUP_BANNER : '',
+        warning_banner: unavailableSkus.length
+          ? `One or more items (${unavailableSkus.join(', ')}) are on safety hold or no longer available for purchase.`
+          : (hasHeavyLocalPickup ? MIXED_CART_LOCAL_PICKUP_BANNER : ''),
         cart_attributes: hasHeavyLocalPickup ? { Fulfillment_Mode: 'Local_Pickup_Only_Bldg_B' } : {},
         heavy_skus: heavySkus,
-        parcel_skus: parcelSkus
+        parcel_skus: parcelSkus,
+        unavailable_skus: unavailableSkus
       });
       return;
     }
@@ -4134,8 +4216,16 @@ const server = http.createServer(async (req, res) => {
 
       for (const line of itemsReq) {
         const dbItem = db.prepare('SELECT * FROM inventory_items WHERE sku = ?').get(line.sku);
-        if (!dbItem || dbItem.quantity < Number(line.qty || 1)) {
-          return sendJson(res, 400, { error: `Part ${line.sku} is no longer available in requested quantity.` });
+        const revAudit = dbItem ? db.prepare('SELECT review_status FROM item_review_audits WHERE UPPER(sku) = UPPER(?)').get(dbItem.sku) : null;
+        if (
+          !dbItem ||
+          dbItem.status !== 'active' ||
+          dbItem.quantity < Number(line.qty || 1) ||
+          (revAudit && (revAudit.review_status === 'hold' || revAudit.review_status === 'archived'))
+        ) {
+          return sendJson(res, 409, {
+            error: `Part ${line.sku} is currently on safety hold or no longer available for purchase.`
+          });
         }
         const qty = Number(line.qty || 1);
         const unitPrice = Number(dbItem.price_we_pull || 0);
@@ -5676,6 +5766,20 @@ async function autoSyncKeepItemsOnStartup() {
       );
     } catch (bfErr) {
       console.error('[Startup v33.3 Backfill Error]', bfErr.message || bfErr);
+    }
+
+    // 4d. SAFETY HOLD RECONCILIATION: Ensure every /review HOLD & ARCHIVED SKU leaves public storefront & Shopify immediately on boot!
+    try {
+      const holdRec = await reconcileHeldItemsOffStorefrontAndShopify({
+        syncShopify: true,
+        archiveShopifyFn: archiveSkusOnShopifyAndDb,
+        actor: 'startup_hold_reconciler'
+      });
+      console.log(
+        `[Startup Hold Reconciler] holds=${holdRec.total_hold_skus} | flipped_to_hold=${holdRec.updated_to_hold_count} | shopify_archived=${Number(holdRec.shopify_hold_archive?.archived_shopify_count || 0)}`
+      );
+    } catch (holdErr) {
+      console.error('[Startup Hold Reconciler Error]', holdErr.message || holdErr);
     }
 
     // 5. Push any newly verified VIN-intake SKUs that have not synced to Shopify yet
