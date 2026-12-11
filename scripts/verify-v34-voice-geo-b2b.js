@@ -25,10 +25,10 @@ async function main() {
     assert.strictEqual(healthRes.status, 200);
     const health = await healthRes.json();
     assert.strictEqual(health.sw_version, 'v36.0');
-    assert.strictEqual(health.universal_ruleset_version, 'v1.1');
+    assert.strictEqual(health.universal_ruleset_version, 'v1.2');
     assert.strictEqual(health.ai_voice_receptionist_enabled, true);
     assert.strictEqual(health.b2b_growth_engine_enabled, true);
-    console.log('  ✓ /api/health reports sw_version=v36.0 with Universal Ruleset v1.1, Voice, GEO & B2B enabled');
+    console.log('  ✓ /api/health reports sw_version=v36.0 with Universal Ruleset v1.2, Voice, GEO & B2B enabled');
 
     // Seed 1 verified active OEM part from the 2010 Toyota Tundra donor (5TFHW5F12AX134337)
     const boot = await (await fetch(`${base}/api/bootstrap`)).json();

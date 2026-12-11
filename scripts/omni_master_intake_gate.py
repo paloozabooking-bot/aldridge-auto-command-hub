@@ -33,7 +33,7 @@ import sys
 import urllib.error
 import urllib.request
 
-RULESET_VERSION = "v1.1"
+RULESET_VERSION = "v1.2"
 ASPCA_CLAUSE_TEXT = (
     "Giving Back: 3% of proceeds from every sale is donated directly to the ASPCA "
     "to help animals in need."
@@ -223,8 +223,46 @@ def map_omni_row_to_canonical_item(row: dict) -> dict:
     }
 
 
-def validate_omni_row_offline(row: dict) -> dict:
-    """Offline Python implementation of core Universal Fix Ruleset v1.1 (R1-R23) intake checks."""
+def normalize_part_function_key(title: str) -> str:
+    tl = str(title or "").lower()
+    patterns = [
+        ("windshield_glass", r"\bwindshield(?:\s+glass)?\b"),
+        ("wiper_motor", r"\b(?:wiper\s+motor|wiper\s+linkage)\b"),
+        ("wiper_arm", r"\bwiper\s+arms?\b"),
+        ("washer_bottle", r"\bwasher\s+(?:bottle|reservoir|tank|pump)\b"),
+        ("intake_air_box", r"\b(?:intake\s+box|air\s+intake\s+box|air\s+filter\s+(?:box|housing))\b"),
+        ("muffler", r"\b(?:exhaust\s+)?muffler\b"),
+        ("accelerator_pedal", r"\b(?:accelerator|gas)\s+pedal\b"),
+        ("shifter", r"\b(?:column\s+shifter|gear\s+shifter|shift\s+lever|shifter)\b"),
+        ("radio_head_unit", r"\b(?:radio|head\s+unit|stereo|audio\s+receiver)\b"),
+        ("side_mirror", r"\b(?:side\s+(?:view\s+)?mirror|door\s+mirror|wing\s+mirror|mirror)\b"),
+        ("trim_panel", r"\b(?:trim\s+panel|pillar\s+trim|b-?pillar\s+trim|kick\s+panel)\b"),
+        ("fuse_box", r"\b(?:fuse\s+box|tipm|junction\s+block)\b"),
+    ]
+    base = ""
+    for key, pat in patterns:
+        if re.search(pat, tl, re.I):
+            base = key
+            break
+    if not base:
+        cleaned = re.sub(r"\b(19[89]\d|20[0-2]\d|toyota|honda|dodge|fiat|tundra|4runner|rav4|cr-?v|dakota|500|oem|used|genuine|factory|tested|working|assembly)\b", " ", tl)
+        base = "_".join(re.sub(r"[^a-z0-9]+", " ", cleaned).strip().split()[:3])
+    if not base:
+        return ""
+    sides = []
+    if re.search(r"\b(front|frt)\b", tl):
+        sides.append("front")
+    elif re.search(r"\b(rear|rr)\b", tl):
+        sides.append("rear")
+    if re.search(r"\b(left|lh|driver)\b", tl):
+        sides.append("left")
+    elif re.search(r"\b(right|rh|passenger)\b", tl):
+        sides.append("right")
+    return ":".join([base] + sides)
+
+
+def validate_omni_row_offline(row: dict, seen_photo_keys: dict = None, seen_donor_fn: dict = None) -> dict:
+    """Offline Python implementation of Universal Fix Ruleset v1.2 (R1-R31) intake checks."""
     item = map_omni_row_to_canonical_item(row)
     failures = []
 
@@ -267,8 +305,80 @@ def validate_omni_row_offline(row: dict) -> dict:
     if len(item["title"]) > 70 or item["title"].endswith("..."):
         add("R10", "FIX", f'Title length {len(item["title"])} exceeds 70 chars or ends in ellipsis.', "Shorten title under 70 chars at word boundary.")
 
+    # R11 (strengthened v1.2): same donor VIN + same normalized part function (distinct parts like windshield vs wiper motor/arms/washer bottle stay separate)
+    if seen_donor_fn is not None and item["verified_vin"]:
+        fn_key = normalize_part_function_key(item["title"])
+        if fn_key:
+            dkey = f'{item["verified_vin"]}:{fn_key}'
+            if dkey in seen_donor_fn and seen_donor_fn[dkey] != item["sku"]:
+                add("R11", "FIX", f'Duplicate donor+function ({dkey}) overlaps with SKU {seen_donor_fn[dkey]}.', "Merge/dedupe listings for the same donor & part function.")
+            else:
+                seen_donor_fn[dkey] = item["sku"]
+
+    # R13 (strengthened v1.2): implausible template labor defaults (15.5h / 7.5h / 6.2h) on non-powertrain parts
+    try:
+        labor_hrs = float(row.get("install_labor_hours") or row.get("Labor_Hours") or row.get("Metafield: custom.labor_hours") or 0)
+    except (ValueError, TypeError):
+        labor_hrs = 0.0
+    is_major_pt = bool(re.search(r"\b(engine\s+assembly|long\s+block|short\s+block|transmission\s+assembly|transaxle|differential|transfer\s+case)\b", item["title"], re.I))
+    if labor_hrs >= 6.0 and not is_major_pt:
+        add("R13", "FIX", f"Implausible template labor ({labor_hrs}h) stamped on non-powertrain part.", "Use controlled per-part-type book labor range.")
+
+    # R23: 3% ASPCA donation clause
     if not has_aspca_clause(item["description"]):
         add("R23", "FIX", "Description is missing the mandatory 3% ASPCA donation clause.", "Append 3% ASPCA donation clause.")
+
+    # R24 (BLOCK, v1.2): Shipping profile inconsistent with measured weight/dims
+    w = float(item["weight_lbs"] or 0)
+    girth = (item["length_in"] + 2 * (item["width_in"] + item["height_in"])) if (item["length_in"] > 0 and item["width_in"] > 0 and item["height_in"] > 0) else 0
+    ship_hay = f'{row.get("Shipping Profile", "")} {item["shipping_class"]} {item["description"]}'
+    if 0 < w < 70 and girth <= 130:
+        if re.search(r"\b(70\+\s*lbs?|70\s*\+\s*lb|oversize\s*/\s*70\+|70\+\s*lb\s*/\s*oversize)\b", ship_hay, re.I):
+            add("R24", "BLOCK", f'Item is {w} lb (<70 lb) but stamped with a "70+ lb / Oversize" shipping profile.', "Derive shipping profile strictly from measured weight/dims.")
+        elif item["shipping_class"] == "local_pickup_only" and not re.search(r"\b(windshield|glass|battery|fuel\s+tank|hazmat)\b", f'{item["title"]} {item["category"]}', re.I):
+            add("R24", "BLOCK", f"Item is {w} lb (<70 lb & <=130 in girth) but assigned Local Pickup Only.", "Switch shipping profile to Calculated Parcel.")
+    elif (w >= 70 or girth > 130) and item["shipping_class"] == "parcel_calculated":
+        add("R24", "BLOCK", f"Item is {w} lb / girth {girth} in (>=70 lb or >130 in) but assigned Calculated Parcel.", "Switch shipping profile to Local Pickup Only.")
+
+    # R25 (FIX, v1.2): Wrong disclaimer category for part type
+    if not is_major_pt and re.search(r"\bPOWERTRAIN\s*/\s*DRIVETRAIN\s+DISCLAIMER\b", item["description"], re.I):
+        add("R25", "FIX", "POWERTRAIN/DRIVETRAIN DISCLAIMER applied to non-powertrain part.", "Generate disclaimer from controlled part-type table.")
+    elif re.search(r"\bBODY\s*/\s*FITMENT\s+DISCLAIMER\b", item["description"], re.I) and re.search(r"\b(wiper\s+arm|fuse\s+box|intake\s+box|brake|ecu)\b", item["title"], re.I):
+        add("R25", "FIX", "BODY / FITMENT DISCLAIMER applied to non-body part.", "Generate disclaimer from controlled part-type table.")
+
+    # R26 (FIX, v1.2): Wide vehicle/interior shot
+    if re.search(r"\b(whole\s+(?:front\s+of\s+)?(?:truck|vehicle)|wide\s+(?:vehicle|door|interior)\s+shot|at\s+the\s+frame\s+edge)\b", desc_hay, re.I):
+        add("R26", "FIX", "Photo is a wide vehicle/interior/frame-edge shot; part not shown close up.", "Capture close-up photo of the part filling the frame.")
+
+    # R27 (BLOCK, v1.2): Template-default 45/48 lb 48x30x14 description weight/dims
+    if re.search(r"\b(?:45|48)(?:\.0)?\s*lbs?\b", item["description"], re.I) and (
+        re.search(r"\b48\s*[x×]\s*30\s*[x×]\s*14\b", item["description"], re.I) or (0 < w <= 20)
+    ) and (w <= 0 or (abs(w - 48) > 10 and abs(w - 45) > 10)):
+        add("R27", "BLOCK", f"Description contains template-default 45/48 lb / 48x30x14 specs contradicting {w} lb part.", "Regenerate description weight/dims from measured fields.")
+
+    # R28 (FIX, v1.2): Piece count / set membership unstated
+    if re.search(r"\b(both\s+driver\s+and\s+passenger|two\s+brackets|two\s+arms|2\s+brackets|shows\s+two)\b", item["description"], re.I) and not re.search(r"\b(sold\s+as\s+(?:a\s+)?(?:pair|set|single)|single\s+piece|set\s+of\s+\d+|1\s*piece\s+only)\b", f'{item["title"]} {item["description"]}', re.I):
+        add("R28", "FIX", "Multi-piece photo/description with Qty=1 does not state single piece vs pair/set.", "State single / pair / set explicitly matching photo.")
+
+    # R29 (BLOCK, v1.2): Cover-only photo (functional part hidden)
+    if re.search(r"\b(cover\s+only|lid\s+only|interior\s+(?:never|not)\s+shown|located\s+underneath\s+the\s+cowl|shows\s+only\s+the\s+(?:cowl|cover|lid))\b", desc_hay, re.I):
+        add("R29", "BLOCK", "Photo shows only the cover/lid/cowl; actual functional part is hidden.", "Remove cover/cowl and photograph the functional part.")
+
+    # R30 (FIX, v1.2): Key / accessory inclusion unstated for lock/keyed parts
+    if re.search(r"\b(ignition\s+lock|lock\s+cylinder|door\s+lock\s+cylinder|key\s+cylinder)\b", item["title"], re.I) and not re.search(r"\b(key\s+(?:is\s+)?included|includes?\s+(?:a\s+)?key|with\s+key|no\s+key|key\s+not\s+included|without\s+key)\b", f'{item["title"]} {desc_hay}', re.I):
+        add("R30", "FIX", "Lock/keyed part does not state whether a key is included.", "State key included / not included explicitly.")
+
+    # R31 (BLOCK, v1.2): Same photo reused across two SKUs (URL / MD5 match)
+    if seen_photo_keys is not None:
+        photo_keys = [p.split("?")[0].lower() for p in item["photos"] if not re.search(r"\.ref2\.|\.qr\.png", p, re.I)]
+        md5_val = str(row.get("photo_md5") or row.get("Photo_MD5") or "").strip().lower()
+        if md5_val:
+            photo_keys.append(f"md5:{md5_val}")
+        reused = [seen_photo_keys[k] for k in photo_keys if k in seen_photo_keys and seen_photo_keys[k] != item["sku"]]
+        if reused:
+            add("R31", "BLOCK", f"Identical product photo (URL/MD5) reused across SKUs: {', '.join(sorted(set(reused)))}.", "Give each SKU its own unique photo of its own physical part.")
+        for k in photo_keys:
+            seen_photo_keys.setdefault(k, item["sku"])
 
     hard_failures = [f for f in failures if f["severity"] in ("BLOCK", "HOLD")]
     return {
@@ -283,7 +393,7 @@ def validate_omni_row_offline(row: dict) -> dict:
 
 
 def validate_omni_row_online(row: dict, api_base: str) -> dict:
-    """Calls POST /api/intake/validate-ruleset on the Command Hub (canonical Node v1.1 engine)."""
+    """Calls POST /api/intake/validate-ruleset on the Command Hub (canonical Node v1.2 engine)."""
     url = api_base.rstrip("/") + "/api/intake/validate-ruleset"
     payload = json.dumps({"item": map_omni_row_to_canonical_item(row), "strict": False}).encode("utf-8")
     req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
@@ -292,10 +402,10 @@ def validate_omni_row_online(row: dict, api_base: str) -> dict:
         return data.get("universal_ruleset", data)
 
 
-def sanitize_and_gate_omni_row(row: dict, api_base: str = "") -> tuple:
+def sanitize_and_gate_omni_row(row: dict, api_base: str = "", seen_photo_keys: dict = None, seen_donor_fn: dict = None) -> tuple:
     """
     Sanitizes mechanical fields (R5 >=70 lb Local Pickup, R10 <=70 char title, R23 ASPCA clause)
-    and gates the row against Ruleset v1.1 (R1-R23). Returns (sanitized_row, verdict).
+    and gates the row against Ruleset v1.2 (R1-R31). Returns (sanitized_row, verdict).
     """
     out = dict(row)
     if out.get("Title"):
@@ -317,13 +427,15 @@ def sanitize_and_gate_omni_row(row: dict, api_base: str = "") -> tuple:
     if "Description" in out and out["Description"]:
         out["Description"] = ensure_aspca_clause(out["Description"], is_html=False)
 
-    verdict = validate_omni_row_online(out, api_base) if api_base else validate_omni_row_offline(out)
+    verdict = validate_omni_row_online(out, api_base) if api_base else validate_omni_row_offline(out, seen_photo_keys=seen_photo_keys, seen_donor_fn=seen_donor_fn)
     return out, verdict
 
 
 def gate_csv_file(input_csv: str, clean_out_csv: str, review_out_csv: str, api_base: str = "") -> dict:
     clean_rows = []
     quarantined = []
+    seen_photo_keys = {}
+    seen_donor_fn = {}
     with open(input_csv, "r", encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         fieldnames = reader.fieldnames or []
@@ -332,7 +444,7 @@ def gate_csv_file(input_csv: str, clean_out_csv: str, review_out_csv: str, api_b
             if not (row.get("Title") or "").strip() and (row.get("Image Src") or "").strip():
                 clean_rows.append(row)
                 continue
-            sanitized, verdict = sanitize_and_gate_omni_row(row, api_base=api_base)
+            sanitized, verdict = sanitize_and_gate_omni_row(row, api_base=api_base, seen_photo_keys=seen_photo_keys, seen_donor_fn=seen_donor_fn)
             if verdict.get("allowed"):
                 clean_rows.append(sanitized)
             else:

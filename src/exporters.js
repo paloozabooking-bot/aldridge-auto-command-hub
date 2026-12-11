@@ -86,6 +86,10 @@ function getShopifyGalleryPhotos(item) {
 
 function isMarketplaceSafeItem(item) {
   if (!item || Number(item.quantity || 0) <= 0 || item.status !== 'active') return false;
+  try {
+    const rev = db.prepare('SELECT review_status FROM item_review_audits WHERE UPPER(sku) = UPPER(?)').get(String(item.sku || '').trim());
+    if (rev && (rev.review_status === 'hold' || rev.review_status === 'archived')) return false;
+  } catch (_) {}
   if (isGhostOrBannedInventoryItem(item).blocked) return false;
   if (!isAllowedActiveDonorVehicle(item).allowed) return false;
   const vVin = String(item.verified_vin || '').trim().toUpperCase();
@@ -2444,6 +2448,19 @@ async function syncAllToShopifyCoMaster({ updateExisting = false } = {}) {
     dedupeSummary = deduplicateCatalog();
   } catch (_) {}
 
+  // 0a. RECONCILE /review SAFETY HOLDS & ARCHIVES BEFORE SYNC so held SKUs never stay active on storefront or Shopify
+  try {
+    const heldAudits = db.prepare("SELECT sku, review_status FROM item_review_audits WHERE review_status IN ('hold', 'archived')").all();
+    const nowHold = new Date().toISOString();
+    for (const ha of heldAudits) {
+      if (ha.review_status === 'hold') {
+        db.prepare("UPDATE inventory_items SET status = 'hold', updated_at = ? WHERE UPPER(sku) = UPPER(?) AND status = 'active'").run(nowHold, ha.sku);
+      } else if (ha.review_status === 'archived') {
+        db.prepare("UPDATE inventory_items SET status = 'archived', quantity = 0, updated_at = ? WHERE UPPER(sku) = UPPER(?) AND status != 'archived'").run(nowHold, ha.sku);
+      }
+    }
+  } catch (_) {}
+
   const settings = getSettings();
   const allDbItems = db.prepare('SELECT * FROM inventory_items').all();
   const items = allDbItems.filter(isMarketplaceSafeItem);
@@ -2464,7 +2481,7 @@ async function syncAllToShopifyCoMaster({ updateExisting = false } = {}) {
   );
   const duplicateArchivedSkusSet = new Set(
     allDbItems
-      .filter((r) => r.status === 'duplicate_archived' || r.status === 'sold' || r.status === 'archived' || isGhostOrBannedInventoryItem(r).disposed_fleet === true)
+      .filter((r) => r.status === 'hold' || r.status === 'duplicate_archived' || r.status === 'sold' || r.status === 'archived' || isGhostOrBannedInventoryItem(r).disposed_fleet === true)
       .map((r) => String(r.sku || '').trim().toUpperCase())
       .filter((s) => s && !blockedSkusSet.has(s) && !ghostDeleteSkusSet.has(s) && !activeAllowedSkusSet.has(s))
   );
@@ -4870,11 +4887,18 @@ async function syncAllNativeShippingToShopify({ limit = 0, skus = [], onProgress
  * Archives specific SKUs (and/or any SKU matching isNonPartReferenceItem) in SQLite (status='archived', quantity=0)
  * AND on Shopify (status='ARCHIVED') without touching any other active listings.
  */
-async function archiveSkusOnShopifyAndDb({ skus = [], archiveNonParts = true } = {}) {
+async function archiveSkusOnShopifyAndDb({
+  skus = [],
+  archiveNonParts = true,
+  dbStatus = 'archived',
+  preserveQuantity = false,
+  reasonLabel = 'Explicit staff archive'
+} = {}) {
   const { isNonPartReferenceItem } = require('./db');
   const settings = getSettings();
   const auth = await resolveShopifyAccessToken(settings, { forceRefresh: true });
   const now = new Date().toISOString();
+  const targetDbStatus = dbStatus === 'hold' ? 'hold' : 'archived';
 
   const targetSkuSet = new Set(
     (Array.isArray(skus) ? skus : [])
@@ -4891,7 +4915,7 @@ async function archiveSkusOnShopifyAndDb({ skus = [], archiveNonParts = true } =
     if (!skuUp) continue;
     const np = archiveNonParts ? isNonPartReferenceItem(row) : { isNonPart: false };
     if (targetSkuSet.has(skuUp) || np.isNonPart) {
-      matchedRows.push({ row, reason: np.isNonPart ? np.reason : 'Explicit staff archive' });
+      matchedRows.push({ row, reason: np.isNonPart ? np.reason : reasonLabel });
       seenSkus.add(skuUp);
     }
   }
@@ -4899,34 +4923,52 @@ async function archiveSkusOnShopifyAndDb({ skus = [], archiveNonParts = true } =
   // Also include explicitly requested SKUs even if not present in SQLite (so Shopify still archives by handle!)
   for (const skuUp of targetSkuSet) {
     if (!seenSkus.has(skuUp)) {
-      matchedRows.push({ row: { id: null, sku: skuUp, title: skuUp, shopify_product_id: '' }, reason: 'Explicit staff archive' });
+      matchedRows.push({ row: { id: null, sku: skuUp, title: skuUp, shopify_product_id: '', shopify_inventory_item_id: '' }, reason: reasonLabel });
     }
   }
 
   const archivedSqlite = [];
   const archivedShopify = [];
+  let zeroedShopifyInventoryCount = 0;
   const errors = [];
   const domain = auth.shopDomain;
   const tokenRef = { token: auth.token };
   const canCallShopify = Boolean(domain && auth.token && auth.authMode !== 'shpss_missing_client_id');
+  const shopifyReason = canCallShopify
+    ? ''
+    : (auth.authMode === 'shpss_missing_client_id'
+        ? 'SHOPIFY_ADMIN_TOKEN starts with shpss_ but SHOPIFY_CLIENT_ID is missing'
+        : 'Awaiting SHOPIFY_ADMIN_TOKEN in Settings Vault or Render env vars');
 
   for (const entry of matchedRows) {
     const { row, reason } = entry;
     const sku = String(row.sku || '').trim();
     if (row.id) {
-      db.prepare(`
-        UPDATE inventory_items
-        SET status = 'archived', quantity = 0, updated_at = ?
-        WHERE id = ?
-      `).run(now, row.id);
-      archivedSqlite.push({ sku, id: row.id, title: row.title, reason });
+      if (preserveQuantity) {
+        db.prepare(`
+          UPDATE inventory_items
+          SET status = ?, updated_at = ?
+          WHERE id = ?
+        `).run(targetDbStatus, now, row.id);
+      } else {
+        db.prepare(`
+          UPDATE inventory_items
+          SET status = ?, quantity = 0, updated_at = ?
+          WHERE id = ?
+        `).run(targetDbStatus, now, row.id);
+      }
+      archivedSqlite.push({ sku, id: row.id, title: row.title, status: targetDbStatus, reason });
     }
 
     if (!canCallShopify) continue;
 
     const productIdsToArchive = new Set();
+    const inventoryItemIdsToZero = new Set();
     if (String(row.shopify_product_id || '').trim()) {
       productIdsToArchive.add(String(row.shopify_product_id).trim());
+    }
+    if (String(row.shopify_inventory_item_id || '').trim()) {
+      inventoryItemIdsToZero.add(String(row.shopify_inventory_item_id).trim());
     }
     try {
       const findResp = await shopifyFetchWithRetry(
@@ -4937,7 +4979,14 @@ async function archiveSkusOnShopifyAndDb({ skus = [], archiveNonParts = true } =
           body: JSON.stringify({
             query: `query FindBySku($q: String!) {
               products(first: 15, query: $q) {
-                nodes { id status title }
+                nodes {
+                  id
+                  status
+                  title
+                  variants(first: 5) {
+                    nodes { inventoryItem { id } }
+                  }
+                }
               }
             }`,
             variables: { q: `sku:${sku}` }
@@ -4951,6 +5000,10 @@ async function archiveSkusOnShopifyAndDb({ skus = [], archiveNonParts = true } =
           const m = String(n?.id || '').match(/(\d+)$/);
           if (m && String(n?.status || '').toUpperCase() !== 'ARCHIVED') {
             productIdsToArchive.add(m[1]);
+          }
+          for (const vn of n?.variants?.nodes || []) {
+            const im = String(vn?.inventoryItem?.id || '').match(/(\d+)$/);
+            if (im) inventoryItemIdsToZero.add(im[1]);
           }
         }
       }
@@ -4966,7 +5019,11 @@ async function archiveSkusOnShopifyAndDb({ skus = [], archiveNonParts = true } =
         );
         if (lookupResp.ok) {
           const lData = await lookupResp.json();
-          if (lData?.products?.[0]?.id) productIdsToArchive.add(String(lData.products[0].id));
+          const p0 = lData?.products?.[0];
+          if (p0?.id) productIdsToArchive.add(String(p0.id));
+          for (const v of p0?.variants || []) {
+            if (v?.inventory_item_id) inventoryItemIdsToZero.add(String(v.inventory_item_id));
+          }
         }
       } catch (_) {}
     }
@@ -5015,22 +5072,62 @@ async function archiveSkusOnShopifyAndDb({ skus = [], archiveNonParts = true } =
         errors.push(`${sku} (${productId}): ${err.message}`);
       }
     }
+
+    // Zero Shopify inventory levels so Shopify + eBay US immediately delist qty to 0
+    for (const invItemId of inventoryItemIdsToZero) {
+      try {
+        const lvlResp = await shopifyFetchWithRetry(
+          `https://${domain}/admin/api/2025-01/inventory_levels.json?inventory_item_ids=${invItemId}`,
+          { method: 'GET', headers: { Accept: 'application/json' } },
+          { authMode: auth.authMode, settings, tokenRef }
+        );
+        if (lvlResp.ok) {
+          const lvlData = await lvlResp.json();
+          for (const lvl of lvlData.inventory_levels || []) {
+            if (Number(lvl.available || 0) > 0) {
+              const setResp = await shopifyFetchWithRetry(
+                `https://${domain}/admin/api/2025-01/inventory_levels/set.json`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                  body: JSON.stringify({
+                    location_id: lvl.location_id,
+                    inventory_item_id: Number(invItemId),
+                    available: 0
+                  })
+                },
+                { authMode: auth.authMode, settings, tokenRef }
+              );
+              if (setResp.ok) zeroedShopifyInventoryCount++;
+            }
+          }
+        }
+      } catch (_) {}
+    }
   }
 
   logSync(
     'outbound',
-    'shopify_surgical_archive',
-    'archive_non_part_skus',
-    'TARGETED',
-    errors.length ? 'partial' : 'success',
-    `Archived ${archivedSqlite.length} SQLite & ${archivedShopify.length} Shopify non-part/target SKUs (${archivedShopify.map((x) => x.sku).join(', ') || 'none'}); errors=${errors.length}.`
+    targetDbStatus === 'hold' ? 'shopify_safety_hold_archive' : 'shopify_surgical_archive',
+    targetDbStatus === 'hold' ? 'archive_held_skus' : 'archive_non_part_skus',
+    matchedRows.length === 1 ? matchedRows[0].row.sku : 'TARGETED',
+    errors.length ? 'partial' : (canCallShopify ? 'success' : 'staged'),
+    `${targetDbStatus === 'hold' ? 'Safety Hold' : 'Archive'}: updated ${archivedSqlite.length} SQLite row(s) -> status=${targetDbStatus}; archived ${archivedShopify.length} & zeroed ${zeroedShopifyInventoryCount} on Shopify${shopifyReason ? ` (${shopifyReason})` : ''}; errors=${errors.length}.`
   );
 
   return {
     ok: errors.length === 0,
+    pushed: archivedShopify.length > 0,
+    can_call_shopify: canCallShopify,
+    auth_mode: auth.authMode,
+    reason: shopifyReason || (archivedShopify.length > 0
+      ? `Archived & zeroed on Shopify (${archivedShopify.length} product(s))`
+      : `Held off storefront (${targetDbStatus}); no active Shopify product found for SKU`),
     shop_domain: domain || '',
+    db_status: targetDbStatus,
     archived_sqlite_count: archivedSqlite.length,
     archived_shopify_count: archivedShopify.length,
+    zeroed_shopify_inventory_count: zeroedShopifyInventoryCount,
     archived_sqlite: archivedSqlite,
     archived_shopify: archivedShopify,
     errors
