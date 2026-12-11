@@ -1151,12 +1151,106 @@ function showCustomerPolicy(key) {
 }
 
 /* ==================== EMPLOYEE BACKEND RENDERERS ==================== */
+function formatRelativeAgeLabel(ageDays, ageHours) {
+  const d = Number(ageDays || 0);
+  const h = Number(ageHours || 0);
+  if (d >= 1) return `${d.toFixed(1).replace(/\.0$/, '')}d ago`;
+  if (h >= 1) return `${Math.round(h)}h ago`;
+  return 'Just now';
+}
+
+async function ackStaffAlert(id) {
+  await api(`/api/staff/alerts/${id}/ack`, { method: 'POST' });
+  await loadBootstrap();
+}
+
+async function ackAllStaffAlerts() {
+  await api('/api/staff/alerts/ack-all', { method: 'POST' });
+  showToast('All in-portal alerts acknowledged.');
+  await loadBootstrap();
+}
+
+function renderStaffInboxAlertBanner() {
+  const host = document.getElementById('staff-inbox-alert-banner');
+  if (!host) return;
+  const info = state.data?.staffInboxAlerts || {};
+  const unread = Array.isArray(info.unread_alerts) ? info.unread_alerts : [];
+  const staleAppts = Array.isArray(info.stale_approvals) ? info.stale_approvals : [];
+  const staleInqs = Array.isArray(info.stale_inquiries) ? info.stale_inquiries : [];
+  const totalStale = Number(info.total_stale_count || (staleAppts.length + staleInqs.length));
+
+  if (!unread.length && totalStale === 0) {
+    host.innerHTML = '';
+    return;
+  }
+
+  const emailNote = info.email_transport_configured
+    ? `<span class="badge badge-ok" style="font-size:0.72rem;">✉ Owner Email Active → ${esc(info.owner_alert_email || 'paloozasaleslistings@gmail.com')} (${esc(info.email_transport_provider)})</span>`
+    : `<span class="badge badge-warn" style="font-size:0.72rem;">✉ Owner Email Target: ${esc(info.owner_alert_email || 'paloozasaleslistings@gmail.com')} (set RESEND_API_KEY or SMTP_* on Render to send live emails)</span>`;
+
+  const staleBlock = totalStale > 0
+    ? `
+      <div style="margin-top:0.55rem;padding:0.55rem 0.7rem;border-radius:6px;background:rgba(220,38,38,0.12);border:1px solid rgba(220,38,38,0.35);font-size:0.8rem;">
+        <strong style="color:#dc2626;">⚠ STALE SLA ALERT (&gt;${info.stale_threshold_days || 7} Days With No Reply/Action):</strong>
+        ${staleAppts.length ? `<button type="button" class="btn btn-danger btn-sm" style="margin-left:0.4rem;" onclick="switchStaffTab('staff-approvals')">${staleAppts.length} Stale Approval${staleAppts.length > 1 ? 's' : ''} →</button>` : ''}
+        ${staleInqs.length ? `<button type="button" class="btn btn-danger btn-sm" style="margin-left:0.4rem;" onclick="switchStaffTab('staff-crm')">${staleInqs.length} Stale Inquir${staleInqs.length > 1 ? 'ies' : 'y'} →</button>` : ''}
+        <div style="margin-top:0.35rem;display:flex;flex-wrap:wrap;gap:0.4rem;">
+          ${staleAppts.map((a) => `<span class="mono" style="background:rgba(220,38,38,0.15);color:#b91c1c;padding:2px 6px;border-radius:4px;font-size:0.74rem;">${esc(a.booking_code)} (${esc(a.customer_name)} • ${esc(a.age_days)}d old)</span>`).join('')}
+          ${staleInqs.map((i) => `<span class="mono" style="background:rgba(220,38,38,0.15);color:#b91c1c;padding:2px 6px;border-radius:4px;font-size:0.74rem;">${esc(i.ticket_number)} (${esc(i.customer_name)} • ${esc(i.age_days)}d old)</span>`).join('')}
+        </div>
+      </div>
+    `
+    : '';
+
+  const unreadBlock = unread.length
+    ? `
+      <div style="margin-top:0.55rem;display:flex;flex-direction:column;gap:0.4rem;">
+        ${unread.slice(0, 5).map((al) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;padding:0.45rem 0.65rem;border-radius:6px;background:var(--bg-surface);border:1px solid var(--border-light);font-size:0.8rem;">
+            <div>
+              <span class="badge ${al.kind === 'approval' ? 'badge-warn' : 'badge-dark'}" style="margin-right:0.35rem;">${al.kind === 'approval' ? 'APPROVAL' : 'INQUIRY'}</span>
+              <strong>${esc(al.title)}</strong>
+              <span style="color:var(--text-muted);font-size:0.75rem;margin-left:0.35rem;">• ${esc(al.submitted_display || al.created_at)}</span>
+              <div style="color:var(--text-secondary);font-size:0.76rem;margin-top:2px;">${esc(al.customer_name)}${al.customer_contact ? ` (${esc(al.customer_contact)})` : ''} — ${esc(al.summary)}</div>
+            </div>
+            <div style="display:flex;gap:0.35rem;flex-shrink:0;">
+              <button type="button" class="btn btn-primary btn-sm" onclick="switchStaffTab('${esc(al.target_tab || 'staff-approvals')}')">Open →</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="ackStaffAlert(${al.id})">Dismiss</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    `
+    : '';
+
+  host.innerHTML = `
+    <div class="surface-card" style="border-left:5px solid ${totalStale > 0 ? '#dc2626' : '#f59e0b'};background:${totalStale > 0 ? 'rgba(254,242,242,0.85)' : 'rgba(255,251,235,0.9)'};padding:0.85rem 1rem;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+          <strong style="font-size:0.9rem;">🔔 Staff Inbox Alerts:</strong>
+          <span class="badge ${unread.length ? 'badge-warn' : 'badge-ok'}">${unread.length} New Unread</span>
+          <span class="badge ${totalStale > 0 ? 'badge-err' : 'badge-ok'}">${totalStale} Stale (&gt;7d)</span>
+          ${emailNote}
+        </div>
+        ${unread.length ? `<button type="button" class="btn btn-outline btn-sm" onclick="ackAllStaffAlerts()">Acknowledge All (${unread.length})</button>` : ''}
+      </div>
+      ${staleBlock}
+      ${unreadBlock}
+    </div>
+  `;
+}
+
 function renderStaffKpis() {
-  const { inventory, appointments, returnClaims, customers, reviewSummary } = state.data;
+  const { inventory, appointments, inquiries = [], returnClaims, customers, reviewSummary, staffInboxAlerts } = state.data;
   const activeSkus = inventory.filter((i) => i.quantity > 0 && i.status === 'active');
   const totalValue = activeSkus.reduce((sum, i) => sum + Number(i.price_we_pull || 0) * i.quantity, 0);
   const pendingAppts = appointments.filter((a) => a.status === 'pending_approval').length;
+  const staleApptsCount = appointments.filter((a) => a.is_stale).length;
+  const openInquiriesCount = inquiries.filter((i) => i.status === 'open').length;
+  const staleInquiriesCount = inquiries.filter((i) => i.is_stale).length;
   const openRmas = returnClaims.filter((r) => r.status === 'pending_evidence_review').length;
+
+  renderStaffInboxAlertBanner();
 
   const invTabBtn = document.getElementById('tab-btn-inventory');
   if (invTabBtn) {
@@ -1167,6 +1261,14 @@ function renderStaffKpis() {
     revTabBtn.textContent = reviewSummary.pending > 0
       ? `0. Photo Review (${reviewSummary.pending.toLocaleString()} Pending)`
       : `0. Photo Review (${reviewSummary.keep.toLocaleString()} Kept ✓)`;
+  }
+  const appTabBtn = document.getElementById('tab-btn-approvals');
+  if (appTabBtn) {
+    appTabBtn.innerHTML = `4. Staff Approvals &amp; Bay Queue${pendingAppts > 0 ? ` <span class="badge ${staleApptsCount > 0 ? 'badge-err' : 'badge-warn'}" style="margin-left:4px;">${pendingAppts}${staleApptsCount > 0 ? ` • ${staleApptsCount} STALE` : ''}</span>` : ''}`;
+  }
+  const crmTabBtn = document.getElementById('tab-btn-crm');
+  if (crmTabBtn) {
+    crmTabBtn.innerHTML = `5. CRM, Inquiries, RMAs &amp; Specials${openInquiriesCount > 0 ? ` <span class="badge ${staleInquiriesCount > 0 ? 'badge-err' : 'badge-warn'}" style="margin-left:4px;">${openInquiriesCount} Open${staleInquiriesCount > 0 ? ` • ${staleInquiriesCount} STALE` : ''}</span>` : ''}`;
   }
 
   document.getElementById('staff-kpi-strip').innerHTML = `
@@ -1182,13 +1284,13 @@ function renderStaffKpis() {
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Pending Staff Approvals</div>
-      <div class="kpi-value" style="color:${pendingAppts > 0 ? 'var(--brand-amber)' : 'inherit'};">${pendingAppts}</div>
+      <div class="kpi-value" style="color:${staleApptsCount > 0 ? '#dc2626' : pendingAppts > 0 ? 'var(--brand-amber)' : 'inherit'};">${pendingAppts}${staleApptsCount > 0 ? ` <span style="font-size:0.78rem;color:#dc2626;">(${staleApptsCount} STALE)</span>` : ''}</div>
       <div class="kpi-sub">Self-Pull, Pickup, Pull+Install &amp; Bay Slots</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-label">CRM &amp; RMA Queue</div>
-      <div class="kpi-value">${customers.length} / ${openRmas}</div>
-      <div class="kpi-sub">VIP Leads / Open RMA Evidence Claims</div>
+      <div class="kpi-label">Open Inquiries &amp; CRM / RMAs</div>
+      <div class="kpi-value" style="color:${staleInquiriesCount > 0 ? '#dc2626' : 'inherit'};">${openInquiriesCount} / ${customers.length} / ${openRmas}</div>
+      <div class="kpi-sub">${staleInquiriesCount > 0 ? `⚠ ${staleInquiriesCount} Stale (&gt;7d) • ` : ''}Unread Alerts: ${(staffInboxAlerts?.unread_alerts_count || 0)}</div>
     </div>
   `;
 }
@@ -1476,15 +1578,26 @@ function renderStaffApprovalsAndOrders() {
 
   document.getElementById('staff-appointments-tbody').innerHTML = appointments.map((a) => {
     const badgeClass = a.status === 'approved' ? 'badge-ok' : a.status === 'pending_approval' ? 'badge-warn' : 'badge-dark';
+    const submittedText = a.submitted_display || a.created_at || 'Unknown';
+    const ageLabel = formatRelativeAgeLabel(a.age_days, a.age_hours);
+    const staleHtml = a.is_stale
+      ? `<div style="margin-top:3px;"><span class="badge badge-err" title="${esc(a.stale_reason || 'Older than 7 days with no staff action')}">⚠ STALE (&gt;7d)</span></div>`
+      : '';
     return `
-      <tr>
+      <tr style="${a.is_stale ? 'background:rgba(254,226,226,0.45);border-left:4px solid #dc2626;' : ''}">
         <td class="mono">
           <strong>${esc(a.booking_code)}</strong><br/>
           <span style="font-size:0.73rem;color:var(--text-muted);">${esc(a.booking_mode)}</span>
+          ${staleHtml}
+        </td>
+        <td style="font-size:0.76rem;white-space:nowrap;">
+          <div class="mono" style="font-weight:600;">${esc(submittedText)}</div>
+          <div style="color:${a.is_stale ? '#dc2626' : 'var(--text-muted)'};font-weight:${a.is_stale ? '700' : '400'};">${esc(ageLabel)}</div>
         </td>
         <td>
           <strong>${esc(a.customer_name)}</strong><br/>
           <span style="font-size:0.77rem;">${esc(a.customer_phone)}</span>
+          ${a.customer_email ? `<div style="font-size:0.72rem;color:var(--text-muted);">${esc(a.customer_email)}</div>` : ''}
         </td>
         <td style="font-size:0.81rem;">
           <strong>${esc(a.service_category)}</strong><br/>
@@ -1540,20 +1653,30 @@ function renderStaffCrmAndInbox() {
   const { inquiries, returnClaims, specials, customers } = state.data;
 
   document.getElementById('staff-inquiries-list').innerHTML = inquiries.length
-    ? inquiries.map((inq) => `
-      <div style="padding:0.75rem;background:var(--bg-subtle);border-radius:6px;font-size:0.82rem;">
-        <div style="display:flex;justify-content:space-between;">
+    ? inquiries.map((inq) => {
+      const submittedText = inq.submitted_display || inq.created_at || 'Unknown';
+      const ageLabel = formatRelativeAgeLabel(inq.age_days, inq.age_hours);
+      return `
+      <div style="padding:0.75rem;background:${inq.is_stale ? 'rgba(254,226,226,0.55)' : 'var(--bg-subtle)'};border-radius:6px;border-left:4px solid ${inq.is_stale ? '#dc2626' : inq.status === 'open' ? '#f59e0b' : '#16a34a'};font-size:0.82rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;flex-wrap:wrap;">
           <strong>[${esc(inq.ticket_number)}] ${esc(inq.subject)}</strong>
-          <span class="badge ${inq.status === 'open' ? 'badge-warn' : 'badge-ok'}">${esc(inq.status)}</span>
+          <div style="display:flex;gap:0.35rem;align-items:center;">
+            ${inq.is_stale ? `<span class="badge badge-err" title="${esc(inq.stale_reason || 'Older than 7 days with no reply')}">⚠ STALE (&gt;7d — No Reply)</span>` : ''}
+            <span class="badge ${inq.status === 'open' ? 'badge-warn' : 'badge-ok'}">${esc(inq.status)}</span>
+          </div>
         </div>
-        <div style="color:var(--text-secondary);margin:0.25rem 0;">From: ${esc(inq.customer_name)} (${esc(inq.pillar)}) ${inq.vehicle_vin ? `• VIN: ${esc(inq.vehicle_vin)}` : ''}</div>
+        <div style="color:${inq.is_stale ? '#b91c1c' : 'var(--text-muted)'};font-size:0.75rem;margin:0.2rem 0;font-weight:${inq.is_stale ? '700' : '500'};">
+          🕒 Submitted: <span class="mono">${esc(submittedText)}</span> (${esc(ageLabel)})
+        </div>
+        <div style="color:var(--text-secondary);margin:0.25rem 0;">From: ${esc(inq.customer_name)} (${esc(inq.pillar)})${inq.customer_phone ? ` • ${esc(inq.customer_phone)}` : ''}${inq.customer_email ? ` • ${esc(inq.customer_email)}` : ''} ${inq.vehicle_vin ? `• VIN: ${esc(inq.vehicle_vin)}` : ''}</div>
         <p style="margin:0.3rem 0 0.5rem;">${esc(inq.message)}</p>
         ${inq.status === 'open'
           ? `<button type="button" class="btn btn-dark btn-sm" onclick="markInquiryReplied(${inq.id})">Mark Replied &amp; Resolved</button>`
           : `<span style="font-size:0.76rem;color:var(--status-ok-fg);">✓ Resolved</span>`
         }
       </div>
-    `).join('')
+    `;
+    }).join('')
     : '<p style="color:var(--text-muted);font-size:0.84rem;">No open customer inquiries.</p>';
 
   document.getElementById('staff-rma-list').innerHTML = returnClaims.length

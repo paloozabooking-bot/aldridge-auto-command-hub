@@ -41,12 +41,13 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_voice_call_logs_dept ON voice_call_logs(department);
 `);
 
-// Safe additive funnel state columns for finite, zero-loop call flows
+// Safe additive funnel state & CRM linking columns for finite, zero-loop call flows
 for (const [col, def] of [
   ['funnel_stage', "TEXT DEFAULT 'greeting'"],
   ['booking_code', "TEXT DEFAULT ''"],
   ['preferred_slot', "TEXT DEFAULT ''"],
-  ['symptom_or_request', "TEXT DEFAULT ''"]
+  ['symptom_or_request', "TEXT DEFAULT ''"],
+  ['customer_id', 'INTEGER']
 ]) {
   try {
     const cols = db.prepare('PRAGMA table_info(voice_call_logs)').all();
@@ -58,6 +59,21 @@ for (const [col, def] of [
 
 const GEMINI_VOICE_MODEL = 'gemini-2.5-flash';
 const DEFAULT_TTS_VOICE = 'Google.en-US-Chirp3-HD-Aoede';
+const SHOP_HAZMAT_FEE = 10.0;
+const SHOP_SUPPLIES_FEE = 10.0;
+const SHOP_SALES_TAX_RATE = 0.105; // 10.5% WA sales tax
+const WHOLESALE_PARTS_MARKUP_INTERNAL = 0.50; // Internal only — NEVER disclosed or quoted to callers
+const UHAUL_FALLBACK_PHONE = '1-800-GO-UHAUL (1-800-468-4285)';
+const ONE_RING_CARRIER_SECONDS = 5; // ~1 ring on standard US carrier cadence (5-6s)
+const MANDATORY_ESTIMATE_DISCLAIMER = 'All estimates are subject to physical inspection and verification.';
+const PARTS_LOOKUP_HIERARCHY = [
+  'In-Stock Verified OEM Inventory',
+  'AutoZone',
+  'Worldpac',
+  'Car-PartPro.com',
+  'PartsGeek',
+  'Amazon'
+];
 
 function resolveTtsVoice(settings) {
   const s = settings || {};
@@ -168,9 +184,14 @@ const ACTIVE_LOCKED_STAGES = new Set([
   'sales_ask_contact'
 ]);
 
+function isUhaulReservationHolderOrOnSite(q) {
+  return /\b(have a reservation|already have a|existing reservation|my u-?haul reservation|here for my u-?haul|on site|onsite|at the lot|in the parking lot|ready to check out|ready for pickup|here to pick up|picking up my (?:truck|u-?haul|trailer|van)|returning (?:my )?(?:truck|u-?haul|trailer|keys)|reservation number|confirmation number)\b/i.test(q);
+}
+
 function classifyDepartment(utterance, dtmfDigit = '', priorDept = 'general', stage = 'greeting') {
   const digit = String(dtmfDigit || '').trim();
-  if (digit === '0') return 'voicemail';
+  if (digit === '0') return 'live_agent';
+  if (digit === '9') return 'uhaul_priority';
   if (digit === '1') return 'repair';
   if (digit === '2') return 'parts';
   if (digit === '3') return 'uhaul';
@@ -178,8 +199,18 @@ function classifyDepartment(utterance, dtmfDigit = '', priorDept = 'general', st
   const q = String(utterance || '').toLowerCase().trim();
   if (!q) return priorDept || 'general';
 
-  // Instant escape hatch for callers who want to skip AI and leave a message
-  if (/\b(skip|no ai|hate ai|skip ai|voicemail|leave a message|just a message|human|real person|operator|representative|speak to chris|talk to chris|talk to someone|manager|owner|call me back)\b/i.test(q)) {
+  // Priority U-Haul Reservation Holder / On-Site Checkout -> Direct Live Agent (Chris) immediately!
+  if (isUhaulReservationHolderOrOnSite(q)) {
+    return 'uhaul_priority';
+  }
+
+  // Direct Live-Agent escape hatch on EVERY branch (never trap callers in voicemail-only/text-only dead ends)
+  if (/\b(live agent|live person|human|real person|operator|representative|speak to chris|talk to chris|talk to someone|speak to someone|transfer|manager|owner|skip ai|no ai|hate ai|skip)\b/i.test(q)) {
+    return 'live_agent';
+  }
+
+  // Explicit voicemail request
+  if (/\b(voicemail|leave a message|just a message|record a message)\b/i.test(q)) {
     return 'voicemail';
   }
 
@@ -513,20 +544,26 @@ IMMUTABLE VERIFIED GROUND TRUTH (NEVER VIOLATE OR INVENT):
 - Official Unified Hours: ${s.hours_weekday || 'Mon–Fri: 12:00 PM – 6:00 PM'} and ${s.hours_weekend || 'Sat–Sun: 2:00 PM – 5:00 PM (24hr U-Haul Return)'}
 - Public Shop Number ONLY (Repair, Parts & U-Haul — Text Preferred): ${s.phone || '(253) 245-4206'} (NOTE: U-Haul line (253) 948-3487 is forwarding/tracking only and routes here — NEVER tell callers to call 253-948-3487, and NEVER cite 253-981-1022 or 253-447-6770)
 - Website: ${baseUrl} (NEVER cite aabcas.com or Carsforsale)
-- Shop Labor Rate: $${Number(s.labor_rate_hourly || 174.99).toFixed(2)}/hour
+- Shop Labor Rate & Standard Repair Fees: $${Number(s.labor_rate_hourly || 174.99).toFixed(2)}/hour book time, plus $${SHOP_HAZMAT_FEE.toFixed(2)} hazmat fee, $${SHOP_SUPPLIES_FEE.toFixed(2)} shop supplies fee, and ${(SHOP_SALES_TAX_RATE * 100).toFixed(1)}% WA sales tax.
+- Mandatory Estimate Disclaimer: Every automated repair quote and appointment MUST state: "${MANDATORY_ESTIMATE_DISCLAIMER}"
 - Diagnostics & Inspections: Free Check Engine Light OBD-II Scan; $99.99 Multi-Point / Pre-Purchase Digital Vehicle Inspection (DVI). Fleet, Veteran & First Responder discounts available.
-- Used OEM Parts Policy: Every part is 1-of-1 photographed physical shelf stock from our 7 verified donor vehicles (${donorsText}). Sold Defect-Only returns (returns not accepted for buyer remorse or wrong fitment; UV security mark verified). Under 70 lbs ships parcel (+$10 handling, 3-day prep); 70+ lbs / glass / oversize is Local Pickup Only in University Place 98467. Optional certified shop bay installation available.
-- B2B Commercial / Wholesale Shops: Commercial repair shops, collision centers, and fleets qualify for B2B Shop Pro pricing (20% to 25% off wholesale) and up to 10% multi-item bulk package discounts subject to owner Chris Aldridge's approval. NEVER invent or quote unauthorized discounts or waive fees.
-- U-Haul #046117: Limited neighborhood stock — always direct caller to verify live availability online at ${baseUrl} or U-Haul.com (or text 253-245-4206). 24/7 Truck Share & 24-hour drop-off return available. NO hitch sales or hitch installation on-site.
+- Appointments & Quotes: Schedule calendar-linked repair appointments (NEVER use the phrase "book a bay"). Offer optional emailed or texted PDF quotes (email/web PDF quote links work immediately; outbound SMS is queued while A2P verification clears).
+- Parts Lookup Hierarchy: Check in-stock verified OEM shelf inventory FIRST (7 active donors: ${donorsText}), then source in order from: AutoZone, Worldpac, Car-PartPro.com, PartsGeek, Amazon. NEVER disclose our internal wholesale markup to customers.
+- Used OEM Parts Policy: Every shelf part is 1-of-1 photographed physical stock. Defect-only returns (UV security mark verified). Under 70 lbs ships parcel (+$10 handling, 3-day prep); 70+ lbs / glass / oversize is Local Pickup Only in University Place 98467.
+- B2B Commercial / Wholesale Shops: Commercial repair shops, collision centers, and fleets qualify for B2B Shop Pro pricing (20% to 25% off) and up to 10% multi-item bulk package discounts subject to owner Chris Aldridge's approval. NEVER invent or quote unauthorized discounts or waive fees.
+- U-Haul #046117: Limited neighborhood stock — verify live availability online at ${baseUrl} or U-Haul.com (or text 253-245-4206). 24/7 Truck Share & 24-hour drop-off return available. NO hitch sales or hitch installation on-site. If U-Haul booking fails or a truck cannot be confirmed, hand off to ${UHAUL_FALLBACK_PHONE}.
 - Estate RV Sales (separate from parts catalog): 2018 DRV Mobile Suites 40KSSB4 fifth-wheel RV at $59,990 firm (standalone ONLY — the 2014 Ford F-450 has been SOLD). Capture buyer name, phone, and timeline for Chris Aldridge.
 
 LIVE MATCHED SHELF INVENTORY FOR THIS CALLER:
 ${matchesText}
 
 CRITICAL RULES:
-- NEVER suggest or substitute a part from a different vehicle model or different component (for example, never offer a Dodge Dakota engine when someone asks for a Dodge Durango transmission). If LIVE MATCHED SHELF INVENTORY says "No exact shelf match", tell them honestly it's not on our used OEM shelf right now, but we can source it through our commercial wholesale network.
+- NEVER suggest or substitute a part from a different vehicle model or different component. If LIVE MATCHED SHELF INVENTORY says "No exact shelf match", tell them honestly it's not on our used OEM shelf right now, and offer to source it via AutoZone, Worldpac, Car-PartPro.com, PartsGeek, or Amazon.
+- NEVER use the phrase "book a bay" — always say "calendar-linked repair appointment" or "repair appointment".
+- NEVER disclose internal wholesale parts markup percentages to customers.
+- If a caller hesitates, stumbles, or gives unclear vehicle/part details, respond patiently with a gentle retry and explicit verbal confirmation — never drop or loop them.
 - Keep every reply warm, friendly, and brief (2–3 sentences).
-- Continually remind callers that for the fastest help they can text 253-245-4206, download our app at aldridgeautosupply.com, or press zero anytime to skip the AI and leave a message.`;
+- Remind callers they can text 253-245-4206, visit aldridgeautosupply.com, or press zero anytime to leave a message.`;
 }
 
 function extractPreferredSlot(text) {
@@ -633,55 +670,72 @@ function createVoiceAppointment({ callRow, appointmentType, serviceCategory, lin
     );
     db.prepare('UPDATE voice_call_logs SET booking_code = ?, updated_at = ? WHERE call_sid = ?')
       .run(code, now, callRow.call_sid);
+    try {
+      const { notifyOwnerNewApproval } = require('./staff-alerts');
+      const createdApt = db.prepare('SELECT * FROM appointments WHERE booking_code = ?').get(code);
+      if (createdApt) notifyOwnerNewApproval(createdApt, { source: 'ai_voice_receptionist' }).catch(() => {});
+    } catch (_) {}
     return code;
   } catch (_) {
     return code;
   }
 }
 
+function isHesitantOrUnclearUtterance(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return true;
+  const cleaned = raw.replace(/\b(um+|uh+|uhh+|hmm+|err+|like|well|so)\b/gi, '').replace(/[,.\s]+/g, ' ').trim();
+  if (cleaned.length < 2) return true;
+  if (/^(wait(\s+a\s+(sec|second|minute|moment))?|hold\s+on(\s+a\s+(sec|second|minute|moment))?|one\s+(sec|second|moment)|just\s+a\s+(sec|second|moment)|let\s+me\s+(check|think|look)|i'?m?\s*not\s+sure|not\s+sure|i\s+don'?t\s+know|idk|sorry|what|huh|repeat|say\s+that\s+again|can\s+you\s+repeat)[?.!]*$/i.test(cleaned)) {
+    return true;
+  }
+  return false;
+}
+
 function estimateRepairQuoteForVoice(utterance, vehLabel = '', laborRate = 174.99) {
   const q = String(utterance || '').toLowerCase();
   const rate = Number(laborRate || 174.99);
+  const feeTaxNote = `plus $${SHOP_HAZMAT_FEE.toFixed(0)} hazmat, $${SHOP_SUPPLIES_FEE.toFixed(0)} shop supplies, and ${(SHOP_SALES_TAX_RATE * 100).toFixed(1)}% sales tax. ${MANDATORY_ESTIMATE_DISCLAIMER}`;
 
   if (/\b(check engine|cel|obd|engine light|code scan|scan)\b/i.test(q) && !/\b(brake|alternator|starter|radiator|transmission|engine swap|strut|shock|oil)\b/i.test(q)) {
     return {
       serviceCategory: 'FREE Check Engine Light OBD2 Scan',
-      spokenQuote: `Our Check Engine Light OBD2 scan is completely free and takes about 20 to 30 minutes while you wait — and if deeper diagnostics or repair is needed, our rate is $${rate.toFixed(2)} an hour.`,
-      estTotalLabel: '$0.00 FREE CEL Scan'
+      spokenQuote: `Our Check Engine Light OBD2 scan is completely free and takes about 20 to 30 minutes while you wait — and if deeper diagnostics or repair is needed, our rate is $${rate.toFixed(2)} an hour, ${feeTaxNote}`,
+      estTotalLabel: '$0.00 FREE CEL Scan (+$10 hazmat / $10 supplies / 10.5% tax on repairs)'
     };
   }
   if (/\b(pre-?purchase|inspection|multi-?point|dvi|check out a car|buying a car)\b/i.test(q)) {
     return {
       serviceCategory: 'Digital Vehicle Inspection (DVI)',
-      spokenQuote: `Our bumper-to-bumper Digital Vehicle Inspection with photos sent to your phone is $99.99 and takes about an hour.`,
-      estTotalLabel: '$99.99 DVI Inspection'
+      spokenQuote: `Our bumper-to-bumper Digital Vehicle Inspection with photos is $99.99 plus applicable shop fees and ${(SHOP_SALES_TAX_RATE * 100).toFixed(1)}% tax, and takes about an hour. ${MANDATORY_ESTIMATE_DISCLAIMER}`,
+      estTotalLabel: '$99.99 DVI Inspection + Tax'
     };
   }
   if (/\b(brake|brakes|pad|pads|rotor|rotors|squeak|grinding)\b/i.test(q)) {
     return {
       serviceCategory: 'Brake Service Package',
-      spokenQuote: `Our Front or Rear Brake Service Package is $249 for labor — about 1.5 hours in the bay — plus parts.`,
-      estTotalLabel: '$249.00 Labor + Parts'
+      spokenQuote: `Our Front or Rear Brake Service Package is $249 for labor — about 1.5 hours book time — plus parts, ${feeTaxNote}`,
+      estTotalLabel: '$249.00 Labor + Parts + $10 Hazmat + $10 Supplies + 10.5% Tax'
     };
   }
   if (/\b(strut|struts|shock|shocks|suspension|clunk|bouncy)\b/i.test(q)) {
     return {
       serviceCategory: 'Suspension, Shocks & Struts Package',
-      spokenQuote: `Our Suspension and Struts package is $299 for labor — about 2 hours in the bay — plus parts.`,
-      estTotalLabel: '$299.00 Labor + Parts'
+      spokenQuote: `Our Suspension and Struts package is $299 for labor — about 2 hours book time — plus parts, ${feeTaxNote}`,
+      estTotalLabel: '$299.00 Labor + Parts + $10 Hazmat + $10 Supplies + 10.5% Tax'
     };
   }
   if (/\b(oil change|synthetic oil|fluid flush|coolant flush|tune.?up)\b/i.test(q)) {
     return {
       serviceCategory: 'Full Synthetic Oil & Fluid Wellness Package',
-      spokenQuote: `Our Full Synthetic Oil, Coolant, and Fluid Wellness Package is $189 and takes about an hour.`,
-      estTotalLabel: '$189.00 Package'
+      spokenQuote: `Our Full Synthetic Oil, Coolant, and Fluid Wellness Package is $189, ${feeTaxNote}`,
+      estTotalLabel: '$189.00 Package + $10 Hazmat + $10 Supplies + 10.5% Tax'
     };
   }
   if (/\b(storage|store my|rv storage|trailer storage|lot storage)\b/i.test(q)) {
     return {
       serviceCategory: 'Secure Lot Storage (98467)',
-      spokenQuote: `Our fenced University Place lot storage is $149 a month, month to month.`,
+      spokenQuote: `Our fenced University Place lot storage is $149 a month, month to month. ${MANDATORY_ESTIMATE_DISCLAIMER}`,
       estTotalLabel: '$149.00/mo Storage'
     };
   }
@@ -701,16 +755,16 @@ function estimateRepairQuoteForVoice(utterance, vehLabel = '', laborRate = 174.9
       const compName = parsed.component.key.replace(/_/g, ' ');
       return {
         serviceCategory: `${compName.toUpperCase()} Repair / Replacement`,
-        spokenQuote: `Estimated shop labor for a ${compName} job is around ${hrs} hours — about $${laborCost} at $${rate.toFixed(2)} an hour — plus parts, with a written estimate before we turn a wrench.`,
-        estTotalLabel: `Est. ${hrs} hrs ($${laborCost}) + Parts`
+        spokenQuote: `Estimated book-time labor for a ${compName} job is around ${hrs} hours — about $${laborCost} at $${rate.toFixed(2)} an hour — plus parts, ${feeTaxNote}`,
+        estTotalLabel: `Est. ${hrs} hrs ($${laborCost}) + Parts + $10 Hazmat + $10 Supplies + 10.5% Tax`
       };
     }
   }
 
   return {
     serviceCategory: 'Auto Repair / Diagnostics',
-    spokenQuote: `Our certified shop labor rate is $${rate.toFixed(2)} an hour, Check Engine Light scans are free, and bumper-to-bumper inspections are $99.99.`,
-    estTotalLabel: `$${rate.toFixed(2)}/hr Labor`
+    spokenQuote: `Our certified shop labor rate is $${rate.toFixed(2)} an hour book time, Check Engine Light scans are free, and inspections are $99.99, ${feeTaxNote}`,
+    estTotalLabel: `$${rate.toFixed(2)}/hr Labor + $10 Hazmat + $10 Supplies + 10.5% Tax`
   };
 }
 
@@ -727,20 +781,47 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
   const spokenName = extractSimpleName(utterance) || existingName;
   const wordCount = String(utterance || '').trim().split(/\s+/).filter(Boolean).length;
   const isDecline = /^\s*(no|nope|nah|no thanks|no thank you|not right now|maybe later|never\s*mind|cancel|i'm good|im good|that's all|thats all)\b/i.test(String(utterance || ''));
+  const isUnclear = isHesitantOrUnclearUtterance(utterance);
 
-  // 0. Instant Voicemail / Skip Escape Hatch
+  // 0A. PRIORITY U-HAUL RESERVATION HOLDER / ON-SITE CHECKOUT -> Direct Live Transfer to Chris!
+  if (dept === 'uhaul_priority') {
+    return {
+      nextStage: 'uhaul_priority_transfer',
+      spoken: `Got it — connecting you straight to Chris right now for priority U-Haul reservation and check-out service. Please hold one moment.`,
+      callerSms: `Aldridge Auto Supply — Priority U-Haul Dealer #046117 Check-Out / Reservation Support.\n5115 66th St W, Unit B, University Place, WA 98467 | Text (253) 245-4206 | 24/7 Dispatch: ${UHAUL_FALLBACK_PHONE}`,
+      actionNeeded: `PRIORITY LIVE TRANSFER — U-Haul Reservation Holder / On-Site Checkout: "${String(utterance || '').slice(0, 120)}"`,
+      shouldEnd: true,
+      transferToLiveAgent: true,
+      transferPriority: 'uhaul_reservation_holder'
+    };
+  }
+
+  // 0B. DIRECT LIVE-AGENT TRANSFER ON EVERY BRANCH (Zero Dead Ends!)
+  if (dept === 'live_agent') {
+    return {
+      nextStage: 'live_agent_transfer',
+      spoken: `No problem — connecting you straight to a live person with Chris at Aldridge Auto Supply right now. Please hold one moment.`,
+      callerSms: `Aldridge Auto Supply — Connected you to Chris at (253) 245-4206. You can also download our app anytime at ${baseUrl}.`,
+      actionNeeded: `LIVE AGENT TRANSFER requested (${String(utterance || 'Pressed 0').slice(0, 100)})`,
+      shouldEnd: true,
+      transferToLiveAgent: true,
+      transferPriority: 'standard_live_agent'
+    };
+  }
+
+  // 0C. Explicit Voicemail Request
   if (dept === 'voicemail') {
     return {
       nextStage: 'voicemail',
-      spoken: `No problem — leave your message after the tone and we'll get it right to Chris. For the fastest reply, text 253-245-4206 or use aldridgeautosupply.com.`,
-      callerSms: `Aldridge Auto Supply — Fastest way to reach us is texting (253) 245-4206 or using our app: ${baseUrl}\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM.`,
-      actionNeeded: 'Listen/read caller voicemail & text back from (253) 245-4206',
+      spoken: `No problem — leave your message after the tone and we'll transcribe it straight into our shop CRM for Chris. You can also text 253-245-4206 or download our app at aldridgeautosupply.com.`,
+      callerSms: `Aldridge Auto Supply — Fastest way to reach us is texting (253) 245-4206 or downloading our app: ${baseUrl}\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM.`,
+      actionNeeded: 'Listen/read caller voicemail & follow up from (253) 245-4206',
       shouldEnd: true,
       recordVoicemail: true
     };
   }
 
-  // 1. REPAIR SERVICE ADVISOR FUNNEL: Gather Vehicle/Issue -> Give Real Price Estimate -> Book ASAP & Hangup!
+  // 1. REPAIR SERVICE ADVISOR FUNNEL: End-to-End Quote w/ Fees+Tax+Disclaimer -> Calendar-Linked Repair Appointment + PDF Quote + App Download Text + Live-Agent Path!
   if (dept === 'repair') {
     const vehNow = existingVeh || extractVehicleSummary(utterance);
     const issueCombined = [existingReq, utterance].filter(Boolean).join(' ');
@@ -753,14 +834,27 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
     if (stage === 'repair_ask_slot' && isDecline) {
       return {
         nextStage: 'repair_declined',
-        spoken: `No problem at all! Whenever you're ready to book, just text 253-245-4206 or visit aldridgeautosupply.com. Thanks for calling Aldridge Auto Supply!`,
-        callerSms: `Aldridge Auto's 5.0★ Service & Repair (${quoteInfo.estTotalLabel})\nBook anytime: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
-        actionNeeded: `Repair quote given (${quoteInfo.estTotalLabel}) — caller declined booking for now`,
+        spoken: `No problem at all! ${MANDATORY_ESTIMATE_DISCLAIMER} Whenever you're ready to book a calendar-linked repair appointment or get an emailed PDF quote, download our app at aldridgeautosupply.com or call back and press zero for a live person. Thanks for calling Aldridge Auto Supply!`,
+        callerSms: `Aldridge Auto's 5.0★ Service & Repair (${quoteInfo.estTotalLabel})\n${MANDATORY_ESTIMATE_DISCLAIMER}\nDownload our app & book anytime: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
+        actionNeeded: `Repair quote given (${quoteInfo.estTotalLabel}) — caller declined appointment for now`,
         shouldEnd: true
       };
     }
 
-    // Stage 3 (FINALITY): Caller gave day/time OR answered our booking prompt -> BOOK REAL APPOINTMENT & HANG UP!
+    // Conversational retry & verbal confirmation when caller hesitates/stumbles on repair details or slot (never drop or loop)
+    if (isUnclear && turnNum < 4 && (stage === 'repair_ask_details' || stage === 'repair_ask_slot')) {
+      return {
+        nextStage: stage,
+        spoken: stage === 'repair_ask_slot'
+          ? `No rush at all — take your time. Just to confirm for ${vehNow || 'your vehicle'}, what day and time works best to book your calendar-linked repair appointment, or press zero anytime to speak with Chris live?`
+          : `No rush at all — take your time. Just tell me your vehicle year, make, model, and what repair or inspection you need, and I'll confirm it back — or press zero anytime to speak with a live person.`,
+        callerSms: '',
+        actionNeeded: 'Repair caller hesitated — gentle retry & verbal confirmation offered',
+        shouldEnd: false
+      };
+    }
+
+    // Stage 3 (FINALITY): Caller gave day/time OR answered our appointment prompt -> BOOK CALENDAR-LINKED REPAIR APPOINTMENT + APP DOWNLOAD TEXT!
     if (stage === 'repair_ask_slot' || (vehNow && slot.found)) {
       const nameGreet = spokenName ? `, ${spokenName}` : '';
       return {
@@ -770,46 +864,80 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
           serviceCategory: quoteInfo.serviceCategory,
           preferredDate: slot.preferred_date,
           preferredTime: slot.preferred_time,
-          notes: `${quoteInfo.estTotalLabel} | ${[vehNow, existingReq || utterance].filter(Boolean).join(' — ')}`
+          notes: `${quoteInfo.estTotalLabel} | ${MANDATORY_ESTIMATE_DISCLAIMER} | ${[vehNow, existingReq || utterance].filter(Boolean).join(' — ')}`
         },
-        spoken: `You're booked${nameGreet}! Your ${quoteInfo.serviceCategory} request is set for ${slot.display} — confirmation {{BOOKING_CODE}}. Chris will confirm your bay from 253-245-4206, and you can track everything at aldridgeautosupply.com. Thanks for calling Aldridge Auto Supply!`,
-        callerSms: `Aldridge Auto's 5.0★ Repair Appointment Request Logged ({{BOOKING_CODE}}):\nService: ${quoteInfo.serviceCategory} (${quoteInfo.estTotalLabel})\nRequested: ${slot.display}\nVehicle/Issue: ${[vehNow, existingReq || utterance].filter(Boolean).join(' — ')}\nAddress: 5115 66th St W, Unit B, University Place, WA 98467\nTrack or message us: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
-        actionNeeded: `BOOKED REPAIR APPT ({{BOOKING_CODE}}) [${quoteInfo.estTotalLabel}] for ${slot.display} — ${vehNow || 'Vehicle TBD'}`,
+        spoken: `You're booked${nameGreet}! Just to confirm, your calendar-linked repair appointment for ${vehNow || 'your vehicle'} (${quoteInfo.serviceCategory}) is logged for ${slot.display} — confirmation {{BOOKING_CODE}}. ${MANDATORY_ESTIMATE_DISCLAIMER} We can email or text your PDF quote, calendar invite, and app download link for aldridgeautosupply.com, and Chris will confirm from 253-245-4206. Thanks for calling Aldridge Auto Supply!`,
+        callerSms: `Aldridge Auto's 5.0★ Calendar-Linked Repair Appointment ({{BOOKING_CODE}}):\nService: ${quoteInfo.serviceCategory} (${quoteInfo.estTotalLabel})\nRequested: ${slot.display}\nVehicle/Issue: ${[vehNow, existingReq || utterance].filter(Boolean).join(' — ')}\nPDF Quote: ${baseUrl}/api/voice/quote/{{BOOKING_CODE}}\nAdd to Calendar: ${baseUrl}/api/voice/appointment/{{BOOKING_CODE}}.ics\nDownload Our App: ${baseUrl}\n${MANDATORY_ESTIMATE_DISCLAIMER}\nAddress: 5115 66th St W, Unit B, University Place, WA 98467 | Text (253) 245-4206`,
+        actionNeeded: `CALENDAR REPAIR APPT ({{BOOKING_CODE}}) [${quoteInfo.estTotalLabel}] for ${slot.display} — ${vehNow || 'Vehicle TBD'}`,
         shouldEnd: true
       };
     }
 
-    // Stage 2: Caller gave vehicle/issue -> Quote REAL specific price & prompt to book ASAP!
+    // Stage 2: Caller gave vehicle/issue -> Verbal confirmation + Quote REAL price w/ fees, tax & disclaimer + book calendar appointment + app download!
     if (stage === 'repair_ask_details' || vehNow || hasSymptom) {
       const issueLabel = vehNow || 'your vehicle';
       return {
         nextStage: 'repair_ask_slot',
-        spoken: `Got it for ${issueLabel}! ${quoteInfo.spokenQuote} Want to book a bay appointment right now? Just say your name and what day and time works best — we're open weekdays 12 to 6 and weekends 2 to 5.`,
-        callerSms: `Aldridge Auto's 5.0★ Service & Repair (${quoteInfo.estTotalLabel})\n5115 66th St W, Unit B, University Place, WA 98467\nBook Online: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
-        actionNeeded: `Repair quote given (${quoteInfo.estTotalLabel}) for ${issueLabel} — awaiting appointment slot`,
+        spoken: `Just to confirm, that's for ${issueLabel}. ${quoteInfo.spokenQuote} Would you like to book a calendar-linked repair appointment right now and get an emailed or texted PDF quote plus our app link? Just say your name and what day and time works best — we're open weekdays 12 to 6 and weekends 2 to 5, or press zero for a live person.`,
+        callerSms: `Aldridge Auto's 5.0★ Service & Repair (${quoteInfo.estTotalLabel})\n${MANDATORY_ESTIMATE_DISCLAIMER}\n5115 66th St W, Unit B, University Place, WA 98467\nDownload App & Book Online: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
+        actionNeeded: `Repair quote given (${quoteInfo.estTotalLabel}) for ${issueLabel} — awaiting calendar appointment slot`,
         shouldEnd: false
       };
     }
 
-    // Stage 1: Caller just said "Repair" -> Ask vehicle & what it needs so we can give an accurate price & book ASAP
+    // Stage 1: Caller just said "Repair" -> Ask vehicle & what it needs so we can confirm, quote & book
     return {
       nextStage: 'repair_ask_details',
-      spoken: `I can get you a repair quote and book a bay right now! What's your vehicle year, make, model, and what work or issue does it need? Or press zero anytime to leave a message.`,
-      callerSms: `Aldridge Auto's 5.0★ Service & Repair (5115 66th St W, Unit B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM\nRate: $${labor}/hr • Free Check Engine Scan • $99.99 Inspection\nBook Online: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
+      spoken: `I can get you an estimate and book a calendar-linked repair appointment right now! What's your vehicle year, make, model, and what repair or inspection does it need? Or press zero anytime to speak with Chris live.`,
+      callerSms: `Aldridge Auto's 5.0★ Service & Repair (5115 66th St W, Unit B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM\nRate: $${labor}/hr + $10 hazmat + $10 shop supplies + 10.5% tax • Free Check Engine Scan • $99.99 Inspection\n${MANDATORY_ESTIMATE_DISCLAIMER}\nDownload App & Book Online: ${baseUrl}/auto-repair-university-place-wa | Text (253) 245-4206`,
       actionNeeded: 'Repair quote started — collecting vehicle & symptoms',
       shouldEnd: false
     };
   }
 
-  // 2. U-HAUL BOOKING FUNNEL: Details -> Book Reservation Request & Hangup (ZERO PARTS CROSS-TALK, ZERO CALL LOOP)
+  // 2. U-HAUL FUNNEL: Priority Reservation Holder (Live Transfer) | Info-Only (No Blocking) | New Reservation + 1-800-GO-UHAUL Fallback!
   if (dept === 'uhaul') {
+    const uhaulBookingFailed = /\b(website\s+(?:down|broken|failed|error)|can'?t\s+book|won'?t\s+book|booking\s+failed|not\s+available|no\s+trucks|sold\s+out|error\s+booking|trouble\s+booking|cancel\s+reservation|existing\s+reservation\s+problem|roadside|breakdown)\b/i.test(String(utterance || ''));
+    if (uhaulBookingFailed) {
+      return {
+        nextStage: 'uhaul_fallback_1800',
+        spoken: `If online booking isn't going through or live availability is out on our local lot, you can press zero right now for Chris, or call U-Haul Central Reservations directly at 1-800-GO-UHAUL — 1-800-468-4285 — for immediate 24/7 dispatch. Would you like me to transfer you to Chris now?`,
+        callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117 Fallback:\nFor immediate U-Haul booking or dispatch assistance, call ${UHAUL_FALLBACK_PHONE} or check live inventory at ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}`,
+        actionNeeded: `U-Haul booking fallback triggered — offered live agent & ${UHAUL_FALLBACK_PHONE}`,
+        shouldEnd: false
+      };
+    }
+
     if (stage === 'uhaul_ask_details' && isDecline) {
       return {
         nextStage: 'uhaul_declined',
-        spoken: `No problem! Whenever you're ready for U-Haul Dealer 046117, check live trucks at aldridgeautosupply.com or text 253-245-4206. Have a great day!`,
-        callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117\nReserve live inventory anytime: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'} | Text (253) 245-4206`,
+        spoken: `No problem! Whenever you're ready for U-Haul Dealer 046117, check live trucks at aldridgeautosupply.com, text 253-245-4206, or call 1-800-GO-UHAUL anytime. Have a great day!`,
+        callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117\nReserve live inventory anytime: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'} | Fallback: ${UHAUL_FALLBACK_PHONE}`,
         actionNeeded: 'U-Haul inquiry — caller declined booking for now',
         shouldEnd: true
+      };
+    }
+
+    if (isUnclear && turnNum < 4 && stage === 'uhaul_ask_details') {
+      return {
+        nextStage: 'uhaul_ask_details',
+        spoken: `No rush at all — take your time. If you already have a reservation or are on site ready to check out, press 9 or zero and I'll connect you straight to Chris. Otherwise just tell me the truck or trailer size and pickup date you need.`,
+        callerSms: '',
+        actionNeeded: 'U-Haul caller hesitated — gentle retry & live-agent path offered',
+        shouldEnd: false
+      };
+    }
+
+    // U-Haul info-only callers (hours, drop-off, address, hitch policy, Truck Share) -> clear answers with NO blocking!
+    const isUhaulInfoOnly = /\b(hours|what time|when are you open|address|where are you|located|drop\s*off|after hours|24\s*hour|truck\s*share|hitch|do you install hitches)\b/i.test(String(utterance || ''))
+      && !/\b(10\s*foot|15\s*foot|20\s*foot|26\s*foot|reserve|book)\b/i.test(String(utterance || ''));
+    if (isUhaulInfoOnly) {
+      return {
+        nextStage: 'uhaul_ask_details',
+        spoken: `We're U-Haul Neighborhood Dealer 046117 at 5115 66th Street West, Unit B in University Place — open weekdays 12 to 6 and weekends 2 to 5, with 24-hour U-Haul drop-off and Truck Share available (note we don't sell or install hitches). If you already have a reservation or want a live person, press zero anytime, or tell me what truck size and date you need.`,
+        callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117 Info:\nAddress: 5115 66th St W, Unit B, University Place, WA 98467\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off & Truck Share)\nLive Inventory: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\n24/7 Dispatch Fallback: ${UHAUL_FALLBACK_PHONE} | Text (253) 245-4206`,
+        actionNeeded: 'U-Haul #046117 info answered (hours/drop-off/location) — no blocking',
+        shouldEnd: false
       };
     }
 
@@ -829,8 +957,8 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
           preferredTime: slot.preferred_time,
           notes: String(utterance || existingReq || 'U-Haul truck/trailer inquiry')
         },
-        spoken: `Got it${nameGreet}! Your U-Haul Dealer 046117 reservation request is logged for ${slot.display} — confirmation {{BOOKING_CODE}}. To lock in live lot keys right away, finish driver verification at aldridgeautosupply.com or U-Haul.com, or text 253-245-4206. Thanks for calling Aldridge Auto Supply!`,
-        callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117 ({{BOOKING_CODE}})\n5115 66th St W, Unit B, University Place, WA 98467\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off)\nLock in live lot stock: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\nOr use our app: ${baseUrl}/uhaul-university-place-wa | Text (253) 245-4206`,
+        spoken: `Got it${nameGreet}! Just to confirm, your U-Haul Dealer 046117 reservation request is logged for ${slot.display} — confirmation {{BOOKING_CODE}}. Finish driver verification at aldridgeautosupply.com or U-Haul.com, and if live booking has any trouble call 1-800-GO-UHAUL — or call back and press zero anytime for Chris. Thanks for calling Aldridge Auto Supply!`,
+        callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117 ({{BOOKING_CODE}})\n5115 66th St W, Unit B, University Place, WA 98467\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off)\nLock in live lot stock: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\nBooking issue fallback: ${UHAUL_FALLBACK_PHONE}\nDownload App: ${baseUrl}/uhaul-university-place-wa | Text (253) 245-4206`,
         actionNeeded: `U-HAUL #046117 RESERVATION ({{BOOKING_CODE}}) for ${slot.display} — ${String(utterance || '').slice(0, 120)}`,
         shouldEnd: true
       };
@@ -838,9 +966,9 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
 
     return {
       nextStage: 'uhaul_ask_details',
-      spoken: `I can get your U-Haul Dealer 046117 reservation started right now! We're open weekdays 12 to 6 and weekends 2 to 5 with 24-hour drop-off. Tell me your name, truck or trailer size, and pickup date — or press zero to leave a message.`,
-      callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117 (5115 66th St W, Unit B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off)\nReserve live inventory: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\nQuestions? Text (253) 245-4206`,
-      actionNeeded: 'U-Haul #046117 reservation started — awaiting truck size & date',
+      spoken: `Welcome to U-Haul Dealer 046117! If you already have a reservation or you're on site ready to check out, press 9 or zero and I'll connect you straight to Chris. For a new rental or info, tell me your truck size and pickup date, or call 1-800-GO-UHAUL for 24/7 dispatch.`,
+      callerSms: `Aldridge Auto Supply — U-Haul Dealer #046117 (5115 66th St W, Unit B, University Place, WA 98467)\nHours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM (24-Hr Drop-Off)\nReserve live inventory: ${s.uhaul_dealer_url || 'https://www.uhaul.com/Locations/Truck-Rentals-near-Tacoma-WA-98467/046117/'}\nFallback: ${UHAUL_FALLBACK_PHONE} | Questions? Text (253) 245-4206`,
+      actionNeeded: 'U-Haul #046117 inquiry started — offered priority live transfer or new reservation',
       shouldEnd: false
     };
   }
@@ -861,14 +989,14 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
     }
     return {
       nextStage: 'sales_ask_contact',
-      spoken: `${soldNote}Our 2018 DRV Mobile Suites 40KSSB4 fifth-wheel RV is available standalone at $59,990 firm. Tell me your name and best time for Chris to call or text you back — or press zero to leave a message.`,
+      spoken: `${soldNote}Our 2018 DRV Mobile Suites 40KSSB4 fifth-wheel RV is available standalone at $59,990 firm. Tell me your name and best time for Chris to reach you — or press zero right now to connect live to Chris.`,
       callerSms: `Aldridge Auto's Estate RV Inquiry — Chris will follow up from (253) 245-4206 regarding the standalone 2018 DRV Mobile Suites 40KSSB4 ($59,990 firm; 2014 Ford F-450 SOLD).`,
       actionNeeded: 'HIGH PRIORITY: Estate RV buyer (2018 DRV 40KSSB4 $59,990)',
       shouldEnd: false
     };
   }
 
-  // 4. PARTS COUNTER FUNNEL: Accurate Live Shelf + Book Install Labor -> Hold / Ship / Install Booking OR Wholesale Sourcing Quote -> Hangup!
+  // 4. PARTS COUNTER FUNNEL: Purchasable In-Stock w/ Fitment Data -> AutoZone -> Worldpac -> Car-PartPro.com -> PartsGeek -> Amazon + Live Agent!
   if (dept === 'parts' || dept === 'b2b') {
     const isB2b = dept === 'b2b';
     const activeMatch = matchedParts[0] || existingMatches[0] || null;
@@ -876,20 +1004,33 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
     if ((stage === 'parts_confirm_hold' || stage === 'parts_offer_sourcing') && isDecline) {
       return {
         nextStage: 'parts_declined',
-        spoken: `No problem at all! You can browse our live inventory anytime at aldridgeautosupply.com or text 253-245-4206. Thanks for calling Aldridge Auto Supply!`,
-        callerSms: `Aldridge Auto Supply — Browse live OEM parts anytime: ${baseUrl}/used-oem-auto-parts-tacoma-wa | Text (253) 245-4206`,
+        spoken: `No problem at all! You can browse and buy live parts anytime at aldridgeautosupply.com or text 253-245-4206. Thanks for calling Aldridge Auto Supply!`,
+        callerSms: `Aldridge Auto Supply — Browse & buy live OEM parts anytime: ${baseUrl}/used-oem-auto-parts-tacoma-wa | Text (253) 245-4206`,
         actionNeeded: 'Parts caller declined hold/sourcing for now',
         shouldEnd: true
       };
     }
 
-    // Stage 3A (FINALITY — Shelf Part Hold / Ship / Bay Install Confirmed!)
+    // Conversational retry & verbal confirmation when caller hesitates/stumbles on vehicle/part
+    if (isUnclear && turnNum < 4 && (stage === 'parts_ask_item' || stage === 'parts_confirm_hold' || stage === 'parts_offer_sourcing')) {
+      return {
+        nextStage: stage,
+        spoken: stage === 'parts_ask_item'
+          ? `No rush at all — take your time. Tell me your vehicle year, make, model, or VIN and the part you need so I can check fitment and stock, or press zero anytime for a live person.`
+          : `No problem — take your time. Say your name and whether you want pickup, shipping, installation, fitment help, or press zero to connect live to Chris.`,
+        callerSms: '',
+        actionNeeded: 'Parts caller hesitated — gentle retry & live-agent path offered',
+        shouldEnd: false
+      };
+    }
+
+    // Stage 3A (FINALITY — Shelf Part Purchase / Hold / Ship / Calendar Install Confirmed!)
     if (stage === 'parts_confirm_hold' && activeMatch) {
-      const isInstall = /\b(install|installation|put it in|bay|mechanic)\b/i.test(String(utterance || ''));
+      const isInstall = /\b(install|installation|put it in|mechanic|appointment)\b/i.test(String(utterance || ''));
       const isShip = !isInstall && /\b(ship|shipping|deliver|mail|send link|checkout|online|buy)\b/i.test(String(utterance || ''));
       const modeText = isInstall
-        ? `certified bay installation appointment (${slot.display})`
-        : (isShip ? 'online order link' : 'counter pickup hold in University Place');
+        ? `calendar-linked installation appointment (${slot.display})`
+        : (isShip ? 'online purchase link' : 'counter pickup hold in University Place');
       const priceShown = isB2b ? activeMatch.b2b_price_usd : activeMatch.price_usd;
       const nameGreet = spokenName ? `, ${spokenName}` : '';
       return {
@@ -897,21 +1038,21 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
         bookAppointment: {
           appointmentType: isInstall ? 'repair' : 'parts_pickup',
           serviceCategory: isInstall
-            ? 'OEM Part + Certified Bay Installation'
-            : (isB2b ? 'B2B Wholesale Part Hold' : (isShip ? 'OEM Part Online Sale Lead' : 'OEM Part Counter Pickup Hold')),
+            ? 'OEM Part + Calendar-Linked Shop Installation'
+            : (isB2b ? 'B2B Wholesale Part Hold' : (isShip ? 'OEM Part Online Purchase' : 'OEM Part Counter Pickup Hold')),
           linkedSku: activeMatch.sku,
           preferredDate: slot.preferred_date,
           preferredTime: slot.preferred_time,
-          notes: `${activeMatch.title} (${activeMatch.sku}) — $${priceShown.toFixed(2)} | ${modeText}`
+          notes: `${activeMatch.title} (${activeMatch.sku}) — $${priceShown.toFixed(2)} | Fitment: ${activeMatch.fitment || 'Verified Donor'} | ${modeText}${isInstall ? ` | ${MANDATORY_ESTIMATE_DISCLAIMER}` : ''}`
         },
-        spoken: `Awesome${nameGreet}! I logged your ${modeText} for ${activeMatch.title} at $${priceShown.toFixed(2)} — confirmation {{BOOKING_CODE}}. You can also buy it right now at aldridgeautosupply.com or text 253-245-4206. Thanks for calling Aldridge Auto Supply!`,
-        callerSms: `Aldridge Auto Supply — Part Hold Logged ({{BOOKING_CODE}}):\n${activeMatch.title} (${activeMatch.sku}) — $${priceShown.toFixed(2)}\nOption: ${modeText}\nBuy Online Now: ${activeMatch.url}\nPickup/Shop: 5115 66th St W, Bldg B, University Place, WA 98467 | Text (253) 245-4206`,
+        spoken: `Awesome${nameGreet}! Just to confirm, I logged your ${modeText} for ${activeMatch.title} at $${priceShown.toFixed(2)} — confirmation {{BOOKING_CODE}}.${isInstall ? ` ${MANDATORY_ESTIMATE_DISCLAIMER}` : ''} You can purchase it directly right now at aldridgeautosupply.com or text your VIN to 253-245-4206 for a final fitment check. Thanks for calling Aldridge Auto Supply!`,
+        callerSms: `Aldridge Auto Supply — Part Ready ({{BOOKING_CODE}}):\n${activeMatch.title} (${activeMatch.sku}) — $${priceShown.toFixed(2)}\nFitment: ${activeMatch.fitment || 'Verified Donor'}${activeMatch.oem_part_number ? ` | OEM MPN: ${activeMatch.oem_part_number}` : ''}\nOption: ${modeText}\nBuy Online Now: ${activeMatch.checkout_url}\nPart Specs & Fitment: ${activeMatch.url}\nPDF Quote: ${baseUrl}/api/voice/quote/{{BOOKING_CODE}}\n${isInstall ? `${MANDATORY_ESTIMATE_DISCLAIMER}\n` : ''}Pickup/Shop: 5115 66th St W, Unit B, University Place, WA 98467 | Text (253) 245-4206`,
         actionNeeded: `PART SALE/HOLD ({{BOOKING_CODE}}): ${activeMatch.sku} ($${priceShown.toFixed(2)}) — ${modeText}`,
         shouldEnd: true
       };
     }
 
-    // Stage 3B (FINALITY — Wholesale Sourcing Request Confirmed!)
+    // Stage 3B (FINALITY — Ordered Multi-Supplier Sourcing Request Confirmed!)
     if (stage === 'parts_offer_sourcing') {
       const reqItem = existingReq || utterance || 'OEM part';
       const nameGreet = spokenName ? `, ${spokenName}` : '';
@@ -920,44 +1061,45 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
         logSourcing: { requestedItem: reqItem },
         bookAppointment: {
           appointmentType: 'parts_pickup',
-          serviceCategory: 'Commercial Wholesale Part Sourcing Quote',
+          serviceCategory: 'Multi-Supplier Part Sourcing Quote',
           preferredDate: slot.preferred_date,
           preferredTime: slot.preferred_time,
-          notes: `Wholesale sourcing needed: ${reqItem} | Caller reply: ${utterance}`
+          notes: `Sourcing hierarchy (${PARTS_LOOKUP_HIERARCHY.slice(1).join(' -> ')}): ${reqItem} | Caller reply: ${utterance}`
         },
-        spoken: `Got it${nameGreet}! Your commercial wholesale sourcing quote for ${reqItem} is logged — confirmation {{BOOKING_CODE}}. For the fastest quote, text your 17-digit VIN to 253-245-4206 or check aldridgeautosupply.com. Have a great day!`,
-        callerSms: `Aldridge Auto Supply — Wholesale Part Sourcing Logged ({{BOOKING_CODE}}):\nRequest: ${reqItem}\nFastest quote: Text your 17-digit VIN to (253) 245-4206 or visit ${baseUrl}/used-oem-auto-parts-tacoma-wa`,
-        actionNeeded: `WHOLESALE SOURCING ({{BOOKING_CODE}}): ${reqItem}`,
+        spoken: `Got it${nameGreet}! Just to confirm, your wholesale sourcing quote request for ${reqItem} is logged — confirmation {{BOOKING_CODE}}. We check AutoZone, Worldpac, Car-PartPro, PartsGeek, and Amazon in order with VIN fitment verification and can email or text your PDF quote. Text your 17-digit VIN to 253-245-4206 or check aldridgeautosupply.com. Have a great day!`,
+        callerSms: `Aldridge Auto Supply — Part Sourcing Quote Logged ({{BOOKING_CODE}}):\nRequest: ${reqItem}\nSupplier Check Order: AutoZone -> Worldpac -> Car-PartPro.com -> PartsGeek -> Amazon\nPDF Quote Link: ${baseUrl}/api/voice/quote/{{BOOKING_CODE}}\nFastest VIN fitment check: Text your 17-digit VIN to (253) 245-4206`,
+        actionNeeded: `PART SOURCING ({{BOOKING_CODE}}) [AutoZone/Worldpac/Car-PartPro/PartsGeek/Amazon]: ${reqItem}`,
         shouldEnd: true
       };
     }
 
-    // Stage 2A: Exact Shelf Match Found -> Quote Part Price + Bay Install Labor + Ask Pickup / Ship / Install to close!
+    // Stage 2A: Exact Shelf Match Found -> Purchasable Price + Fitment Data + Install Labor + Live Agent Path!
     if (matchedParts.length > 0) {
       const top = matchedParts[0];
+      const fitmentSpoken = top.fitment ? ` Verified fitment for ${top.fitment}${top.oem_part_number ? `, OEM number ${top.oem_part_number}` : ''}.` : '';
       const book = computeItemSpecificBookLabor({ title: top.title, sku: top.sku }, Number(labor));
       const installAddon = book && Number(book.hours || 0) > 0
-        ? ` We can also install it in our shop for about $${Number(book.labor_cost || (book.hours * Number(labor))).toFixed(2)} labor (${Number(book.hours).toFixed(1).replace(/\.0$/, '')} hrs).`
+        ? ` We can also book a calendar-linked installation appointment for about $${Number(book.labor_cost || (book.hours * Number(labor))).toFixed(2)} labor (${Number(book.hours).toFixed(1).replace(/\.0$/, '')} hrs) plus $10 hazmat, $10 shop supplies, and 10.5% tax — ${MANDATORY_ESTIMATE_DISCLAIMER}`
         : '';
       if (isB2b) {
         return {
           nextStage: 'parts_confirm_hold',
-          spoken: `Good news — we have ${top.title} on our shelf! Retail is $${top.price_usd.toFixed(2)}, and B2B Shop Pro is $${top.b2b_price_usd.toFixed(2)} (${top.b2b_discount_pct}% off). Say your shop name and 'pickup' or 'ship' to lock it in — or press zero to leave a message.`,
-          callerSms: `Aldridge Auto's B2B Wholesale Desk (98467):\nMatched: ${top.title} (SKU ${top.sku}) — Retail $${top.price_usd.toFixed(2)} | Shop Pro $${top.b2b_price_usd.toFixed(2)}\nPart Link: ${top.url}\nCommercial B2B Portal: ${baseUrl}/b2b-wholesale-auto-parts | Text (253) 245-4206`,
+          spoken: `Good news — we have ${top.title} in stock on our shelf!${fitmentSpoken} Retail is $${top.price_usd.toFixed(2)}, and B2B Shop Pro is $${top.b2b_price_usd.toFixed(2)} (${top.b2b_discount_pct}% off). Say your shop name and 'pickup' or 'ship' to buy or hold it, text 253-245-4206, or press zero for Chris live.`,
+          callerSms: `Aldridge Auto's B2B Wholesale Desk (98467):\nMatched: ${top.title} (SKU ${top.sku}) — Retail $${top.price_usd.toFixed(2)} | Shop Pro $${top.b2b_price_usd.toFixed(2)}\nFitment: ${top.fitment || 'Verified Donor'}${top.oem_part_number ? ` | MPN: ${top.oem_part_number}` : ''}\nBuy / Part Link: ${top.url}\nCommercial B2B Portal: ${baseUrl}/b2b-wholesale-auto-parts | Text (253) 245-4206`,
           actionNeeded: `B2B Shop match for ${top.sku} — awaiting pickup/ship confirmation`,
           shouldEnd: false
         };
       }
       return {
         nextStage: 'parts_confirm_hold',
-        spoken: `Good news — we have ${top.title} on our shelf right now for $${top.price_usd.toFixed(2)}!${installAddon} Say your name and 'pickup', 'ship', or 'install' to lock it in — or text 253-245-4206 or press zero to leave a message.`,
-        callerSms: `Aldridge Auto Supply — Verified OEM Part In Stock:\n${top.title} (${top.sku}) — $${top.price_usd.toFixed(2)}\n${top.shipping_mode}\nView & Order: ${top.url}\nQuestions? Text (253) 245-4206`,
+        spoken: `Good news — we have ${top.title} in stock and ready to purchase for $${top.price_usd.toFixed(2)}!${fitmentSpoken}${installAddon} Say your name and 'pickup', 'ship', or 'install' — or text your VIN to 253-245-4206 for fitment help, or press zero anytime for a live person.`,
+        callerSms: `Aldridge Auto Supply — Verified OEM Part In Stock & Purchasable:\n${top.title} (${top.sku}) — $${top.price_usd.toFixed(2)}\nFitment: ${top.fitment || 'Verified Donor'}${top.oem_part_number ? ` | OEM MPN: ${top.oem_part_number}` : ''}\n${top.shipping_mode}\nBuy Online Now: ${top.checkout_url}\nFull Specs & Fitment: ${top.url}\nNeed VIN fitment help? Text (253) 245-4206`,
         actionNeeded: `Matched OEM part ${top.sku} ($${top.price_usd.toFixed(2)}) — awaiting pickup/ship/install confirmation`,
         shouldEnd: false
       };
     }
 
-    // Stage 2B: Specific vehicle/part NOT on our 7-donor shelf -> Honest answer + Estimated Install Labor + Wholesale Sourcing Quote!
+    // Stage 2B: Not in stock -> Ordered Lookup Hierarchy (AutoZone, Worldpac, Car-PartPro.com, PartsGeek, Amazon) + Fitment Help + Live Agent!
     const parsedReq = parseRequestedPartQuery(utterance);
     const askedSpecific = Boolean(parsedReq.make || parsedReq.model || parsedReq.component || parsedReq.vin);
     if (askedSpecific || stage === 'parts_ask_item') {
@@ -972,46 +1114,48 @@ function buildDeterministicReply(dept, utterance, matchedParts, settings, baseUr
         }, Number(labor));
         if (book && Number(book.hours || 0) > 0) {
           const hrs = Number(book.hours).toFixed(1).replace(/\.0$/, '');
-          laborNote = ` If you want us to install a sourced unit, estimated bay labor is around ${hrs} hours ($${Number(book.labor_cost || (book.hours * Number(labor))).toFixed(2)}).`;
+          laborNote = ` If you want us to install it, estimated book labor is around ${hrs} hours ($${Number(book.labor_cost || (book.hours * Number(labor))).toFixed(2)}) plus $10 hazmat, $10 shop supplies, and 10.5% tax — ${MANDATORY_ESTIMATE_DISCLAIMER}`;
         }
       }
       return {
         nextStage: 'parts_offer_sourcing',
-        spoken: `We don't have a ${requestedLabel || 'match for that part'} on our used shelf right now, but we can source one through our wholesale network!${laborNote} Say your name and 'yes' to log a sourcing quote — or text your VIN to 253-245-4206, check aldridgeautosupply.com, or press zero to leave a message.`,
-        callerSms: `Aldridge Auto Supply — Wholesale Part Sourcing (${requestedLabel || 'OEM Part'}):\nBrowse live shelf or request sourcing in our app: ${baseUrl}/used-oem-auto-parts-tacoma-wa\nFastest quote: Text your 17-digit VIN & part needed to (253) 245-4206`,
-        actionNeeded: `Wholesale sourcing offered for: ${requestedLabel}`,
+        spoken: `Just to confirm, you're looking for ${requestedLabel || 'that part'}. We don't have it in stock on our used shelf right now, so we can source it through our wholesale network — AutoZone, Worldpac, Car-PartPro, PartsGeek, and Amazon — with VIN fitment verification!${laborNote} Say your name and 'yes' for a sourcing quote and emailed PDF quote, check aldridgeautosupply.com, or press zero anytime for a live person.`,
+        callerSms: `Aldridge Auto Supply — Multi-Supplier Part Sourcing & Fitment Check (${requestedLabel || 'OEM Part'}):\nLookup Order: In-Stock -> AutoZone -> Worldpac -> Car-PartPro.com -> PartsGeek -> Amazon\nBrowse & Buy Online: ${baseUrl}/used-oem-auto-parts-tacoma-wa\nFastest VIN fitment check: Text your 17-digit VIN & part needed to (253) 245-4206`,
+        actionNeeded: `Part sourcing offered (AutoZone/Worldpac/Car-PartPro/PartsGeek/Amazon) for: ${requestedLabel}`,
         shouldEnd: false
       };
     }
 
-    // Stage 1: Caller just said "Parts" or "Wholesale" -> Ask what car & part they need
+    // Stage 1: Caller just said "Parts" or "Wholesale" -> Ask what car & part they need + fitment help + live agent
     return {
       nextStage: 'parts_ask_item',
       spoken: isB2b
-        ? `Welcome to our B2B wholesale desk — local shops save 20 to 25 percent with B2B Shop Pro! What year, make, model, and part do you need? Or press zero to leave a message.`
-        : `I can check our live shelf and installation pricing right now! What year, make, model, and part are you looking for? You can also text your VIN to 253-245-4206 or press zero to leave a message.`,
+        ? `Welcome to our B2B wholesale desk — local shops save 20 to 25 percent with B2B Shop Pro! What year, make, model, and part do you need, or press zero anytime for Chris live?`
+        : `I can check our purchasable in-stock shelf, verify fitment data, and source across our supplier network if needed! What year, make, model, or VIN and part are you looking for? Or press zero anytime for a live person.`,
       callerSms: isB2b
         ? `Aldridge Auto's B2B Wholesale Auto Parts (Tacoma / University Place 98467):\n20%–25% B2B Shop Pro pricing • VIN-verified OEM parts • Priority counter pickup\nApply / Browse: ${baseUrl}/b2b-wholesale-auto-parts | Text (253) 245-4206`
-        : `Aldridge Auto Supply — Live OEM Parts Store (5115 66th St W, Bldg B, University Place 98467):\nSearch by VIN, Plate, or Year/Make/Model: ${baseUrl}/used-oem-auto-parts-tacoma-wa | Text (253) 245-4206`,
+        : `Aldridge Auto Supply — Live Purchasable OEM Parts Store (5115 66th St W, Unit B, University Place 98467):\nSearch by VIN, Plate, or Year/Make/Model: ${baseUrl}/used-oem-auto-parts-tacoma-wa | Text (253) 245-4206`,
       actionNeeded: 'Parts inquiry started — awaiting vehicle & part',
       shouldEnd: false
     };
   }
 
-  // Hard Anti-Loop Cap: Never let a general/unclear call spin past 3 turns
+  // Hard Anti-Loop Cap: Never trap callers in a loop — offer live agent transfer cleanly!
   if (turnNum >= 3) {
     return {
-      nextStage: 'completed_fallback',
-      spoken: `I've logged your call for Chris at Aldridge Auto Supply! For the fastest response, text us at 253-245-4206 or visit aldridgeautosupply.com. Thanks for calling!`,
-      callerSms: `Aldridge Auto Supply — Text (253) 245-4206 or visit ${baseUrl} anytime. Hours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM.`,
-      actionNeeded: 'Unclear general call capped after 3 turns — review transcript',
-      shouldEnd: true
+      nextStage: 'live_agent_transfer',
+      spoken: `Let me connect you straight to Chris at Aldridge Auto Supply so you get taken care of right away. Please hold one moment.`,
+      callerSms: `Aldridge Auto Supply — Connecting you to Chris at (253) 245-4206. Download our app anytime: ${baseUrl}. Hours: Mon–Fri 12–6 PM • Sat–Sun 2–5 PM.`,
+      actionNeeded: 'Unclear general call escalated to live agent transfer after 3 turns',
+      shouldEnd: true,
+      transferToLiveAgent: true,
+      transferPriority: 'escalated_unclear'
     };
   }
 
   return {
     nextStage: 'greeting',
-    spoken: `Just tell me if you need Repair, Parts, or U-Haul — or press zero anytime to skip and leave a message.`,
+    spoken: `No rush at all — just tell me if you need Repair, Parts, or U-Haul, say 'reservation' if you already have a U-Haul reservation, or press zero anytime for a live person.`,
     callerSms: '',
     actionNeeded: 'General inquiry — awaiting department selection',
     shouldEnd: false
@@ -1085,6 +1229,8 @@ async function generateGroundedVoiceTurn({ utterance, dtmfDigit, callerPhone, pr
     action_needed: deterministic.actionNeeded,
     should_end: Boolean(deterministic.shouldEnd),
     record_voicemail: Boolean(deterministic.recordVoicemail),
+    transfer_to_live_agent: Boolean(deterministic.transferToLiveAgent),
+    transfer_priority: deterministic.transferPriority || '',
     ai_used: aiUsed,
     extracted_vin: extractVinFromText(utterance),
     extracted_vehicle: extractVehicleSummary(utterance),
@@ -1154,6 +1300,8 @@ function ensureVoiceInquiryTicket(callRow) {
     b2b: 'parts',
     repair: 'repair',
     uhaul: 'uhaul',
+    uhaul_priority: 'uhaul',
+    live_agent: 'general',
     sales: 'general',
     voicemail: 'general',
     general: 'general'
@@ -1174,12 +1322,14 @@ function ensureVoiceInquiryTicket(callRow) {
     callRow.recording_url ? `Voicemail Recording: ${callRow.recording_url}` : ''
   ].filter(Boolean).join('\n');
 
+  let linkedCustomerId = callRow.customer_id || null;
   try {
-    upsertCustomer({
+    const cust = upsertCustomer({
       name: callerName,
       phone: callRow.caller_phone || '',
       notes: `Inbound AI Voice Lead (${callRow.department}) — ${ticket}`
     });
+    if (cust && cust.id) linkedCustomerId = cust.id;
   } catch (_) {}
 
   try {
@@ -1199,8 +1349,13 @@ function ensureVoiceInquiryTicket(callRow) {
       callRow.vin || '',
       now
     );
-    db.prepare('UPDATE voice_call_logs SET inquiry_ticket = ?, updated_at = ? WHERE call_sid = ?')
-      .run(ticket, now, callRow.call_sid);
+    db.prepare('UPDATE voice_call_logs SET inquiry_ticket = ?, customer_id = COALESCE(?, customer_id), updated_at = ? WHERE call_sid = ?')
+      .run(ticket, linkedCustomerId, now, callRow.call_sid);
+    try {
+      const { notifyOwnerNewInquiry } = require('./staff-alerts');
+      const createdInq = db.prepare('SELECT * FROM inquiries WHERE ticket_number = ?').get(ticket);
+      if (createdInq) notifyOwnerNewInquiry(createdInq, { source: 'ai_voice_receptionist' }).catch(() => {});
+    } catch (_) {}
     return ticket;
   } catch (_) {
     return '';
@@ -1224,14 +1379,45 @@ function getOrCreateCallRow(callSid, callerPhone = '', source = 'twilio') {
 const VOICE_SPEECH_HINTS = 'Repair, Auto Repair, Service, Mechanic, Parts, Auto Parts, Used Parts, OEM Parts, U-Haul, U Haul, Truck, Trailer, Wholesale, B2B, Skip, Voicemail, Message, Zero';
 
 function buildGatherOpenTag(turnUrl) {
-  return `<Gather input="dtmf speech" action="${xmlEscape(turnUrl)}" method="POST" timeout="5" speechTimeout="1" speechModel="phone_call" enhanced="true" bargeIn="true" numDigits="1" language="en-US" hints="${xmlEscape(VOICE_SPEECH_HINTS)}">`;
+  return `<Gather input="dtmf speech" action="${xmlEscape(turnUrl)}" method="POST" timeout="7" speechTimeout="2" speechModel="phone_call" enhanced="true" bargeIn="true" numDigits="1" language="en-US" hints="${xmlEscape(VOICE_SPEECH_HINTS)}">`;
+}
+
+// Anti-loop warm-transfer tracker (prevents Twilio -> Chris Cell -> T-Mobile CCF -> Twilio loops!)
+const activeWarmTransfers = new Map();
+const WARM_TRANSFER_TTL_MS = 35 * 1000;
+
+function registerWarmTransfer(callSid, priority = 'standard_live_agent') {
+  const now = Date.now();
+  for (const [k, ts] of activeWarmTransfers.entries()) {
+    if (now - ts.at > WARM_TRANSFER_TTL_MS) activeWarmTransfers.delete(k);
+  }
+  activeWarmTransfers.set(String(callSid || `TX-${now}`), { at: now, priority });
+}
+
+function isForwardingLoopDetected(formParams, settings) {
+  const s = settings || getSettings();
+  const twilioNorm = normalizeE164Phone(s.twilio_phone_number || process.env.TWILIO_PHONE_NUMBER || '+12533229206');
+  const cellNorm = normalizeE164Phone(s.voice_forward_number || s.phone || '+12532454206');
+  const fromNorm = normalizeE164Phone(formParams.From || '');
+  const fwdNorm = normalizeE164Phone(formParams.ForwardedFrom || '');
+  const now = Date.now();
+  let hasActiveTransfer = false;
+  for (const [k, info] of activeWarmTransfers.entries()) {
+    if (now - info.at <= WARM_TRANSFER_TTL_MS) hasActiveTransfer = true;
+    else activeWarmTransfers.delete(k);
+  }
+  // Loop Case 1: Twilio calling itself via CCF
+  if (twilioNorm && fromNorm && fromNorm === twilioNorm) return true;
+  // Loop Case 2: Chris's cell forwarded back into Twilio while our warm transfer <Dial> is in flight
+  if (hasActiveTransfer && cellNorm && fwdNorm && fwdNorm === cellNorm) return true;
+  return false;
 }
 
 function buildIncomingTwiml(baseUrl, settings) {
   const turnUrl = `${baseUrl}/api/voice/twilio/turn`;
   const vmUrl = `${baseUrl}/api/voice/twilio/voicemail`;
   const voice = xmlEscape(resolveTtsVoice(settings));
-  const greeting = `Hi, thank you for calling Aldridge Auto Supply! Texting 253-245-4206 or using our app at aldridgeautosupply.com is fastest, or press zero anytime to skip and leave a message. What are you looking for — Repair, Parts, or U-Haul?`;
+  const greeting = `Hi, thank you for calling Aldridge Auto Supply! If you already have a U-Haul reservation or are on site ready to check out, say 'reservation' or press 9 for Chris right away. Otherwise tell me if you need Repair, Parts, or U-Haul — or press zero anytime for a live person.`;
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
@@ -1239,17 +1425,35 @@ function buildIncomingTwiml(baseUrl, settings) {
     <Say voice="${voice}">${xmlEscape(greeting)}</Say>
   </Gather>
   ${buildGatherOpenTag(turnUrl)}
-    <Say voice="${voice}">Sorry, I missed that — say Repair, Parts, or U-Haul, or press zero to leave a message.</Say>
+    <Say voice="${voice}">No rush at all — say Repair, Parts, or U-Haul, say 'reservation' if you're picking up a U-Haul, or press zero for a live person.</Say>
   </Gather>
-  <Say voice="${voice}">No problem — leave your message after the tone and we'll get it straight to Chris.</Say>
+  <Say voice="${voice}">No problem — leave your name, number, and what you need after the tone and we'll transcribe it straight into our shop CRM for Chris right away.</Say>
   <Record action="${xmlEscape(vmUrl)}" method="POST" maxLength="90" playBeep="true" transcribe="true" />
 </Response>`;
 }
 
-function buildTurnTwiml(turnResult, baseUrl, settings) {
+function buildTurnTwiml(turnResult, baseUrl, settings, callSid = '') {
   const turnUrl = `${baseUrl}/api/voice/twilio/turn`;
   const vmUrl = `${baseUrl}/api/voice/twilio/voicemail`;
   const voice = xmlEscape(resolveTtsVoice(settings));
+  const s = settings || getSettings();
+
+  if (turnResult.transfer_to_live_agent) {
+    const forwardTarget = normalizeE164Phone(s.voice_forward_number || s.phone || '+12532454206') || '+12532454206';
+    const callerId = normalizeE164Phone(s.twilio_phone_number || process.env.TWILIO_PHONE_NUMBER || '+12533229206') || '+12533229206';
+    const priority = encodeURIComponent(turnResult.transfer_priority || 'standard_live_agent');
+    const whisperUrl = `${baseUrl}/api/voice/twilio/whisper?priority=${priority}`;
+    const fallbackUrl = `${baseUrl}/api/voice/twilio/transfer-fallback?priority=${priority}`;
+    registerWarmTransfer(callSid, turnResult.transfer_priority || 'standard_live_agent');
+    // 15s ring timeout + whisper screen (<Number url=...>) prevents T-Mobile carrier voicemail & Bixby from hijacking the call!
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Say voice="${voice}">${xmlEscape(turnResult.spoken)}</Say>
+  <Dial timeout="15" callerId="${xmlEscape(callerId)}" action="${xmlEscape(fallbackUrl)}" method="POST">
+    <Number url="${xmlEscape(whisperUrl)}" method="POST">${xmlEscape(forwardTarget)}</Number>
+  </Dial>
+</Response>`;
+  }
 
   if (turnResult.record_voicemail) {
     return `<?xml version="1.0" encoding="UTF-8"?>
@@ -1272,8 +1476,58 @@ function buildTurnTwiml(turnResult, baseUrl, settings) {
   ${buildGatherOpenTag(turnUrl)}
     <Say voice="${voice}">${xmlEscape(turnResult.spoken)}</Say>
   </Gather>
-  <Say voice="${voice}">Thanks for calling Aldridge Auto Supply! Text 253-245-4206 anytime. Have a great day!</Say>
+  ${buildGatherOpenTag(turnUrl)}
+    <Say voice="${voice}">Still here — no rush at all. Just tell me how I can help, or press zero to connect live to Chris.</Say>
+  </Gather>
+  <Say voice="${voice}">No problem — leave a quick message after the tone and we'll get it straight to Chris in our CRM.</Say>
+  <Record action="${xmlEscape(vmUrl)}" method="POST" maxLength="90" playBeep="true" transcribe="true" />
+</Response>`;
+}
+
+function handleTwilioWhisper(queryParams = {}, formParams = {}, baseUrl = '') {
+  const settings = getSettings();
+  const voice = xmlEscape(resolveTtsVoice(settings));
+  const priority = String(queryParams.priority || 'standard_live_agent');
+  const digits = String(formParams.Digits || '').trim();
+  // Chris pressed 1 -> bridge immediately!
+  if (digits === '1') {
+    return `<?xml version="1.0" encoding="UTF-8"?><Response></Response>`;
+  }
+  const whisperText = priority === 'uhaul_reservation_holder'
+    ? 'Priority U-Haul reservation caller on the line for Aldridge Auto. Press 1 to accept and connect now.'
+    : 'Live caller from Aldridge Auto AI Receptionist on the line. Press 1 to accept and connect now.';
+  const whisperAction = `${baseUrl}/api/voice/twilio/whisper?priority=${encodeURIComponent(priority)}`;
+  // If T-Mobile voicemail or Samsung Bixby answers, it will NOT press 1 -> <Hangup/> drops ONLY this dialed leg so caller returns to Smart Capture!
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Gather numDigits="1" timeout="8" action="${xmlEscape(whisperAction)}" method="POST">
+    <Say voice="${voice}">${xmlEscape(whisperText)}</Say>
+  </Gather>
   <Hangup />
+</Response>`;
+}
+
+function handleTwilioTransferFallback(queryParams = {}, formParams = {}, baseUrl = '') {
+  const settings = getSettings();
+  const voice = xmlEscape(resolveTtsVoice(settings));
+  const dialStatus = String(formParams.DialCallStatus || '').toLowerCase();
+  const callSid = formParams.CallSid || '';
+  if (callSid) activeWarmTransfers.delete(callSid);
+
+  if (dialStatus === 'completed') {
+    return `<?xml version="1.0" encoding="UTF-8"?><Response><Hangup /></Response>`;
+  }
+
+  const priority = String(queryParams.priority || 'standard_live_agent');
+  const vmUrl = `${baseUrl}/api/voice/twilio/voicemail`;
+  const msg = priority === 'uhaul_reservation_holder'
+    ? `Chris is assisting another customer right now, so I've flagged this as a priority U-Haul check-out alert. Leave your name, reservation number, and if you're on site after the tone so Chris gets an instant alert — or call 1-800-GO-UHAUL for immediate 24/7 dispatch.`
+    : `Chris is tied up in the shop right now. Leave your name, vehicle or part details, and best callback number after the tone — we'll transcribe it straight into our CRM, fire an immediate priority alert to Chris, and send you a booking and quote link.`;
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Say voice="${voice}">${xmlEscape(msg)}</Say>
+  <Record action="${xmlEscape(vmUrl)}" method="POST" maxLength="90" playBeep="true" transcribe="true" />
 </Response>`;
 }
 
@@ -1281,6 +1535,10 @@ async function handleTwilioIncoming(formParams, baseUrl) {
   const settings = getSettings();
   const callSid = formParams.CallSid || `TW-${Date.now()}`;
   const from = formParams.From || '';
+  if (isForwardingLoopDetected(formParams, settings)) {
+    logSync('inbound', 'voice_receptionist', 'loop_rejected', callSid, 'success', `Anti-loop guard rejected echoed CCF leg (From=${from}, ForwardedFrom=${formParams.ForwardedFrom || ''})`);
+    return `<?xml version="1.0" encoding="UTF-8"?><Response><Reject reason="busy" /></Response>`;
+  }
   getOrCreateCallRow(callSid, from, 'twilio');
   logSync('inbound', 'voice_receptionist', 'incoming_call', callSid, 'success', `Inbound Twilio call from ${formatUsPhoneDisplay(from)}`);
   return buildIncomingTwiml(baseUrl, settings);
@@ -1456,7 +1714,7 @@ async function handleTwilioTurn(formParams, baseUrl, opts = {}) {
 
   const savedRow = db.prepare('SELECT * FROM voice_call_logs WHERE call_sid = ?').get(callSid);
   const ticket = ensureVoiceInquiryTicket(savedRow);
-  const twiml = buildTurnTwiml(turn, baseUrl, settings);
+  const twiml = buildTurnTwiml(turn, baseUrl, settings, callSid);
 
   return {
     twiml,
@@ -1572,6 +1830,80 @@ async function simulateVoiceCall({ call_sid, caller_phone, caller_name, utteranc
   };
 }
 
+function renderVoiceQuotePdfHtml(bookingCode, baseUrl = 'https://aldridgeautosupply.com') {
+  const code = String(bookingCode || '').trim().toUpperCase();
+  const appt = db.prepare('SELECT * FROM appointments WHERE UPPER(booking_code) = ?').get(code);
+  const call = db.prepare('SELECT * FROM voice_call_logs WHERE UPPER(booking_code) = ?').get(code);
+  if (!appt && !call) return null;
+  const s = getSettings();
+  const rate = Number(s.labor_rate_hourly || 174.99).toFixed(2);
+  const customerName = appt?.customer_name || call?.caller_name || 'Valued Customer';
+  const serviceCat = appt?.service_category || call?.department || 'Auto Repair / Parts Quote';
+  const veh = appt?.vehicle_ymm || call?.vehicle_info || 'Vehicle TBD';
+  const slot = appt ? `${appt.preferred_date || ''} at ${appt.preferred_time || ''}`.trim() : (call?.preferred_slot || 'TBD');
+  const notes = appt?.customer_notes || call?.summary || '';
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Quote ${xmlEscape(code)} — Aldridge Auto's Service &amp; Repair</title>
+<style>
+  body{font-family:Arial,sans-serif;max-width:760px;margin:24px auto;padding:24px;color:#0f172a;line-height:1.5}
+  .hdr{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #0f172a;padding-bottom:14px;margin-bottom:18px}
+  .box{background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:14px;margin-bottom:16px}
+  .warn{background:#fef3c7;border-left:4px solid #d97706;padding:10px 14px;font-weight:700;margin:14px 0}
+  @media print{.no-print{display:none}}
+</style></head><body>
+  <div class="hdr">
+    <div><h1 style="margin:0;font-size:22px;">Aldridge Auto's Service &amp; Repair</h1>
+    <div>5115 66th St W, Unit B, University Place, WA 98467 • (253) 245-4206</div>
+    <div>Mon–Fri 12:00 PM – 6:00 PM • Sat–Sun 2:00 PM – 5:00 PM • aldridgeautosupply.com</div></div>
+    <div style="text-align:right"><strong>Quote / Confirmation</strong><div style="font-size:20px;font-family:monospace;">${xmlEscape(code)}</div></div>
+  </div>
+  <div class="box">
+    <div><strong>Customer:</strong> ${xmlEscape(customerName)}</div>
+    <div><strong>Vehicle:</strong> ${xmlEscape(veh)}</div>
+    <div><strong>Service / Request:</strong> ${xmlEscape(serviceCat)}</div>
+    <div><strong>Calendar-Linked Appointment Slot:</strong> ${xmlEscape(slot)}</div>
+    <div><strong>Notes:</strong> ${xmlEscape(notes)}</div>
+  </div>
+  <div class="box">
+    <h3 style="margin-top:0;">Standard Shop Rates &amp; Applicable Fees</h3>
+    <ul style="margin:0;padding-left:18px;">
+      <li>Certified Shop Book-Time Labor: <strong>$${rate}/hr</strong></li>
+      <li>Multi-Point / Pre-Purchase Inspection (DVI): <strong>$99.99</strong> (Free Check Engine Light OBD-II Scan)</li>
+      <li>Standard Repair Fees: <strong>$${SHOP_HAZMAT_FEE.toFixed(2)} Hazmat Fee</strong> + <strong>$${SHOP_SUPPLIES_FEE.toFixed(2)} Shop Supplies Fee</strong></li>
+      <li>Washington State Sales Tax: <strong>${(SHOP_SALES_TAX_RATE * 100).toFixed(1)}%</strong></li>
+    </ul>
+  </div>
+  <div class="warn">${xmlEscape(MANDATORY_ESTIMATE_DISCLAIMER)}</div>
+  <div class="no-print" style="margin-top:16px;display:flex;gap:10px;">
+    <button onclick="window.print()" style="padding:10px 16px;background:#2563eb;color:#fff;border:0;border-radius:6px;font-weight:700;cursor:pointer;">Save / Print PDF Quote</button>
+    <a href="${xmlEscape(baseUrl)}/api/voice/appointment/${encodeURIComponent(code)}.ics" style="padding:10px 16px;background:#0f172a;color:#fff;text-decoration:none;border-radius:6px;font-weight:700;">Add Calendar-Linked Appointment (.ics)</a>
+  </div>
+</body></html>`;
+}
+
+function buildVoiceAppointmentIcs(bookingCode) {
+  const code = String(bookingCode || '').trim().toUpperCase();
+  const appt = db.prepare('SELECT * FROM appointments WHERE UPPER(booking_code) = ?').get(code);
+  if (!appt) return null;
+  const datePart = String(appt.preferred_date || new Date().toISOString().slice(0, 10)).replace(/-/g, '');
+  const summary = `Aldridge Auto's Repair Appointment (${code}) — ${appt.service_category || 'Service'}`;
+  const desc = `${appt.vehicle_ymm || ''} | ${appt.customer_notes || ''} | ${MANDATORY_ESTIMATE_DISCLAIMER}`.replace(/\r?\n/g, ' ');
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Aldridge Auto Supply//Voice Receptionist//EN',
+    'BEGIN:VEVENT',
+    `UID:${code}@aldridgeautosupply.com`,
+    `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').split('.')[0]}Z`,
+    `DTSTART;VALUE=DATE:${datePart}`,
+    `SUMMARY:${summary}`,
+    `DESCRIPTION:${desc}`,
+    'LOCATION:5115 66th St W, Unit B, University Place, WA 98467',
+    'END:VEVENT',
+    'END:VCALENDAR'
+  ].join('\r\n');
+}
+
 function getGalaxyForwardingConfig(settings, baseUrl) {
   const s = settings || getSettings();
   const twilioRaw = String(s.twilio_phone_number || process.env.TWILIO_PHONE_NUMBER || '').trim();
@@ -1589,6 +1921,7 @@ function getGalaxyForwardingConfig(settings, baseUrl) {
     gemini_voice_ai_configured: Boolean(String(s.gemini_api_key || process.env.GEMINI_API_KEY || '').trim()),
     gemini_model: GEMINI_VOICE_MODEL,
     owner_sms_target: s.voice_forward_number || s.phone || '(253) 245-4206',
+    one_ring_cadence_seconds: ONE_RING_CARRIER_SECONDS,
     webhooks: {
       voice_incoming_url: `${baseUrl}/api/voice/twilio/incoming`,
       voice_status_callback_url: `${baseUrl}/api/voice/twilio/status`,
@@ -1596,10 +1929,24 @@ function getGalaxyForwardingConfig(settings, baseUrl) {
       voicemail_url: `${baseUrl}/api/voice/twilio/voicemail`
     },
     galaxy_s25_ultra_mmi_codes: {
+      forward_when_unanswered_1_ring: `*61*${dialTarget}**${ONE_RING_CARRIER_SECONDS}#`,
       forward_when_unanswered: `*61*${dialTarget}#`,
       forward_when_busy_or_declined: `*67*${dialTarget}#`,
       forward_when_unreachable: `*62*${dialTarget}#`,
       disable_all_conditional_forwarding: '##004#'
+    },
+    voice_tree_spec: {
+      labor_rate_hourly: Number(s.labor_rate_hourly || 174.99),
+      inspection_price: 99.99,
+      hazmat_fee: SHOP_HAZMAT_FEE,
+      shop_supplies_fee: SHOP_SUPPLIES_FEE,
+      sales_tax_rate: SHOP_SALES_TAX_RATE,
+      wholesale_parts_markup_undisclosed: true,
+      calendar_linked_appointments: true,
+      pdf_quotes_endpoint: `${baseUrl}/api/voice/quote/{BOOKING_CODE}`,
+      parts_lookup_hierarchy: PARTS_LOOKUP_HIERARCHY,
+      uhaul_fallback_phone: UHAUL_FALLBACK_PHONE,
+      mandatory_estimate_disclaimer: MANDATORY_ESTIMATE_DISCLAIMER
     },
     estate_sales_listings: ESTATE_SALES_LISTINGS
   };
@@ -1628,7 +1975,86 @@ function getVoiceStats() {
   };
 }
 
+/**
+ * Unified Command Hub CRM Customer Timeline:
+ * Pulls ONE customer record uniting voice calls, transcripts/voicemails, SMS previews,
+ * PDF quotes, calendar-linked appointments, CRM inquiries, and Shopify/direct parts orders.
+ */
+function getUnifiedCustomerCrmTimeline(idOrPhone, baseUrl = 'https://aldridgeautosupply.com') {
+  const raw = String(idOrPhone || '').trim();
+  if (!raw) return null;
+  let customer = null;
+  if (/^\d+$/.test(raw) && raw.length < 7) {
+    customer = db.prepare('SELECT * FROM crm_customers WHERE id = ?').get(Number(raw));
+  }
+  const normDigits = raw.replace(/\D/g, '').slice(-10);
+  if (!customer && normDigits.length >= 7) {
+    const allCust = db.prepare('SELECT * FROM crm_customers ORDER BY id DESC LIMIT 1000').all();
+    customer = allCust.find((c) => String(c.phone || '').replace(/\D/g, '').slice(-10) === normDigits) || null;
+  }
+  const phoneDigits = customer
+    ? String(customer.phone || '').replace(/\D/g, '').slice(-10)
+    : normDigits;
+
+  const matchPhone = (p) => phoneDigits && String(p || '').replace(/\D/g, '').slice(-10) === phoneDigits;
+
+  const calls = db.prepare('SELECT * FROM voice_call_logs ORDER BY id DESC LIMIT 200').all()
+    .filter((r) => (customer && r.customer_id === customer.id) || matchPhone(r.caller_phone))
+    .map((r) => {
+      let transcript = [];
+      let matched_skus = [];
+      try { transcript = JSON.parse(r.transcript_json || '[]'); } catch (_) {}
+      try { matched_skus = JSON.parse(r.matched_skus_json || '[]'); } catch (_) {}
+      return {
+        ...r,
+        transcript,
+        matched_skus,
+        pdf_quote_url: r.booking_code ? `${baseUrl}/api/voice/quote/${encodeURIComponent(r.booking_code)}` : '',
+        calendar_ics_url: r.booking_code ? `${baseUrl}/api/voice/appointment/${encodeURIComponent(r.booking_code)}.ics` : ''
+      };
+    });
+
+  const appointments = db.prepare('SELECT * FROM appointments ORDER BY id DESC LIMIT 200').all()
+    .filter((a) => (customer && a.customer_id === customer.id) || matchPhone(a.customer_phone))
+    .map((a) => ({
+      ...a,
+      pdf_quote_url: a.booking_code ? `${baseUrl}/api/voice/quote/${encodeURIComponent(a.booking_code)}` : '',
+      calendar_ics_url: a.booking_code ? `${baseUrl}/api/voice/appointment/${encodeURIComponent(a.booking_code)}.ics` : ''
+    }));
+
+  const inquiries = db.prepare('SELECT * FROM inquiries ORDER BY id DESC LIMIT 200').all()
+    .filter((q) => matchPhone(q.customer_phone) || (customer && customer.email && q.customer_email === customer.email));
+
+  let orders = [];
+  try {
+    orders = db.prepare('SELECT * FROM orders ORDER BY id DESC LIMIT 200').all()
+      .filter((o) => (customer && o.customer_id === customer.id) || matchPhone(o.customer_phone) || (customer && customer.email && o.customer_email === customer.email));
+  } catch (_) {}
+
+  return {
+    customer,
+    counts: {
+      voice_calls: calls.length,
+      appointments: appointments.length,
+      inquiries: inquiries.length,
+      orders: orders.length
+    },
+    voice_calls: calls,
+    appointments,
+    inquiries,
+    orders
+  };
+}
+
 module.exports = {
+  SHOP_HAZMAT_FEE,
+  SHOP_SUPPLIES_FEE,
+  SHOP_SALES_TAX_RATE,
+  WHOLESALE_PARTS_MARKUP_INTERNAL,
+  ONE_RING_CARRIER_SECONDS,
+  MANDATORY_ESTIMATE_DISCLAIMER,
+  PARTS_LOOKUP_HIERARCHY,
+  UHAUL_FALLBACK_PHONE,
   parseFormUrlEncoded,
   verifyTwilioSignature,
   classifyDepartment,
@@ -1637,10 +2063,16 @@ module.exports = {
   generateGroundedVoiceTurn,
   handleTwilioIncoming,
   handleTwilioTurn,
+  handleTwilioWhisper,
+  handleTwilioTransferFallback,
   handleTwilioVoicemail,
   handleTwilioStatusCallback,
+  isForwardingLoopDetected,
   simulateVoiceCall,
   sendTwilioSms,
+  renderVoiceQuotePdfHtml,
+  buildVoiceAppointmentIcs,
+  getUnifiedCustomerCrmTimeline,
   getGalaxyForwardingConfig,
   listVoiceCalls,
   getVoiceStats

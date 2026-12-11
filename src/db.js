@@ -823,6 +823,7 @@ const DEFAULT_SETTINGS = {
   voice_forward_number: '(253) 245-4206',
   voice_ai_enabled: true,
   google_calendar_email: '',
+  owner_alert_email: 'paloozasaleslistings@gmail.com',
   sms_webhook_url: '',
   email_webhook_url: '',
   social_links: {

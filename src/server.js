@@ -90,6 +90,8 @@ const {
   runTop200DeploymentJob
 } = require('./top200-strategy');
 const {
+  RULESET_VERSION,
+  UNIVERSAL_RULES_SPEC,
   getPlatformRegistry,
   updatePlatformRegistryEntry,
   listGlobalRules,
@@ -98,6 +100,13 @@ const {
   deleteGlobalRule,
   applyGlobalRulesToItem,
   getIntakePolicyInstructionsBlock,
+  evaluateUniversalRules,
+  evaluateIntakeGate,
+  runCatalogSweep,
+  getLatestSweepRuns,
+  applyBatchFixTicket,
+  buildReviewExportSnapshot,
+  batchReviewDecision,
   getReviewWorkspaceQueue,
   saveManualItemReview,
   hardcodeFixIntoPipeline,
@@ -111,6 +120,20 @@ const {
   generateUniversalCanonicalCsv,
   generateReviewAuditCsv
 } = require('./review-workspace');
+const {
+  buildSafeShortTitle,
+  syncDescriptionWeightDimsFromFields
+} = require('./universal-fix-ruleset');
+const {
+  enrichAppointmentRecord,
+  enrichInquiryRecord,
+  notifyOwnerNewApproval,
+  notifyOwnerNewInquiry,
+  acknowledgeAlertsForRecord,
+  acknowledgeAlertById,
+  acknowledgeAllAlerts,
+  getBriefingInboxSummary
+} = require('./staff-alerts');
 const { ensureStockPhotoDisclosure } = require('./stock-reference-photo');
 const {
   SHOP_LABOR_RATE_STANDARD,
@@ -223,10 +246,15 @@ const {
   parseFormUrlEncoded,
   handleTwilioIncoming,
   handleTwilioTurn,
+  handleTwilioWhisper,
+  handleTwilioTransferFallback,
   handleTwilioVoicemail,
   handleTwilioStatusCallback,
   simulateVoiceCall,
   sendTwilioSms,
+  renderVoiceQuotePdfHtml,
+  buildVoiceAppointmentIcs,
+  getUnifiedCustomerCrmTimeline,
   getGalaxyForwardingConfig,
   listVoiceCalls,
   getVoiceStats
@@ -622,11 +650,68 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (method === 'POST' && pathname === '/api/voice/twilio/whisper') {
+      const raw = await readRawBody(req);
+      const form = raw.trim().startsWith('{') ? JSON.parse(raw) : parseFormUrlEncoded(raw);
+      const canonicalBase = resolvePublicAppBaseUrl(getSettings()) || baseUrl;
+      const twiml = handleTwilioWhisper({ priority: urlObj.searchParams.get('priority') || 'standard_live_agent' }, form, canonicalBase);
+      res.writeHead(200, { 'Content-Type': 'text/xml; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(twiml);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/voice/twilio/transfer-fallback') {
+      const raw = await readRawBody(req);
+      const form = raw.trim().startsWith('{') ? JSON.parse(raw) : parseFormUrlEncoded(raw);
+      const canonicalBase = resolvePublicAppBaseUrl(getSettings()) || baseUrl;
+      const twiml = handleTwilioTransferFallback({ priority: urlObj.searchParams.get('priority') || 'standard_live_agent' }, form, canonicalBase);
+      res.writeHead(200, { 'Content-Type': 'text/xml; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(twiml);
+      return;
+    }
+
     if (method === 'POST' && pathname === '/api/voice/twilio/status') {
       const raw = await readRawBody(req);
       const form = raw.trim().startsWith('{') ? JSON.parse(raw) : parseFormUrlEncoded(raw);
       const out = await handleTwilioStatusCallback(form);
       sendJson(res, 200, out);
+      return;
+    }
+
+    const voiceQuoteMatch = pathname.match(/^\/api\/voice\/quote\/([A-Za-z0-9_-]+)$/);
+    if (method === 'GET' && voiceQuoteMatch) {
+      const canonicalBase = resolvePublicAppBaseUrl(getSettings()) || baseUrl;
+      const html = renderVoiceQuotePdfHtml(decodeURIComponent(voiceQuoteMatch[1]), canonicalBase);
+      if (!html) {
+        sendJson(res, 404, { ok: false, error: 'Quote confirmation code not found.' });
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(html);
+      return;
+    }
+
+    const voiceIcsMatch = pathname.match(/^\/api\/voice\/appointment\/([A-Za-z0-9_-]+)\.ics$/);
+    if (method === 'GET' && voiceIcsMatch) {
+      const ics = buildVoiceAppointmentIcs(decodeURIComponent(voiceIcsMatch[1]));
+      if (!ics) {
+        sendJson(res, 404, { ok: false, error: 'Appointment confirmation code not found.' });
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        'Content-Disposition': `attachment; filename="aldridge-auto-${voiceIcsMatch[1]}.ics"`,
+        'Cache-Control': 'no-store'
+      });
+      res.end(ics);
+      return;
+    }
+
+    const crmTimelineMatch = pathname.match(/^\/api\/crm\/customer\/([^/]+)\/timeline$/);
+    if (method === 'GET' && crmTimelineMatch) {
+      const canonicalBase = resolvePublicAppBaseUrl(getSettings()) || baseUrl;
+      const timeline = getUnifiedCustomerCrmTimeline(decodeURIComponent(crmTimelineMatch[1]), canonicalBase);
+      sendJson(res, 200, { ok: true, ...(timeline || { customer: null, counts: {}, voice_calls: [], appointments: [], inquiries: [], orders: [] }) });
       return;
     }
 
@@ -886,8 +971,9 @@ const server = http.createServer(async (req, res) => {
         .all()
         .filter((d) => isAllowedActiveDonorVehicle(d).allowed);
       const specials = db.prepare('SELECT * FROM specials WHERE active = 1 ORDER BY id DESC').all();
+      const nowMs = Date.now();
       const appointments = db.prepare('SELECT * FROM appointments ORDER BY id DESC LIMIT 100').all().map((a) => ({
-        ...a,
+        ...enrichAppointmentRecord(a, nowMs),
         gcal_url: buildGoogleCalendarUrl(a, settings),
         ics_url: `/api/appointments/${encodeURIComponent(a.booking_code)}/calendar.ics`
       }));
@@ -904,7 +990,9 @@ const server = http.createServer(async (req, res) => {
         tags: JSON.parse(c.tags_json || '[]'),
         vehicles: JSON.parse(c.vehicles_json || '[]')
       }));
-      const inquiries = db.prepare('SELECT * FROM inquiries ORDER BY id DESC LIMIT 100').all();
+      const inquiries = db.prepare('SELECT * FROM inquiries ORDER BY id DESC LIMIT 100').all()
+        .map((inq) => enrichInquiryRecord(inq, nowMs));
+      const staffInboxAlerts = getBriefingInboxSummary(nowMs);
       const returnClaims = db.prepare('SELECT * FROM return_claims ORDER BY id DESC LIMIT 100').all();
       const syncLogs = db.prepare('SELECT * FROM sync_logs ORDER BY id DESC LIMIT 60').all();
       const policies = generateAllPolicies(settings);
@@ -926,6 +1014,7 @@ const server = http.createServer(async (req, res) => {
         workOrders,
         customers,
         inquiries,
+        staffInboxAlerts,
         returnClaims,
         syncLogs,
         policies,
@@ -1114,7 +1203,24 @@ const server = http.createServer(async (req, res) => {
         shopify_target: cfg.shopify_domain || 'aldridgesales.myshopify.com',
         ebay_target: `${cfg.ebay_seller_id || 'AABCAS'} (ebay.com US)`,
         shop_labor_rate_hourly: Number(cfg.shop_labor_rate || 174.99),
-        sw_version: 'v35.2',
+        sw_version: 'v36.0',
+        universal_ruleset_version: RULESET_VERSION,
+        inbox_alert_summary: (() => {
+          const s = getBriefingInboxSummary();
+          return {
+            owner_alert_email: s.owner_alert_email,
+            email_transport_configured: s.email_transport_configured,
+            email_transport_provider: s.email_transport_provider,
+            stale_threshold_days: s.stale_threshold_days,
+            unread_alerts_count: s.unread_alerts_count,
+            pending_approvals_count: s.pending_approvals_count,
+            open_inquiries_count: s.open_inquiries_count,
+            stale_approvals_count: s.stale_approvals_count,
+            stale_inquiries_count: s.stale_inquiries_count,
+            total_stale_count: s.total_stale_count,
+            briefing_endpoint: '/api/briefing/inbox'
+          };
+        })(),
         ai_voice_receptionist_enabled: true,
         twilio_voice_configured: Boolean(cfg.twilio_account_sid && cfg.twilio_auth_token && cfg.twilio_phone_number),
         geo_ai_discovery_endpoints: ['/llms.txt', '/llms-full.txt', '/agents.md'],
@@ -1153,6 +1259,24 @@ const server = http.createServer(async (req, res) => {
         sold_order_and_srs_filter: true,
         requires_google_drive: false
       });
+      return;
+    }
+
+    // Staff Portal Inbox Alerts & Go-fer Daily Briefing Endpoint (Timestamps + >7-Day Stale SLA Flags)
+    if (method === 'GET' && (pathname === '/api/staff/alerts' || pathname === '/api/briefing/inbox')) {
+      sendJson(res, 200, { ok: true, ...getBriefingInboxSummary() });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/staff/alerts/ack-all') {
+      const r = acknowledgeAllAlerts();
+      sendJson(res, 200, { ok: true, ...r });
+      return;
+    }
+    const staffAlertAckMatch = pathname.match(/^\/api\/staff\/alerts\/(\d+)\/ack$/);
+    if (method === 'POST' && staffAlertAckMatch) {
+      const updated = acknowledgeAlertById(Number(staffAlertAckMatch[1]));
+      if (!updated) return sendJson(res, 404, { error: 'Alert not found' });
+      sendJson(res, 200, { ok: true, alert: updated });
       return;
     }
 
@@ -1570,21 +1694,111 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    /* ==================== v33.1 ITEM-BY-ITEM MANUAL REVIEW, GLOBAL CHANGE RULES, HARD-CODE FIX & 20-50 VALIDATION GATE ==================== */
+    /* ==================== v33.1 / v36.0 ITEM-BY-ITEM MANUAL REVIEW, UNIVERSAL 22-RULE ENGINE, BATCH ACTIONS & NIGHTLY SWEEP ==================== */
     if (method === 'GET' && pathname === '/api/review-workspace/queue') {
       const data = getReviewWorkspaceQueue({
         review_status: urlObj.searchParams.get('review_status') || 'all',
         tier: urlObj.searchParams.get('tier') || 'all',
         shipping_class: urlObj.searchParams.get('shipping_class') || 'all',
+        rule: urlObj.searchParams.get('rule') || 'all',
+        ruleset_state: urlObj.searchParams.get('ruleset_state') || 'all',
         vehicle: urlObj.searchParams.get('vehicle') || 'all',
         sort: urlObj.searchParams.get('sort') || 'price_desc',
         search: urlObj.searchParams.get('search') || ''
-      });
+      }, { uploadsDir: UPLOADS_DIR });
       sendJson(res, 200, {
         ok: true,
         ...data,
         intake_directives: getIntakePolicyInstructionsBlock()
       });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/review-workspace/ruleset') {
+      sendJson(res, 200, {
+        ok: true,
+        ruleset_version: RULESET_VERSION,
+        total_rules: UNIVERSAL_RULES_SPEC.length,
+        rules: UNIVERSAL_RULES_SPEC
+      });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/review-workspace/batch-decision') {
+      try {
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const result = await batchReviewDecision(body, {
+          actor: body.actor || 'Chris Aldridge',
+          pushSingleItemFn: pushSingleItemToShopify,
+          uploadsDir: UPLOADS_DIR,
+          baseUrl
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, err.statusCode || 400, { ok: false, error: err.message || 'Batch review decision failed.' });
+      }
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/review-workspace/sweep/latest') {
+      const limit = Math.min(50, Math.max(1, Number(urlObj.searchParams.get('limit') || 10)));
+      const runs = getLatestSweepRuns(limit);
+      sendJson(res, 200, {
+        ok: true,
+        ruleset_version: RULESET_VERSION,
+        latest: runs[0] || null,
+        runs
+      });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/review-workspace/sweep/run') {
+      try {
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const report = runCatalogSweep({
+          trigger_source: body.trigger_source || 'manual',
+          actor: body.actor || 'Chris Aldridge',
+          persist: body.persist !== false,
+          uploadsDir: UPLOADS_DIR,
+          buildExportSnapshotFn: body.skip_export_drift ? null : buildReviewExportSnapshot
+        });
+        sendJson(res, 200, { ok: true, sweep: report });
+      } catch (err) {
+        sendJson(res, err.statusCode || 500, { ok: false, error: err.message || 'Catalog sweep failed.' });
+      }
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/review-workspace/batch-fix-ticket') {
+      try {
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const result = applyBatchFixTicket(body, {
+          actor: body.approved_by || 'Chris Aldridge'
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, err.statusCode || 400, { ok: false, error: err.message || 'Batch-fix ticket failed.' });
+      }
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/intake/validate-ruleset') {
+      try {
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const candidate = body.item && typeof body.item === 'object' ? body.item : body;
+        const activeRows = db.prepare("SELECT sku, title, category, verified_vin, status FROM inventory_items WHERE status = 'active'").all();
+        const gate = evaluateIntakeGate(candidate, {
+          allItems: activeRows,
+          uploadsDir: UPLOADS_DIR
+        });
+        const status = (!gate.allowed && body.strict !== false) ? 422 : 200;
+        sendJson(res, status, {
+          ok: gate.allowed,
+          universal_ruleset: gate
+        });
+      } catch (err) {
+        sendJson(res, err.statusCode || 400, { ok: false, error: err.message || 'Intake ruleset validation failed.' });
+      }
       return;
     }
 
@@ -1601,7 +1815,11 @@ const server = http.createServer(async (req, res) => {
         });
         sendJson(res, 200, result);
       } catch (err) {
-        sendJson(res, err.statusCode || 400, { ok: false, error: err.message || 'Failed to save manual review.' });
+        sendJson(res, err.statusCode || 400, {
+          ok: false,
+          error: err.message || 'Failed to save manual review.',
+          ...(err.universal_ruleset ? { universal_ruleset: err.universal_ruleset } : {})
+        });
       }
       return;
     }
@@ -1883,6 +2101,31 @@ const server = http.createServer(async (req, res) => {
         craigslist: true
       };
 
+      const safeProposalTitle = buildSafeShortTitle(proposal.title || '', 70);
+      const safeProposalDesc = syncDescriptionWeightDimsFromFields(
+        ensureStockPhotoDisclosure(proposal.description || ''),
+        proposal
+      );
+      const activeForAiIntakeDupe = db.prepare("SELECT sku, title, category, verified_vin, status FROM inventory_items WHERE status = 'active'").all();
+      const aiIntakeGate = evaluateIntakeGate({
+        ...proposal,
+        title: safeProposalTitle,
+        description: safeProposalDesc,
+        verified_vin: vinSession.vin,
+        photos: savedPhotos,
+        no_oem_number: Boolean(body.no_oem_number)
+      }, { allItems: activeForAiIntakeDupe, uploadsDir: UPLOADS_DIR });
+      if (!aiIntakeGate.allowed && body.quarantine_on_block !== true) {
+        sendJson(res, 422, {
+          ok: false,
+          error: `Universal Fix Ruleset v1 Intake Gate blocked part: ${aiIntakeGate.hard_failures.map((f) => `[${f.rule_id} ${f.severity}] ${f.detail}`).join(' | ')}`,
+          universal_ruleset: aiIntakeGate
+        });
+        return;
+      }
+      const aiInitialStatus = aiIntakeGate.allowed ? 'active' : aiIntakeGate.recommended_status;
+      const aiInitialQty = aiIntakeGate.allowed ? 1 : 0;
+
       const r = db.prepare(`
         INSERT INTO inventory_items (
           sku, title, category, condition, condition_id, condition_grade, brand, oem_part_number,
@@ -1897,14 +2140,14 @@ const server = http.createServer(async (req, res) => {
           intake_source, created_at, updated_at
         ) VALUES (
           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1,
-          '', ?, 'pulled_shelved', 0, 0, 1, ?, 1, ?, ?, ?, ?, ?, ?, 1, 0, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, 'vin_intake_pipeline', ?, ?
+          '', ?, 'pulled_shelved', 0, 0, 1, ?, 1, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'vin_intake_pipeline', ?, ?
         )
       `).run(
-        sku, proposal.title, proposal.category, proposal.condition, proposal.condition_id, proposal.condition_grade || 'used_tested_oem',
+        sku, safeProposalTitle, proposal.category, proposal.condition, proposal.condition_id, proposal.condition_grade || 'used_tested_oem',
         proposal.brand, proposal.oem_part_number || '', proposal.interchange_number || '', proposal.hollander_number || '',
         proposal.placement_on_vehicle || '', proposal.donor_vehicle_id || vinSession.donor_vehicle_id || null,
         proposal.fitment_years || '', proposal.fitment_make || '', proposal.fitment_model || '', proposal.fitment_engine || '', proposal.fitment_notes || '',
-        ensureStockPhotoDisclosure(proposal.description || ''), proposal.defect_disclosure || 'Inspected & verified.', proposal.bin_location,
+        safeProposalDesc, proposal.defect_disclosure || '', proposal.bin_location,
         secCode, JSON.stringify(savedPhotos),
         Number(proposal.price_we_pull || 0),
         Number(proposal.bay_install_total || proposal.price_pull_install || 0),
@@ -1913,9 +2156,10 @@ const server = http.createServer(async (req, res) => {
         Number(proposal.bay_install_labor || 0),
         Number(proposal.bay_install_total || proposal.price_pull_install || 0),
         proposal.bay_install_disclaimer || '',
+        aiInitialQty,
         Number(proposal.weight_lbs || 10), Number(proposal.length_in || 14), Number(proposal.width_in || 10), Number(proposal.height_in || 8),
         proposal.shipping_class, Number(settings.handling_fee_default ?? 10), Number(settings.handling_days_default ?? 3),
-        JSON.stringify(channels), vinSession.vin, vinSession.session_code, now, now
+        JSON.stringify(channels), aiInitialStatus, vinSession.vin, vinSession.session_code, now, now
       );
 
       let stockPhoto2 = null;
@@ -2188,17 +2432,23 @@ const server = http.createServer(async (req, res) => {
         const laborHours = postQuote.labor_hours;
         const priceInstallInfo = postQuote.bay_install_total;
 
-        // 5. PERMANENT ANTI-PLACEHOLDER VALIDATION GATE: Force incomplete/placeholder SKUs into pending_verification
+        // 5. PERMANENT ANTI-PLACEHOLDER + UNIVERSAL RULESET v1 (R1–R22) INTAKE GATE
+        const safeShortTitle = buildSafeShortTitle(cleanTitle, 70);
         const safePostFitNotes = stripDriveUrlsFromPublicText(b.fitment_notes || '');
-        const safeDesc = ensureStockPhotoDisclosure(
-          ensureBayInstallDisclaimerInDescription(
-            stripDriveUrlsFromPublicText(b.description || ''),
-            { sku, title: cleanTitle },
-            postQuote
-          )
+        const resolvedFitEngine = b.fitment_engine || lockedSession.engine || '';
+        const resolvedHollander = b.hollander_number || b.interchange_number || '';
+        const safeDesc = syncDescriptionWeightDimsFromFields(
+          ensureStockPhotoDisclosure(
+            ensureBayInstallDisclaimerInDescription(
+              stripDriveUrlsFromPublicText(b.description || ''),
+              { sku, title: safeShortTitle },
+              postQuote
+            )
+          ),
+          { weight_lbs: weightLbs, length_in: lengthIn, width_in: widthIn, height_in: heightIn, shipping_class: shippingClass }
         );
         const pubGate = validateInventoryItemForPublish({
-          title: cleanTitle,
+          title: safeShortTitle,
           category: cleanCategory,
           oem_part_number: cleanOem,
           fitment_years: b.fitment_years || '',
@@ -2211,7 +2461,47 @@ const server = http.createServer(async (req, res) => {
           width_in: widthIn,
           height_in: heightIn
         });
-        const initialStatus = pubGate.valid ? 'active' : pubGate.recommended_status;
+        const activeForInvDupe = db.prepare("SELECT sku, title, category, verified_vin, status FROM inventory_items WHERE status = 'active'").all();
+        const invRulesetGate = evaluateIntakeGate({
+          sku,
+          title: safeShortTitle,
+          category: cleanCategory,
+          condition: condStr,
+          condition_grade: postQuote.condition_grade,
+          brand: b.brand || 'OEM',
+          oem_part_number: cleanOem,
+          interchange_number: b.interchange_number || resolvedHollander,
+          hollander_number: resolvedHollander,
+          fitment_years: b.fitment_years || String(lockedSession.year || ''),
+          fitment_make: b.fitment_make || lockedSession.make || '',
+          fitment_model: b.fitment_model || lockedSession.model || '',
+          fitment_engine: resolvedFitEngine,
+          fitment_notes: safePostFitNotes,
+          description: safeDesc,
+          defect_disclosure: b.defect_disclosure !== undefined ? String(b.defect_disclosure) : '',
+          install_labor_hours: laborHours,
+          weight_lbs: weightLbs,
+          length_in: lengthIn,
+          width_in: widthIn,
+          height_in: heightIn,
+          shipping_class: shippingClass,
+          quantity: Number(b.quantity ?? 1),
+          verified_vin: lockedSession.vin,
+          photos,
+          photo_frame_type: b.photo_frame_type || '',
+          no_oem_number: Boolean(b.no_oem_number)
+        }, { allItems: activeForInvDupe, uploadsDir: UPLOADS_DIR });
+        if (!invRulesetGate.allowed && b.quarantine_on_block !== true) {
+          sendJson(res, 422, {
+            ok: false,
+            error: `Universal Fix Ruleset v1 Intake Gate blocked part: ${invRulesetGate.hard_failures.map((f) => `[${f.rule_id} ${f.severity}] ${f.detail}`).join(' | ')}`,
+            universal_ruleset: invRulesetGate
+          });
+          return;
+        }
+        const initialStatus = !invRulesetGate.allowed
+          ? invRulesetGate.recommended_status
+          : (pubGate.valid ? 'active' : pubGate.recommended_status);
         const initialQty = initialStatus === 'active' ? Math.max(1, Number(b.quantity ?? 1)) : 0;
         const finalFitmentNotes = pubGate.valid
           ? safePostFitNotes
@@ -2234,11 +2524,11 @@ const server = http.createServer(async (req, res) => {
             ?, ?, 'pulled_shelved', 0, 0, 1, ?, 1, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'vin_intake_pipeline', ?, ?
           )
         `).run(
-          sku, cleanTitle, cleanCategory, condStr, condId, postQuote.condition_grade,
-          b.brand || 'OEM', cleanOem, b.interchange_number || '', b.hollander_number || '',
+          sku, safeShortTitle, cleanCategory, condStr, condId, postQuote.condition_grade,
+          b.brand || 'OEM', cleanOem, b.interchange_number || resolvedHollander, resolvedHollander,
           b.placement_on_vehicle || '', b.donor_vehicle_id ? Number(b.donor_vehicle_id) : (lockedSession.donor_vehicle_id || null),
-          b.fitment_years || String(lockedSession.year || ''), b.fitment_make || lockedSession.make || '', b.fitment_model || lockedSession.model || '', b.fitment_engine || lockedSession.engine || '', finalFitmentNotes,
-          safeDesc, b.defect_disclosure || 'Inspected & verified.', b.bin_location || (shippingClass === 'local_pickup_only' ? 'LOCAL-PICKUP-98467' : 'RACK-A1'),
+          b.fitment_years || String(lockedSession.year || ''), b.fitment_make || lockedSession.make || '', b.fitment_model || lockedSession.model || '', resolvedFitEngine, finalFitmentNotes,
+          safeDesc, b.defect_disclosure !== undefined ? String(b.defect_disclosure) : '', b.bin_location || (shippingClass === 'local_pickup_only' ? 'LOCAL-PICKUP-98467' : 'RACK-A1'),
           secCode, b.security_mark_verified ? 1 : 1, b.security_mark_photo || '',
           JSON.stringify(photos),
           pricePart,
@@ -4006,6 +4296,8 @@ const server = http.createServer(async (req, res) => {
         const apt = db.prepare('SELECT * FROM appointments WHERE booking_code = ?').get(linkedBookingCode);
         gcalUrl = buildGoogleCalendarUrl(apt, settings);
         icsUrl = `/api/appointments/${encodeURIComponent(linkedBookingCode)}/calendar.ics`;
+        const canonicalBase = resolvePublicAppBaseUrl(settings) || baseUrl;
+        if (apt) await notifyOwnerNewApproval(apt, { baseUrl: canonicalBase, source: `storefront_order_${mode}` });
       }
 
       sendJson(res, 201, {
@@ -4090,8 +4382,11 @@ const server = http.createServer(async (req, res) => {
           b.customer_notes || '', now
         );
         const created = db.prepare('SELECT * FROM appointments WHERE id = ?').get(r.lastInsertRowid);
+        const canonicalBase = resolvePublicAppBaseUrl(settings) || baseUrl;
+        const alertRecord = await notifyOwnerNewApproval(created, { baseUrl: canonicalBase, source: 'website_booking_form' });
         sendJson(res, 201, {
-          ...created,
+          ...enrichAppointmentRecord(created),
+          alert: alertRecord,
           gcal_url: buildGoogleCalendarUrl(created, settings),
           ics_url: `/api/appointments/${encodeURIComponent(bookingCode)}/calendar.ics`
         });
@@ -4106,13 +4401,16 @@ const server = http.createServer(async (req, res) => {
       const existing = db.prepare('SELECT * FROM appointments WHERE id = ?').get(id);
       if (!existing) return sendJson(res, 404, { error: 'Appointment not found' });
 
+      const now = new Date().toISOString();
+      const actionedAt = (b.status && b.status !== 'pending_approval') || (b.staff_notes && String(b.staff_notes).trim()) ? now : '';
       db.prepare(`
         UPDATE appointments SET
           status = COALESCE(?, status),
           assigned_bay = COALESCE(?, assigned_bay),
           preferred_date = COALESCE(?, preferred_date),
           preferred_time = COALESCE(?, preferred_time),
-          staff_notes = COALESCE(?, staff_notes)
+          staff_notes = COALESCE(?, staff_notes),
+          actioned_at = CASE WHEN ? != '' THEN ? ELSE actioned_at END
         WHERE id = ?
       `).run(
         b.status || null,
@@ -4120,8 +4418,12 @@ const server = http.createServer(async (req, res) => {
         b.preferred_date || null,
         b.preferred_time || null,
         b.staff_notes ?? null,
+        actionedAt,
+        actionedAt,
         id
       );
+
+      if (actionedAt) acknowledgeAlertsForRecord('appointments', id);
 
       if (existing.linked_order_number && b.status) {
         const orderStatus = b.status === 'approved' ? 'approved' : b.status === 'declined' ? 'cancelled' : 'pending_staff_approval';
@@ -4130,7 +4432,7 @@ const server = http.createServer(async (req, res) => {
 
       const updated = db.prepare('SELECT * FROM appointments WHERE id = ?').get(id);
       sendJson(res, 200, {
-        ...updated,
+        ...enrichAppointmentRecord(updated),
         gcal_url: buildGoogleCalendarUrl(updated, getSettings()),
         ics_url: `/api/appointments/${encodeURIComponent(updated.booking_code)}/calendar.ics`
       });
@@ -4701,7 +5003,7 @@ const server = http.createServer(async (req, res) => {
         email_opt_in: b.email_opt_in ? 1 : 0,
         sms_opt_in: b.sms_opt_in ? 1 : 0
       });
-      db.prepare(`
+      const ins = db.prepare(`
         INSERT INTO inquiries (
           ticket_number, customer_name, customer_email, customer_phone,
           pillar, subject, message, related_sku, vehicle_vin, status, created_at
@@ -4711,7 +5013,15 @@ const server = http.createServer(async (req, res) => {
         b.pillar || 'parts', b.subject || 'Customer Question', b.message || '',
         b.related_sku || '', (b.vehicle_vin || '').toUpperCase(), now
       );
-      sendJson(res, 201, { ok: true, ticket_number: ticket });
+      const createdInq = db.prepare('SELECT * FROM inquiries WHERE id = ?').get(ins.lastInsertRowid);
+      const canonicalBase = resolvePublicAppBaseUrl(getSettings()) || baseUrl;
+      const alertRecord = await notifyOwnerNewInquiry(createdInq, { baseUrl: canonicalBase, source: 'website_inquiry_form' });
+      sendJson(res, 201, {
+        ok: true,
+        ticket_number: ticket,
+        inquiry: enrichInquiryRecord(createdInq),
+        alert: alertRecord
+      });
       return;
     }
 
@@ -4719,10 +5029,19 @@ const server = http.createServer(async (req, res) => {
     if (method === 'PUT' && inqIdMatch) {
       const id = Number(inqIdMatch[1]);
       const b = JSON.parse((await readRawBody(req)) || '{}');
-      db.prepare('UPDATE inquiries SET status = COALESCE(?, status), staff_reply = COALESCE(?, staff_reply) WHERE id = ?').run(
-        b.status || 'replied', b.staff_reply ?? null, id
-      );
-      sendJson(res, 200, { ok: true });
+      const now = new Date().toISOString();
+      const nextStatus = b.status || 'replied';
+      const actionedAt = nextStatus !== 'open' || (b.staff_reply && String(b.staff_reply).trim()) ? now : '';
+      db.prepare(`
+        UPDATE inquiries
+        SET status = COALESCE(?, status),
+            staff_reply = COALESCE(?, staff_reply),
+            actioned_at = CASE WHEN ? != '' THEN ? ELSE actioned_at END
+        WHERE id = ?
+      `).run(nextStatus, b.staff_reply ?? null, actionedAt, actionedAt, id);
+      if (actionedAt) acknowledgeAlertsForRecord('inquiries', id);
+      const updated = db.prepare('SELECT * FROM inquiries WHERE id = ?').get(id);
+      sendJson(res, 200, { ok: true, inquiry: enrichInquiryRecord(updated) });
       return;
     }
 
@@ -5380,6 +5699,36 @@ async function autoSyncKeepItemsOnStartup() {
   }
 }
 
+function maybeRunNightlyUniversalSweep() {
+  try {
+    const latest = getLatestSweepRuns(1)[0] || null;
+    const nowMs = Date.now();
+    const lastMs = latest && latest.created_at ? Date.parse(latest.created_at) : 0;
+    const hoursSinceLast = lastMs ? (nowMs - lastMs) / (1000 * 60 * 60) : 999;
+    const pacificHour = Number(
+      new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hour12: false }).format(new Date())
+    );
+    const dueBySchedule = pacificHour === 2 && hoursSinceLast >= 20;
+    const dueByStaleness = hoursSinceLast >= 24;
+    if (!dueBySchedule && !dueByStaleness) return null;
+
+    const report = runCatalogSweep({
+      trigger_source: 'nightly',
+      actor: 'render_nightly_sweep',
+      persist: true,
+      uploadsDir: UPLOADS_DIR,
+      buildExportSnapshotFn: buildReviewExportSnapshot
+    });
+    console.log(
+      `[Nightly Universal Ruleset Sweep ${report.run_code}] scanned=${report.total_scanned} clean=${report.clean_count} blocked=${report.blocked_count} safety_hold=${report.hold_count} fix_only=${report.fix_only_count} drift=${report.drift_count}`
+    );
+    return report;
+  } catch (e) {
+    console.error('[Nightly Universal Sweep Error]', e.message || e);
+    return null;
+  }
+}
+
 if (require.main === module) {
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Auto Command Hub & Co-Master Sync Server running at http://localhost:${PORT}`);
@@ -5398,7 +5747,13 @@ if (require.main === module) {
       }
     }, 60000);
     if (typeof cartTimer.unref === 'function') cartTimer.unref();
+
+    // Scheduled Nightly 22-Rule Universal Catalog Sweep (read-only audit + R17 drift + R7 photo scan; NEVER auto-approves)
+    const sweepBootTimer = setTimeout(() => maybeRunNightlyUniversalSweep(), 30000);
+    if (typeof sweepBootTimer.unref === 'function') sweepBootTimer.unref();
+    const nightlySweepTimer = setInterval(() => maybeRunNightlyUniversalSweep(), 15 * 60 * 1000);
+    if (typeof nightlySweepTimer.unref === 'function') nightlySweepTimer.unref();
   });
 }
 
-module.exports = { server };
+module.exports = { server, maybeRunNightlyUniversalSweep };

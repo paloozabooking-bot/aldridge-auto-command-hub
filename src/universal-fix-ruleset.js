@@ -1,0 +1,1014 @@
+/**
+ * Universal Fix Ruleset — Review + Intake + Nightly Sweep (v1.1)
+ *
+ * Canonical 23-rule validation engine bolted onto the existing Aldridge Auto
+ * Command Hub pipeline (OMNI-MASTER / VIN Intake Gate, Tab 0B /review workspace,
+ * and Render nightly scheduled sweep).
+ *
+ * Severity semantics:
+ *   - BLOCK: cannot approve/sell (or create active listing at intake) until fixed.
+ *   - HOLD : safety hold — physical inspection required before any sale; blocks Approve.
+ *   - FIX  : must be corrected, surfaced clearly with exact fix guidance.
+ *
+ * Standing rule: Nothing auto-approves, nothing auto-deploys without Chris.
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { db, ACTIVE_DONOR_ALLOWLIST, isAllowedActiveDonorVehicle, logSync } = require('./db');
+
+const RULESET_VERSION = 'v1.1';
+const ASPCA_DONATION_CLAUSE = 'Giving Back: 3% of proceeds from every sale is donated directly to the ASPCA to help animals in need.';
+const ASPCA_DONATION_HTML = '<p style="margin-top:10px;padding:8px 10px;background:#f0fdf4;border-left:4px solid #16a34a;font-size:13px;"><strong>Giving Back:</strong> 3% of proceeds from every sale is donated directly to the ASPCA to help animals in need.</p>';
+
+function hasAspcaDonationClause(text = '') {
+  const s = String(text || '');
+  return /(?:^|[^\d.])3(?:\.0)?\s*%/i.test(s) && /\bASPCA\b/i.test(s);
+}
+
+function ensureAspcaDonationClause(text = '', { html = false } = {}) {
+  const raw = String(text || '').trim();
+  if (hasAspcaDonationClause(raw)) return raw;
+  if (html) {
+    return raw ? `${raw}\n${ASPCA_DONATION_HTML}` : ASPCA_DONATION_HTML;
+  }
+  return raw ? `${raw}\n\n${ASPCA_DONATION_CLAUSE}` : ASPCA_DONATION_CLAUSE;
+}
+
+/* ==================== ADDITIVE SQLITE TABLE FOR NIGHTLY SWEEP LOGS ==================== */
+db.exec(`
+  CREATE TABLE IF NOT EXISTS universal_sweep_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_code TEXT UNIQUE NOT NULL,
+    ruleset_version TEXT NOT NULL DEFAULT 'v1.1',
+    trigger_source TEXT NOT NULL DEFAULT 'nightly',
+    actor TEXT NOT NULL DEFAULT 'system_nightly_sweep',
+    total_scanned INTEGER NOT NULL DEFAULT 0,
+    clean_count INTEGER NOT NULL DEFAULT 0,
+    blocked_count INTEGER NOT NULL DEFAULT 0,
+    hold_count INTEGER NOT NULL DEFAULT 0,
+    fix_only_count INTEGER NOT NULL DEFAULT 0,
+    drift_count INTEGER NOT NULL DEFAULT 0,
+    broken_photo_count INTEGER NOT NULL DEFAULT 0,
+    by_rule_json TEXT NOT NULL DEFAULT '{}',
+    flagged_skus_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_universal_sweep_runs_created ON universal_sweep_runs(created_at DESC);
+`);
+
+/* ==================== CANONICAL 23-RULE SPECIFICATION (v1.1) ==================== */
+const UNIVERSAL_RULES_SPEC = [
+  { id: 'R1',  name: 'Hollander / Interchange # blank', severity: 'BLOCK', enforce: ['intake', 'review', 'sweep'], field: 'hollander_number', fix: 'Look up Hollander interchange by year/make/model + part and fill Hollander / Interchange #.' },
+  { id: 'R2',  name: 'Engine field blank', severity: 'BLOCK', enforce: ['intake', 'review', 'sweep'], field: 'fitment_engine', fix: 'Fill Engine from donor VIN decode (displacement, cylinders, engine code, fuel).' },
+  { id: 'R3',  name: 'Synthetic / internal MPN published as OEM number', severity: 'BLOCK', enforce: ['intake', 'review', 'sweep'], field: 'oem_part_number', fix: 'Replace synthetic OEM-YYYYMAKE-... with real stamped OEM MPN, or mark explicitly "no OEM number".' },
+  { id: 'R4',  name: 'Garbled or truncated MPN', severity: 'BLOCK', enforce: ['intake', 'review', 'sweep'], field: 'oem_part_number', fix: 'Re-read real OEM part number from stamp/label/photo (reject OBD2 DTCs like P0699 and truncated stubs).' },
+  { id: 'R5',  name: 'Description weight/dims/shipping contradict listing fields', severity: 'BLOCK', enforce: ['intake', 'review', 'sweep'], field: 'description', fix: 'Regenerate Packed Weight, Dimensions & Shipping Class in description from listing fields (single source of truth).' },
+  { id: 'R6',  name: 'Photo shows part still mounted on donor (in situ)', severity: 'FIX', enforce: ['intake', 'review'], field: 'photos', fix: 'Re-photograph removed, isolated part on a clean surface with label/stamp visible.' },
+  { id: 'R7',  name: 'Photo shows wrong part or photo is broken/missing', severity: 'BLOCK', enforce: ['intake', 'review', 'sweep'], field: 'photos', fix: 'Replace with verified working photo of the actual part being sold; re-upload if broken.' },
+  { id: 'R8',  name: 'Wrong category for part type', severity: 'FIX', enforce: ['intake', 'review', 'sweep'], field: 'category', fix: 'Assign Category from the controlled part-type mapping table (never free-type).' },
+  { id: 'R9',  name: 'Wrong material / finish claim', severity: 'FIX', enforce: ['intake', 'review'], field: 'description', fix: 'Use controlled material per part type (blank is better than wrong, e.g., never ABS on metal axle/radiator support).' },
+  { id: 'R10', name: 'Title over 70 chars or truncated mid-word', severity: 'FIX', enforce: ['intake', 'review', 'sweep'], field: 'title', fix: 'Shorten title under 70 chars using standard abbreviations without cutting off mid-word/phrase.' },
+  { id: 'R11', name: 'Duplicate / overlapping listing (same donor & function)', severity: 'FIX', enforce: ['intake', 'review', 'sweep'], field: 'sku', fix: 'Merge/dedupe listings for the same donor VIN & part function — keep one active SKU, archive duplicates.' },
+  { id: 'R12', name: 'Damaged part listed as Tested Working', severity: 'FIX', enforce: ['intake', 'review', 'sweep'], field: 'condition_grade', fix: 'Downgrade Condition Grade from Tested Working to Rebuildable Core / Needs Repair when defects are disclosed.' },
+  { id: 'R13', name: 'Labor hours outside sane range for part type', severity: 'FIX', enforce: ['intake', 'review', 'sweep'], field: 'install_labor_hours', fix: 'Set Book Labor Hours within controlled per-part-type range (or document explicit human override reason).' },
+  { id: 'R14', name: 'Aftermarket part labeled / graded as OEM', severity: 'BLOCK', enforce: ['intake', 'review'], field: 'brand', fix: 'Set Brand = Aftermarket and matching non-OEM grade whenever part or embedded unit is aftermarket.' },
+  { id: 'R15', name: 'Side / corner missing (left/right, front/rear)', severity: 'FIX', enforce: ['intake', 'review', 'sweep'], field: 'title', fix: 'Capture required side/corner (LH/RH, Driver/Passenger, Front/Rear) and include in Title.' },
+  { id: 'R16', name: 'Donor VIN fails check digit or decodes to wrong vehicle', severity: 'BLOCK', enforce: ['intake', 'review', 'sweep'], field: 'verified_vin', fix: 'Read physical 17-char VIN off donor plate and verify ISO 3779 check digit & year/make match.' },
+  { id: 'R17', name: 'Export / live record drift', severity: 'FIX', enforce: ['review', 'sweep'], field: 'export_sync', fix: 'Regenerate Review Report CSV from live SQLite records; route all manual edits through live record.' },
+  { id: 'R18', name: 'Safety hold trigger (physical inspection required)', severity: 'HOLD', enforce: ['intake', 'review', 'sweep'], field: 'defect_disclosure', fix: 'Place listing on SAFETY HOLD — physical shop inspection required before any sale.' },
+  { id: 'R19', name: 'Description template junk / wrong disclaimer', severity: 'FIX', enforce: ['intake', 'review'], field: 'description', fix: 'Generate part-type-specific disclaimer & spec lines from controlled tables (never paste unrelated disclaimers).' },
+  { id: 'R20', name: 'Stock illustration disclosure mismatch', severity: 'FIX', enforce: ['intake', 'review'], field: 'photos', fix: 'Match stock-illustration disclosure strictly to .ref2. stock photos; real photos get no stock-illustration label.' },
+  { id: 'R21', name: 'Defect Disclosure is identical generic boilerplate', severity: 'FIX', enforce: ['intake', 'review', 'sweep'], field: 'defect_disclosure', fix: 'Generate Defect Disclosure from actual disclosed defects — or leave clean when no defects exist.' },
+  { id: 'R22', name: 'Quantity contradicts description or photo', severity: 'FIX', enforce: ['intake', 'review'], field: 'quantity', fix: 'Align Qty with description/photo count, or split multi-unit bundles into separate single-variant SKUs.' },
+  { id: 'R23', name: 'Missing 3% ASPCA donation clause in description', severity: 'FIX', enforce: ['intake', 'review', 'sweep'], field: 'description', fix: 'Append the required 3% ASPCA donation clause ("3% of proceeds from every sale is donated directly to the ASPCA") to description across Shopify, eBay, FB Marketplace, OfferUp, and Craigslist.' }
+];
+
+const RULES_BY_ID = Object.fromEntries(UNIVERSAL_RULES_SPEC.map((r) => [r.id, r]));
+
+/* ==================== CONTROLLED MAPPING TABLES ==================== */
+
+// R8 — Controlled Part Type -> Allowed Category Keyword Patterns
+const PART_TYPE_CATEGORY_MAP = [
+  { key: 'trailer_hitch', partRe: /\b(trailer\s+hitch|tow\s+hitch|receiver\s+hitch)\b/i, allowedCatRe: /towing|hitch|exterior|body|frame|bumper|chassis|misc/i, expectedCat: 'Towing & Exterior Hardware', forbidCatRe: /ecu|module|electronic|computer|interior|brake/i },
+  { key: 'radiator_cooling', partRe: /\b(radiator|condenser|cooling\s+fan|intercooler|coolant\s+reservoir)\b/i, allowedCatRe: /cooling|hvac|a\/c|radiator|heating|engine/i, expectedCat: 'Cooling & HVAC', forbidCatRe: /ecu|module|computer|electronic|brake|interior|seat/i },
+  { key: 'strut_suspension', partRe: /\b(strut|shock\s+absorber|coilover|control\s+arm|sway\s+bar|leaf\s+spring|knuckle|spindle)\b/i, allowedCatRe: /suspension|steering|chassis|axle|drivetrain/i, expectedCat: 'Suspension & Steering', forbidCatRe: /brake|ecu|module|interior|lighting|cooling/i },
+  { key: 'seat', partRe: /\b(bucket\s+seat|bench\s+seat|front\s+seat|rear\s+seat|driver\s+seat|passenger\s+seat|seat\s+assembly)\b/i, allowedCatRe: /seat|interior/i, expectedCat: 'Seats & Seating', forbidCatRe: /interior\s+trim|dash|ecu|brake|engine|suspension/i },
+  { key: 'brake', partRe: /\b(brake\s+caliper|brake\s+rotor|brake\s+booster|master\s+cylinder|brake\s+drum|abs\s+pump)\b/i, allowedCatRe: /brake|abs|hydraulic|safety/i, expectedCat: 'Brakes & ABS', forbidCatRe: /interior|lighting|cooling|body/i },
+  { key: 'lighting', partRe: /\b(headlight|headlamp|taillight|tail\s+light|tail\s+lamp|fog\s+light|turn\s+signal|dome\s+light|map\s+light)\b/i, allowedCatRe: /light|lamp|electrical/i, expectedCat: 'Lighting & Lamps', forbidCatRe: /engine|brake|suspension|cooling|drivetrain/i },
+  { key: 'ecu_module', partRe: /\b(ecm|ecu|pcm|bcm|tcm|engine\s+computer|body\s+control\s+module|fuse\s+box|tipm)\b/i, allowedCatRe: /ecu|computer|module|electronic|electrical/i, expectedCat: 'ECUs, Computers & Electrical', forbidCatRe: /brake|suspension|body|cooling|seat/i },
+  { key: 'engine_drivetrain', partRe: /\b(engine\s+assembly|long\s+block|short\s+block|transmission\s+assembly|transfer\s+case|differential|driveshaft|drive\s+shaft|cv\s+axle)\b/i, allowedCatRe: /engine|drivetrain|transmission|axle|powertrain/i, expectedCat: 'Engines & Drivetrain', forbidCatRe: /lighting|interior|ecu|brake/i }
+];
+
+// R9 — Material sanity contradictions
+const MATERIAL_CONTRADICTIONS = [
+  { partRe: /\b(radiator\s+support|core\s+support|axle\s+shaft|cv\s+axle|driveshaft|drive\s+shaft|control\s+arm|brake\s+rotor|caliper|knuckle|spindle|frame|crossmember|trailer\s+hitch|leaf\s+spring)\b/i, badMaterialRe: /\b(oem\s+abs|abs\s+plastic|polypropylene|vinyl|fabric|leather)\b/i, reason: 'Metal structural/drivetrain component cannot list plastic/ABS material.' },
+  { partRe: /\b(driveshaft|drive\s+shaft)\b/i, badMaterialRe: /\b(natural\s+cast)\b/i, reason: 'Driveshaft tube is drawn steel/aluminum, not natural cast.' },
+  { partRe: /\b(headlight|taillight|tail\s+light|lens|window\s+glass|windshield|mirror\s+glass)\b/i, badMaterialRe: /\b(forged\s+steel|cast\s+iron)\b/i, reason: 'Optical/glass component cannot list forged steel/cast iron.' },
+  { partRe: /\b(bumper\s+cover|grille|grill|interior\s+trim|door\s+panel|dash\s+bezel|console)\b/i, badMaterialRe: /\b(forged\s+steel|cast\s+iron)\b/i, reason: 'Trim/cover component contradicts forged steel/cast iron material.' }
+];
+
+// R13 — Controlled Book Labor Hours Range Table [min, max] per part type
+const PART_TYPE_LABOR_RANGES = [
+  { key: 'engine',        re: /\b(engine\s+assembly|long\s+block|short\s+block|complete\s+engine)\b/i, min: 10.0, max: 28.0 },
+  { key: 'transmission',  re: /\b(transmission\s+assembly|transaxle|automatic\s+transmission|manual\s+transmission)\b/i, min: 5.0, max: 16.0 },
+  { key: 'transfer_case', re: /\b(transfer\s+case)\b/i, min: 2.5, max: 8.0 },
+  { key: 'differential',  re: /\b(differential|rear\s+end\s+assembly|axle\s+assembly)\b/i, min: 2.5, max: 9.0 },
+  { key: 'valve_body',    re: /\b(valve\s+body)\b/i, min: 2.0, max: 6.5 },
+  { key: 'heater_box',    re: /\b(heater\s+box|hvac\s+box|evaporator\s+case|blower\s+housing)\b/i, min: 1.5, max: 6.0 },
+  { key: 'fuse_box',      re: /\b(fuse\s+box|junction\s+block|tipm|ipdm)\b/i, min: 0.5, max: 3.5 },
+  { key: 'abs_pump',      re: /\b(abs\s+pump|abs\s+module|abs\s+actuator|brake\s+actuator)\b/i, min: 1.25, max: 4.5 },
+  { key: 'ecu_module',    re: /\b(ecm|ecu|pcm|bcm|tcm|engine\s+computer|control\s+module)\b/i, min: 0.5, max: 2.5 },
+  { key: 'cluster',       re: /\b(instrument\s+cluster|speedometer|gauge\s+cluster)\b/i, min: 0.5, max: 2.5 },
+  { key: 'radiator',      re: /\b(radiator(?!\s+support)|ac\s+condenser|condenser)\b/i, min: 1.0, max: 4.5 },
+  { key: 'rad_support',   re: /\b(radiator\s+support|core\s+support)\b/i, min: 2.0, max: 8.0 },
+  { key: 'alternator',    re: /\b(alternator)\b/i, min: 0.75, max: 4.0 },
+  { key: 'starter',       re: /\b(starter\s+motor|starter)\b/i, min: 0.75, max: 4.5 },
+  { key: 'driveshaft',    re: /\b(driveshaft|drive\s+shaft)\b/i, min: 0.75, max: 3.0 },
+  { key: 'cv_axle',       re: /\b(cv\s+axle|axle\s+shaft|half\s+shaft)\b/i, min: 1.0, max: 3.5 },
+  { key: 'strut_shock',   re: /\b(strut|shock\s+absorber|coilover)\b/i, min: 0.75, max: 3.5 },
+  { key: 'control_arm',   re: /\b(control\s+arm|knuckle|spindle)\b/i, min: 1.0, max: 4.0 },
+  { key: 'brake_caliper', re: /\b(brake\s+caliper|brake\s+rotor|brake\s+drum|brake\s+assembly)\b/i, min: 0.75, max: 3.0 },
+  { key: 'headlight',     re: /\b(headlight|headlamp|taillight|tail\s+light|tail\s+lamp|fog\s+light)\b/i, min: 0.35, max: 2.5 },
+  { key: 'mirror',        re: /\b(side\s+mirror|wing\s+mirror|door\s+mirror|rearview\s+mirror|mirror)\b/i, min: 0.35, max: 2.0 },
+  { key: 'door_panel',    re: /\b(door\s+panel|door\s+trim|door\s+card)\b/i, min: 0.4, max: 2.0 },
+  { key: 'door_shell',    re: /\b(door\s+shell|door\s+assembly|complete\s+door)\b/i, min: 1.5, max: 5.0 },
+  { key: 'bumper_grille', re: /\b(bumper|grille|grill)\b/i, min: 0.5, max: 4.0 },
+  { key: 'wheel_tire',    re: /\b(wheel|rim|tire)\b/i, min: 0.25, max: 2.0 },
+  { key: 'oil_cooler',    re: /\b(oil\s+cooler|transmission\s+cooler)\b/i, min: 0.75, max: 3.5 },
+  { key: 'hitch',         re: /\b(trailer\s+hitch|tow\s+hitch|receiver\s+hitch)\b/i, min: 0.75, max: 3.0 }
+];
+
+// R15 — Sided / Corner Part Requirements
+const SIDED_PART_TYPES = [
+  { key: 'side_mirror', re: /\b(side\s+(?:view\s+)?mirror|door\s+mirror|wing\s+mirror|outside\s+mirror|exterior\s+mirror|power\s+mirror|tow\s+mirror|mirror\s+assembly)\b/i, excludeRe: /\b(rear\s*view|interior\s+mirror|vanity)\b/i, needs: 'lr' },
+  { key: 'door_panel',  re: /\b(door\s+panel|door\s+trim|door\s+card|door\s+shell|door\s+assembly|window\s+regulator)\b/i, excludeRe: /\b(tailgate|liftgate|hatch|fuel\s+door)\b/i, needs: 'lr' },
+  { key: 'lamp',        re: /\b(headlight|headlamp|taillight|tail\s+light|tail\s+lamp|fog\s+light|corner\s+light)\b/i, excludeRe: /\b(third\s+brake|3rd\s+brake|high\s+mount|center|dome|map|pair|set)\b/i, needs: 'lr' },
+  { key: 'fender',      re: /\b(fender|quarter\s+panel|fender\s+flare)\b/i, excludeRe: /\b(set|pair)\b/i, needs: 'lr' },
+  { key: 'brake',       re: /\b(brake\s+caliper|brake\s+assembly|brake\s+backing|spindle|knuckle|control\s+arm|strut\s+assembly|cv\s+axle)\b/i, excludeRe: /\b(master\s+cylinder|booster|abs\s+pump|pair|set|both|all\s+four)\b/i, needs: 'lr' },
+  { key: 'wheel',       re: /\b(wheel\s+hub|wheel\s+bearing|hub\s+assembly)\b/i, excludeRe: /\b(set|pair|steering\s+wheel|flywheel)\b/i, needs: 'fr_or_lr' }
+];
+
+const LR_SIDE_RE = /\b(left|right|lh|rh|driver|passenger|drivers|passengers|l\/h|r\/h|front\s+left|front\s+right|rear\s+left|rear\s+right|fl|fr|rl|rr)\b/i;
+const FR_SIDE_RE = /\b(front|rear|upper|lower)\b/i;
+
+/* ==================== ISO 3779 VIN CHECK DIGIT & YEAR DECODER (R16) ==================== */
+const VIN_TRANSLITERATION = {
+  A: 1, B: 2, C: 3, D: 4, E: 5, F: 6, G: 7, H: 8,
+  J: 1, K: 2, L: 3, M: 4, N: 5, P: 7, R: 9,
+  S: 2, T: 3, U: 4, V: 5, W: 6, X: 7, Y: 8, Z: 9,
+  '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9
+};
+const VIN_WEIGHTS = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
+const VIN_YEAR_MAP = {
+  Y: [2000], '1': [2001], '2': [2002], '3': [2003], '4': [2004], '5': [2005],
+  '6': [2006], '7': [2007], '8': [2008], '9': [2009], A: [2010], B: [2011],
+  C: [2012], D: [2013], E: [2014], F: [2015], G: [2016], H: [2017],
+  J: [2018], K: [2019], L: [2020], M: [2021], N: [2022], P: [2023],
+  R: [2024], S: [2025], T: [2026]
+};
+
+function validateVinCheckDigit(vinRaw) {
+  const vin = String(vinRaw || '').trim().toUpperCase();
+  if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(vin)) {
+    return { valid: false, reason: `VIN "${vin || '(blank)'}" is not a valid 17-character alphanumeric VIN.` };
+  }
+  let sum = 0;
+  for (let i = 0; i < 17; i++) {
+    const val = VIN_TRANSLITERATION[vin[i]];
+    if (val === undefined) return { valid: false, reason: `VIN contains invalid character "${vin[i]}".` };
+    sum += val * VIN_WEIGHTS[i];
+  }
+  const rem = sum % 11;
+  const expected = rem === 10 ? 'X' : String(rem);
+  if (vin[8] !== expected) {
+    return { valid: false, expected, actual: vin[8], reason: `VIN check digit failed (9th char "${vin[8]}", expected "${expected}").` };
+  }
+  const decodedYears = VIN_YEAR_MAP[vin[9]] || [];
+  return { valid: true, vin, decoded_years: decodedYears };
+}
+
+/* ==================== HELPER UTILITIES (INTAKE + NORMALIZATION) ==================== */
+
+function safeParseArray(val) {
+  if (Array.isArray(val)) return val;
+  if (!val) return [];
+  try {
+    const p = JSON.parse(String(val));
+    return Array.isArray(p) ? p : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function normalizePartFunctionKey(title = '', category = '') {
+  const raw = `${title} ${category}`.toLowerCase();
+  const patterns = [
+    ['engine_assembly', /\b(engine\s+assembly|long\s+block|short\s+block|3ur-?fbe|4\.7l.*engine)\b/i],
+    ['transmission', /\b(transmission|transaxle)\b/i],
+    ['transfer_case', /\b(transfer\s+case)\b/i],
+    ['radiator_support', /\b(radiator\s+support|core\s+support)\b/i],
+    ['radiator', /\b(radiator)\b/i],
+    ['condenser', /\b(condenser)\b/i],
+    ['abs_pump', /\b(abs\s+pump|abs\s+module|abs\s+actuator|anti-?lock)\b/i],
+    ['bcm', /\b(bcm|body\s+control\s+module)\b/i],
+    ['ecm', /\b(ecm|ecu|pcm|engine\s+control\s+module|engine\s+computer)\b/i],
+    ['cluster', /\b(instrument\s+cluster|speedometer|gauge\s+cluster)\b/i],
+    ['driveshaft', /\b(driveshaft|drive\s+shaft)\b/i],
+    ['control_arm', /\b(control\s+arm)\b/i],
+    ['door_panel', /\b(door\s+panel|door\s+trim|door\s+card)\b/i],
+    ['brake_caliper', /\b(brake\s+caliper|brake\s+assembly|brake\s+rotor)\b/i],
+    ['headlight', /\b(headlight|headlamp)\b/i],
+    ['taillight', /\b(taillight|tail\s+light|tail\s+lamp)\b/i],
+    ['alternator', /\b(alternator)\b/i],
+    ['starter', /\b(starter)\b/i],
+    ['fuse_box', /\b(fuse\s+box|tipm|junction\s+block)\b/i],
+    ['heater_box', /\b(heater\s+box|hvac\s+box)\b/i],
+    ['trailer_hitch', /\b(trailer\s+hitch|tow\s+hitch|receiver\s+hitch)\b/i]
+  ];
+  let base = '';
+  for (const [key, re] of patterns) {
+    if (re.test(raw)) { base = key; break; }
+  }
+  if (!base) {
+    base = String(title || '')
+      .toLowerCase()
+      .replace(/\b(19[89]\d|20[0-2]\d|toyota|honda|dodge|fiat|tundra|4runner|rav4|cr-?v|dakota|500|oem|used|genuine|factory|tested|working|assembly|core)\b/g, ' ')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 3)
+      .join('_');
+  }
+  if (!base) return '';
+  // Preserve side/position so Front Left vs Front Right aren't falsely flagged as duplicates
+  const sideTags = [];
+  if (/\b(front|frt)\b/i.test(raw)) sideTags.push('front');
+  else if (/\b(rear|rr)\b/i.test(raw)) sideTags.push('rear');
+  if (/\b(left|lh|driver)\b/i.test(raw)) sideTags.push('left');
+  else if (/\b(right|rh|passenger)\b/i.test(raw)) sideTags.push('right');
+  return [base, ...sideTags].join(':');
+}
+
+function buildSafeShortTitle(rawTitle, maxLen = 70) {
+  let s = String(rawTitle || '').replace(/\s+/g, ' ').trim();
+  if (s.length <= maxLen) return s;
+  const replacements = [
+    [/\bGenuine\s+Factory\s+OEM\b/gi, 'OEM'],
+    [/\bFactory\s+OEM\b/gi, 'OEM'],
+    [/\bTested\s+Working\b/gi, ''],
+    [/\bAssembly\b/gi, 'Assy'],
+    [/\bPassenger\s+Side\b/gi, 'RH'],
+    [/\bDriver\s+Side\b/gi, 'LH'],
+    [/\bFront\s+Right\b/gi, 'FR'],
+    [/\bFront\s+Left\b/gi, 'FL'],
+    [/\bRear\s+Right\b/gi, 'RR'],
+    [/\bRear\s+Left\b/gi, 'RL'],
+    [/\bCylinder\b/gi, 'Cyl'],
+    [/\bAutomatic\b/gi, 'Auto'],
+    [/\bTransmission\b/gi, 'Trans'],
+    [/\bComplete\b/gi, ''],
+    [/\bOriginal\b/gi, '']
+  ];
+  for (const [re, rep] of replacements) {
+    if (s.length <= maxLen) break;
+    s = s.replace(re, rep).replace(/\s+/g, ' ').trim();
+  }
+  if (s.length <= maxLen) return s;
+  // Trim cleanly at word boundary (never mid-word or trailing connector)
+  const words = s.split(' ');
+  let out = '';
+  for (const w of words) {
+    const next = out ? `${out} ${w}` : w;
+    if (next.length > maxLen) break;
+    out = next;
+  }
+  out = out.replace(/[\s\-–/|&,]+$/g, '').replace(/\b(w\/|with|for|and|of|in|on|to|the|a|an)$/i, '').trim();
+  return out || s.slice(0, maxLen).trim();
+}
+
+function buildSingleSourceDescriptionSpecs(item = {}) {
+  const w = Number(item.weight_lbs || 0);
+  const l = Number(item.length_in || 0);
+  const wi = Number(item.width_in || 0);
+  const h = Number(item.height_in || 0);
+  const isLocal = String(item.shipping_class || '') === 'local_pickup_only' || w >= 70;
+  const shipLabel = isLocal
+    ? 'Local Pickup Only (University Place, WA 98467)'
+    : 'Calculated Parcel Shipping (+$10.00 handling, 3-day prep) or Free 98467 Pickup';
+  return `Packed Weight & Dimensions: ${w > 0 ? `${w} lbs` : 'TBD'} • ${l > 0 && wi > 0 && h > 0 ? `${l} x ${wi} x ${h} in` : 'Dims TBD'} | Shipping: ${shipLabel}.`;
+}
+
+function syncDescriptionWeightDimsFromFields(description = '', item = {}) {
+  const specLine = buildSingleSourceDescriptionSpecs(item);
+  let text = String(description || '').trim();
+  // Replace any stale packed weight/dims/shipping boilerplate line with canonical single-source line
+  const lineRe = /Packed\s+Weight\s*(?:&|and)\s*Dimensions\s*:[^\n]*/gi;
+  if (lineRe.test(text)) {
+    text = text.replace(lineRe, specLine);
+  } else {
+    text = text ? `${text}\n\n${specLine}` : specLine;
+  }
+  // Also harmonize conflicting inline shipping phrases when Local Pickup Only
+  const isLocal = String(item.shipping_class || '') === 'local_pickup_only' || Number(item.weight_lbs || 0) >= 70;
+  if (isLocal) {
+    text = text.replace(/Calculated\s+Parcel\s+Shipping/gi, 'Local Pickup Only (University Place, WA 98467)');
+  }
+  return ensureAspcaDonationClause(text);
+}
+
+/* ==================== R4 MPN FORMAT CHECKER ==================== */
+function validateMpnFormat(mpnRaw, makeRaw = '') {
+  const mpn = String(mpnRaw || '').trim();
+  if (!mpn) return { ok: true, explicitNoOem: false };
+  if (/^(no\s*oem(\s*number)?|none|unstamped|n\/a|does\s+not\s+apply)$/i.test(mpn)) {
+    return { ok: true, explicitNoOem: true };
+  }
+  // R3 synthetic check is handled separately, don't double-fire R4 on synthetic OEM-YYYYMAKE-...
+  if (/^OEM-\d{4}[A-Z0-9]+-/i.test(mpn)) {
+    return { ok: true, synthetic: true };
+  }
+  // Reject OBD-II Diagnostic Trouble Codes (e.g., P0699, P2082, P1520, B1234, C0200, U0100)
+  if (/^[PBCU][0-3]\d{3}$/i.test(mpn)) {
+    return { ok: false, reason: `"${mpn}" is an OBD-II diagnostic trouble code, not an OEM part number.` };
+  }
+  // Reject suspiciously truncated stubs (e.g. "43430-0", "20720", "PNLJ1")
+  const alnum = mpn.replace(/[^A-Z0-9]/gi, '');
+  if (alnum.length < 6) {
+    return { ok: false, reason: `MPN "${mpn}" is too short/truncated (${alnum.length} chars).` };
+  }
+  if (/^\d{5}-\d{1,3}$/.test(mpn)) {
+    return { ok: false, reason: `MPN "${mpn}" appears truncated after hyphen (expected 5 chars after dash).` };
+  }
+  if (/^[A-Z0-9]{1,3}\s+[A-Z]\s+\d{4,6}$/i.test(mpn)) {
+    return { ok: false, reason: `MPN "${mpn}" has garbled/spaced OCR formatting.` };
+  }
+
+  const make = String(makeRaw || '').toLowerCase();
+  if (make.includes('toyota') || make.includes('lexus') || make.includes('scion')) {
+    // Toyota real formats: 5-5 (e.g. 37110-0C020, 81110-0C051, 89661-0C890), 10-char solid (190000S030), or Denso/Aisin/Koito OEM supplier stamps (e.g. 104210-4920, 27060-0S020)
+    const toyotaOk =
+      /^\d{5}-[A-Z0-9]{5}(?:-[A-Z0-9]{2})?$/i.test(mpn) ||
+      /^\d{5}[A-Z0-9]{5}$/i.test(mpn) ||
+      /^\d{6}-\d{4}$/.test(mpn) ||
+      /^[A-Z0-9]{2,4}-\d{4,6}[A-Z0-9]?$/i.test(mpn);
+    if (!toyotaOk) {
+      return { ok: false, reason: `MPN "${mpn}" does not match Toyota/OEM format (expected e.g. 37110-0C020 or 10-char Toyota/Denso stamp).` };
+    }
+  } else if (make.includes('honda') || make.includes('acura')) {
+    // Honda real formats: 5-3-3 (e.g. 37820-PPA-A53, 31100-RAA-A01) or 11-12 char solid
+    const hondaOk =
+      /^[0-9A-Z]{5}-[A-Z0-9]{3}-[A-Z0-9]{3,4}$/i.test(mpn) ||
+      /^[0-9A-Z]{10,13}$/i.test(mpn);
+    if (!hondaOk) {
+      return { ok: false, reason: `MPN "${mpn}" does not match Honda OEM format (expected e.g. 37820-PPA-A53).` };
+    }
+  } else if (make.includes('dodge') || make.includes('chrysler') || make.includes('ram') || make.includes('jeep') || make.includes('fiat')) {
+    // Mopar/FCA/Fiat real formats: 8-10 alnum (53021800AB, 56040536AD, P05187915AD, 68073215AA, 51850954, 04892339AA) or 5+5 spaced
+    const moparOk =
+      /^(?:P?0?\d{7,9}[A-Z]{0,2}|\d{5}\s+\d{5}[A-Z]{0,2}|[A-Z0-9]{8,12})$/i.test(mpn);
+    if (!moparOk) {
+      return { ok: false, reason: `MPN "${mpn}" does not match Chrysler/Mopar/Fiat format (expected e.g. 53021800AB or P05187915AD).` };
+    }
+  }
+  return { ok: true };
+}
+
+/* ==================== CORE 22-RULE EVALUATOR ==================== */
+function evaluateUniversalRules(item = {}, ctx = {}) {
+  const failures = [];
+  const add = (ruleId, detail) => {
+    const spec = RULES_BY_ID[ruleId];
+    if (!spec) return;
+    failures.push({
+      rule_id: spec.id,
+      name: spec.name,
+      severity: spec.severity,
+      enforce: spec.enforce,
+      field: spec.field,
+      detail: String(detail || spec.name),
+      fix: spec.fix
+    });
+  };
+
+  const title = String(item.title || '').trim();
+  const category = String(item.category || '').trim();
+  const brand = String(item.brand || '').trim();
+  const condGrade = String(item.condition_grade || 'used_tested_oem').trim().toLowerCase();
+  const mpn = String(item.oem_part_number || '').trim();
+  const hollander = String(item.hollander_number || item.interchange_number || '').trim();
+  const engine = String(item.fitment_engine || '').trim();
+  const vin = String(item.verified_vin || item.donor_vin || '').trim().toUpperCase();
+  const fitYears = String(item.fitment_years || item.donor_year || '').trim();
+  const fitMake = String(item.fitment_make || item.donor_make || '').trim();
+  const fitModel = String(item.fitment_model || item.donor_model || '').trim();
+  const desc = String(item.description || '').trim();
+  const defect = String(item.defect_disclosure || '').trim();
+  const bayDisclaimer = String(item.bay_install_disclaimer || '').trim();
+  const fitNotes = String(item.fitment_notes || '').trim();
+  const placement = String(item.placement_on_vehicle || '').trim();
+  const weight = Number(item.weight_lbs || 0);
+  const lengthIn = Number(item.length_in || 0);
+  const widthIn = Number(item.width_in || 0);
+  const heightIn = Number(item.height_in || 0);
+  const shippingClass = String(item.shipping_class || '').trim();
+  const laborHours = Number(item.install_labor_hours ?? item.labor_hours ?? 0);
+  const qty = Number(item.quantity ?? 1);
+  const photos = safeParseArray(item.photos || item.photos_json);
+  const cleanPhotos = photos.filter((u) => u && !/\.qr\.png(\?|$)/i.test(String(u)));
+  const realPhotos = cleanPhotos.filter((u) => !/\.ref2\.(jpe?g|png|webp)(\?|$)/i.test(String(u)));
+  const stockRefPhotos = cleanPhotos.filter((u) => /\.ref2\.(jpe?g|png|webp)(\?|$)/i.test(String(u)));
+  const combinedText = `${title} ${desc} ${defect} ${fitNotes}`;
+
+  // R1 — Hollander / Interchange # blank (BLOCK)
+  if (!hollander) {
+    add('R1', 'Hollander / Interchange # is blank (triggers Car-Part.com warning).');
+  }
+
+  // R2 — Engine field blank (BLOCK)
+  if (!engine) {
+    add('R2', 'Engine field (fitment_engine) is blank; fill from donor VIN decode.');
+  }
+
+  // R3 — Synthetic / internal MPN published as OEM number (BLOCK)
+  if (/^OEM-\d{4}[A-Z0-9]+-/i.test(mpn) || /^ALD-/i.test(mpn)) {
+    add('R3', `Synthetic/internal MPN "${mpn}" is published in OEM Part # field.`);
+  } else if (ctx.mode === 'intake' && !mpn && !item.no_oem_number) {
+    add('R3', 'OEM Part # is blank at intake without explicit "no OEM number" flag.');
+  }
+
+  // R4 — Garbled or truncated MPN (BLOCK)
+  if (mpn) {
+    const mpnCheck = validateMpnFormat(mpn, fitMake || brand);
+    if (!mpnCheck.ok) {
+      add('R4', mpnCheck.reason);
+    }
+  }
+
+  // R5 — Description weight / dims / shipping contradict listing fields (BLOCK)
+  if (desc) {
+    const r5Mismatches = [];
+    const weightMatches = [...desc.matchAll(/(?:packed\s+weight|shipping\s+weight|weight)[^.\n]{0,30}?(\d+(?:\.\d+)?)\s*(?:lbs?|pounds?)\b/gi)];
+    for (const m of weightMatches) {
+      const descW = Number(m[1]);
+      if (weight > 0 && Number.isFinite(descW) && Math.abs(descW - weight) > Math.max(2, weight * 0.15)) {
+        r5Mismatches.push(`description says ${descW} lb vs listing ${weight} lb`);
+        break;
+      }
+    }
+    const dimMatches = [...desc.matchAll(/(\d{1,3}(?:\.\d+)?)\s*[x×]\s*(\d{1,3}(?:\.\d+)?)\s*[x×]\s*(\d{1,3}(?:\.\d+)?)\s*(?:in|inch|inches|")?/gi)];
+    for (const m of dimMatches) {
+      const dl = Number(m[1]), dw = Number(m[2]), dh = Number(m[3]);
+      if (lengthIn > 0 && widthIn > 0 && heightIn > 0) {
+        const sortedDesc = [dl, dw, dh].sort((a, b) => a - b);
+        const sortedItem = [lengthIn, widthIn, heightIn].sort((a, b) => a - b);
+        const diff = Math.max(
+          Math.abs(sortedDesc[0] - sortedItem[0]),
+          Math.abs(sortedDesc[1] - sortedItem[1]),
+          Math.abs(sortedDesc[2] - sortedItem[2])
+        );
+        if (diff > 2) {
+          r5Mismatches.push(`description dims ${dl}x${dw}x${dh}" vs listing ${lengthIn}x${widthIn}x${heightIn}"`);
+          break;
+        }
+      }
+    }
+    const isLocalListing = shippingClass === 'local_pickup_only' || weight >= 70;
+    if (isLocalListing && /\bcalculated\s+parcel\s+shipping\b/i.test(desc)) {
+      r5Mismatches.push('description says "Calculated Parcel Shipping" but listing is Local Pickup Only');
+    } else if (!isLocalListing && weight > 0 && /\blocal\s+pickup\s+only\b/i.test(desc) && !/or\s+free\s+98467\s+pickup|pickup\s+available/i.test(desc)) {
+      r5Mismatches.push('description says "Local Pickup Only" but listing is Parcel Shippable');
+    }
+    if (r5Mismatches.length > 0) {
+      add('R5', `Description contradicts listing fields: ${r5Mismatches.join('; ')}.`);
+    }
+  }
+
+  // R6 — Photo shows part still mounted on donor (in situ), not removed (FIX)
+  const frameType = String(item.photo_frame_type || '').toLowerCase();
+  const inSituHint =
+    ['wide_vehicle_overview', 'engine_bay_overview', 'in_situ', 'multi_part_pile'].includes(frameType) ||
+    /\b(still\s+mounted\s+on\s+donor|still\s+installed\s+on\s+vehicle|in\s+situ\s+photo|photographed\s+in\s+vehicle|still\s+on\s+truck)\b/i.test(`${desc} ${fitNotes} ${defect}`);
+  if (inSituHint) {
+    add('R6', 'Photo appears to show part still mounted on donor (in situ) instead of an isolated removed-part photo.');
+  }
+
+  // R7 — Photo shows wrong part, or photo is broken/missing (BLOCK)
+  const r7Issues = [];
+  if (realPhotos.length === 0) {
+    r7Issues.push('No actual removed-part photo attached');
+  }
+  if (/\b(not\s+present\s+in\s+the\s+photo|missing\s+from\s+(?:the\s+)?donor|whole[- ]vehicle\s+shot|shows\s+only\s+(?:a\s+)?(?:tag|label|id\s+label))\b/i.test(`${desc} ${defect} ${fitNotes}`)) {
+    r7Issues.push('Description/notes indicate photo does not show the actual part being sold');
+  }
+  if (ctx.uploadsDir && realPhotos.length > 0) {
+    for (const u of realPhotos) {
+      const s = String(u || '').trim();
+      if (s.startsWith('/uploads/')) {
+        const rel = s.slice('/uploads/'.length).split('?')[0];
+        const full = path.join(ctx.uploadsDir, rel);
+        if (!fs.existsSync(full)) {
+          r7Issues.push(`Broken local upload image: ${s}`);
+          break;
+        }
+      } else if (s.startsWith('/review-thumbs/')) {
+        const rel = s.slice('/review-thumbs/'.length).split('?')[0];
+        const full = path.join(path.resolve(ctx.uploadsDir, '..', 'public', 'review-thumbs'), rel);
+        if (!fs.existsSync(full)) {
+          r7Issues.push(`Broken review thumbnail image: ${s}`);
+          break;
+        }
+      } else if (!/^https?:\/\//i.test(s) && !s.startsWith('/assets/') && !s.startsWith('data:image/')) {
+        r7Issues.push(`Invalid photo URL: ${s}`);
+        break;
+      }
+    }
+  }
+  if (ctx.brokenPhotoUrls && realPhotos.some((u) => ctx.brokenPhotoUrls.has(String(u)))) {
+    r7Issues.push('Primary product photo URL returned HTTP error on image check');
+  }
+  if (r7Issues.length > 0) {
+    add('R7', r7Issues.join('; ') + '.');
+  }
+
+  // R8 — Wrong category (FIX)
+  for (const rule of PART_TYPE_CATEGORY_MAP) {
+    if (rule.partRe.test(title)) {
+      if (category && (rule.forbidCatRe.test(category) || !rule.allowedCatRe.test(category))) {
+        add('R8', `Category "${category}" does not match part type (${rule.expectedCat}).`);
+      }
+      break;
+    }
+  }
+
+  // R9 — Wrong material / finish claim (FIX)
+  const matHay = `${item.material || ''} ${desc}`;
+  for (const mc of MATERIAL_CONTRADICTIONS) {
+    if (mc.partRe.test(title) && mc.badMaterialRe.test(matHay)) {
+      add('R9', mc.reason);
+      break;
+    }
+  }
+
+  // R10 — Title over 70 chars or truncated mid-word/phrase (FIX)
+  const r10Issues = [];
+  if (title.length > 70) {
+    r10Issues.push(`Title is ${title.length} chars (> 70 cap)`);
+  }
+  if (title && (/[,\-\/&(]$/.test(title) || /\b(w\/|with|for|and|of|from|the|in|on|assembl|transmiss|alternat|compres|radiat|headl|taill)$/i.test(title))) {
+    r10Issues.push(`Title appears truncated mid-word/phrase ("...${title.slice(-20)}")`);
+  }
+  if (r10Issues.length > 0) {
+    add('R10', r10Issues.join('; ') + '.');
+  }
+
+  // R11 — Duplicate / overlapping listings (same donor VIN + same normalized part function) (FIX)
+  if (Array.isArray(ctx.allItems) && vin) {
+    const fnKey = normalizePartFunctionKey(title, category);
+    if (fnKey) {
+      const dupes = ctx.allItems.filter((other) => {
+        if (!other || String(other.sku || '') === String(item.sku || '')) return false;
+        if (String(other.status || '').toLowerCase() !== 'active') return false;
+        const otherVin = String(other.verified_vin || other.donor_vin || '').trim().toUpperCase();
+        if (otherVin !== vin) return false;
+        return normalizePartFunctionKey(other.title, other.category) === fnKey;
+      });
+      if (dupes.length > 0) {
+        add('R11', `Possible duplicate for donor ${vin} (${fnKey}): overlaps with ${dupes.slice(0, 3).map((d) => d.sku).join(', ')}.`);
+      }
+    }
+  }
+
+  // R12 — Damaged part listed as "Tested Working" (FIX)
+  const defectEvidenceRe = /\b(bent\s+(?:fin|fins|bracket|tab|frame|arm|shaft|flange)|cracked|broken\s+(?:tab|clip|mount|lens|housing)|damaged|torn|ripped\s+boot|heavy\s+rust|severe\s+rust|missing\s+end\s+cap|leaking|seized|knocking|non[- ]?running|needs\s+rebuild|worn\s+tires|cut\s+wire|cut\s+wiring)\b/i;
+  const descHasDefect = defectEvidenceRe.test(`${desc} ${defect}`);
+  if (descHasDefect && condGrade === 'used_tested_oem') {
+    const m = `${desc} ${defect}`.match(defectEvidenceRe);
+    add('R12', `Disclosed defect ("${m ? m[0] : 'damage'}") contradicts Condition Grade = Tested Working OEM.`);
+  }
+
+  // R13 — Labor hours outside sane range for part type (FIX)
+  const hasLaborOverride = Boolean(String(item.labor_override_reason || '').trim() || /labor\s+override:/i.test(String(item.review_notes || '')));
+  if (laborHours > 0 && !hasLaborOverride) {
+    for (const lr of PART_TYPE_LABOR_RANGES) {
+      if (lr.re.test(title)) {
+        if (laborHours < lr.min || laborHours > lr.max) {
+          add('R13', `Book labor ${laborHours}h is outside sane range [${lr.min}h–${lr.max}h] for ${lr.key.replace(/_/g, ' ')}.`);
+        }
+        break;
+      }
+    }
+  }
+
+  // R14 — Aftermarket part labeled / graded as OEM (BLOCK)
+  const aftermarketSignal = /\b(aftermarket|punisher|skull\s+emblem|kenwood|pioneer|alpine|jvc|sony\s+xav|boss\s+audio|double[- ]?din\s+aftermarket|aftermarket\s+head\s+unit|aftermarket\s+grille|custom\s+grille)\b/i.test(`${title} ${desc} ${defect} ${brand}`);
+  const claimsOem = /\boem\b/i.test(title) || /\boem\b|toyota|honda|dodge|fiat/i.test(brand) || condGrade === 'used_tested_oem' || condGrade === 'new_oem';
+  if (aftermarketSignal && claimsOem && !/^aftermarket$/i.test(brand)) {
+    add('R14', 'Aftermarket component/unit is titled, branded, or graded as OEM.');
+  }
+
+  // R15 — Side / corner missing (left/right, front/rear) (FIX)
+  for (const sp of SIDED_PART_TYPES) {
+    if (sp.re.test(title) && (!sp.excludeRe || !sp.excludeRe.test(title))) {
+      const sideHay = `${title} ${placement}`;
+      if (sp.needs === 'lr' && !LR_SIDE_RE.test(sideHay)) {
+        add('R15', `Sided part (${sp.key.replace(/_/g, ' ')}) is missing Left/Right (Driver/Passenger) side in title.`);
+      } else if (sp.needs === 'fr_or_lr' && !LR_SIDE_RE.test(sideHay) && !FR_SIDE_RE.test(sideHay)) {
+        add('R15', `Corner part (${sp.key.replace(/_/g, ' ')}) is missing corner/position (Front/Rear/Left/Right) in title.`);
+      }
+      break;
+    }
+  }
+
+  // R16 — Donor VIN fails check digit or decodes to wrong vehicle (BLOCK)
+  const vinCheck = validateVinCheckDigit(vin);
+  if (!vinCheck.valid) {
+    add('R16', vinCheck.reason);
+  } else {
+    const allowCheck = isAllowedActiveDonorVehicle({ vin, year: fitYears, make: fitMake, model: fitModel });
+    if (!allowCheck.allowed) {
+      add('R16', `Donor VIN ${vin} is outside verified active donor allowlist: ${allowCheck.reason}`);
+    } else if (vinCheck.decoded_years.length > 0 && fitYears) {
+      const listedYears = [...fitYears.matchAll(/\b(19[89]\d|20[0-2]\d)\b/g)].map((m) => Number(m[1]));
+      const vinYr = vinCheck.decoded_years[0];
+      // Allow ±1 yr for 2012/2013 4Runner & 2005/2006 CR-V split build years
+      if (listedYears.length > 0 && !listedYears.some((y) => Math.abs(y - vinYr) <= 1)) {
+        add('R16', `Donor VIN ${vin} decodes to model year ${vinYr}, conflicting with listing years "${fitYears}".`);
+      }
+    }
+  }
+
+  // R17 — Export / live drift (FIX — evaluated when exportRow snapshot is supplied during sweep/review)
+  if (ctx.exportDrift && Array.isArray(ctx.exportDrift) && ctx.exportDrift.length > 0) {
+    add('R17', `Export/live drift detected: ${ctx.exportDrift.join('; ')}.`);
+  }
+
+  // R18 — Safety hold triggers (HOLD — physical inspection required before ANY sale)
+  const safetyReasons = [];
+  if (/\b(fuel\s+tank|gas\s+tank)\b/i.test(title) && /\b(cut|diagonal\s+cut|punctur|hole|cracked|leak)\b/i.test(`${desc} ${defect}`)) {
+    safetyReasons.push('Cut/compromised fuel tank');
+  }
+  if (/\b(frame|frame\s+rail|subframe|crossmember|control\s+arm|knuckle|spindle|axle|leaf\s+spring|strut)\b/i.test(title) && /\b(cut|bent|creased|cracked|broken|heavy\s+rust|severe\s+rust|structural\s+rust)\b/i.test(`${desc} ${defect}`)) {
+    safetyReasons.push('Bent, cut, cracked, or heavily rusted structural/suspension component');
+  }
+  if (/\b(trailer\s+hitch|tow\s+hitch|receiver\s+hitch|wiring\s+harness|abs|brake)\b/i.test(title) && /\b(cut\s+wire|cut\s+wiring|severed\s+wire|heavy\s+rust|severe\s+rust)\b/i.test(`${desc} ${defect}`)) {
+    safetyReasons.push('Cut wiring or heavy rust on towing/safety/electrical component');
+  }
+  if (safetyReasons.length > 0) {
+    add('R18', `SAFETY HOLD: ${safetyReasons.join('; ')} — physical shop inspection required before any sale.`);
+  }
+
+  // R19 — Description template junk (wrong disclaimers / generic text) (FIX)
+  const discHay = `${desc} ${bayDisclaimer}`;
+  const isBrakeOrSusp = /\b(brake|caliper|rotor|strut|shock|control\s+arm|knuckle|spindle|steering|axle|tie\s+rod|suspension|hub)\b/i.test(`${title} ${category}`);
+  if (!isBrakeOrSusp && /\b(brake\s+bleed|wheel\s+alignment)\b/i.test(discHay)) {
+    add('R19', 'Description/disclaimer mentions "brake bleed" or "wheel alignment" on a non-brake/non-suspension part.');
+  }
+  if (/\b6\s*lbs?\s*[•·-]\s*10\s*[x×]\s*8\s*[x×]\s*6\b/i.test(desc) && (weight > 12 || weight < 2)) {
+    add('R19', 'Generic template spec "6 lbs • 10 x 8 x 6 in" pasted onto unrelated weight/dimension part.');
+  }
+
+  // R20 — "Stock illustration" disclosure mismatch (FIX)
+  const mentionsStockIllus = /\b(stock\s+illustration|stock\s+reference\s+illustration|photo\s*2\s*(?:is|shows)?\s*a?\s*stock)\b/i.test(`${desc} ${fitNotes}`);
+  if (mentionsStockIllus && stockRefPhotos.length === 0) {
+    add('R20', 'Description contains "stock illustration" disclosure, but no .ref2. stock illustration photo is attached (Photo 2 is a real photo or absent).');
+  } else if (!mentionsStockIllus && stockRefPhotos.length > 0) {
+    add('R20', 'A .ref2. stock reference photo is attached without matching stock-illustration disclosure in description.');
+  }
+
+  // R21 — Defect Disclosure is identical generic boilerplate while defects exist (FIX)
+  const genericBoilerplateRe = /^(tested\s+oem\s+part\s*[—–-]\s*verified\s+donor\s+vin\.?|inspected\s*&?\s*verified\.?|used\s+oem\s*[—–-]\s*pulled\s*&?\s*inspected[^.]*\.?)$/i;
+  if (genericBoilerplateRe.test(defect) && defectEvidenceRe.test(desc)) {
+    add('R21', `Defect Disclosure is generic boilerplate ("${defect}") while description discloses actual defects.`);
+  }
+
+  // R22 — Quantity contradicts description or photo (FIX)
+  const multiUnitDescRe = /\b(both\s+units|set\s+of\s+(?:[2-9]|two|three|four)|all\s+four|all\s+4|pair\s+of\s+\w+|includes\s+(?:two|2|three|3|four|4)\s+\w+|two\s+(?:cargo|boxes|units|shocks|struts|wheels|tires))\b/i;
+  const titleDeclaresSet = /\b(set\s+of\s+\d|pair|kit|bundle|lot\s+of)\b/i.test(title);
+  if (qty === 1 && multiUnitDescRe.test(desc) && !titleDeclaresSet) {
+    const m = desc.match(multiUnitDescRe);
+    add('R22', `Qty = 1 contradicts description phrasing ("${m ? m[0] : 'multi-unit'}") — split into separate SKUs or align Qty.`);
+  }
+
+  // R23 — Missing 3% ASPCA donation clause in description (FIX)
+  if (!hasAspcaDonationClause(desc)) {
+    add('R23', 'Description is missing the mandatory 3% ASPCA donation clause (required across Shopify, eBay, FB Marketplace, OfferUp, and Craigslist).');
+  }
+
+  const blocks = failures.filter((f) => f.severity === 'BLOCK');
+  const holds = failures.filter((f) => f.severity === 'HOLD');
+  const fixes = failures.filter((f) => f.severity === 'FIX');
+
+  return {
+    ruleset_version: RULESET_VERSION,
+    passed_all: failures.length === 0,
+    can_approve: blocks.length === 0 && holds.length === 0,
+    can_intake: failures.filter((f) => f.enforce.includes('intake') && (f.severity === 'BLOCK' || f.severity === 'HOLD')).length === 0,
+    requires_safety_hold: holds.length > 0,
+    block_count: blocks.length,
+    hold_count: holds.length,
+    fix_count: fixes.length,
+    total_failures: failures.length,
+    failures,
+    summary_badges: {
+      block: blocks.map((f) => f.rule_id),
+      hold: holds.map((f) => f.rule_id),
+      fix: fixes.map((f) => f.rule_id)
+    }
+  };
+}
+
+/* ==================== INTAKE GATE WRAPPER ==================== */
+function evaluateIntakeGate(candidate = {}, ctx = {}) {
+  const verdict = evaluateUniversalRules(candidate, { ...ctx, mode: 'intake' });
+  const intakeFailures = verdict.failures.filter((f) => f.enforce.includes('intake'));
+  const hardFailures = intakeFailures.filter((f) => f.severity === 'BLOCK' || f.severity === 'HOLD');
+  const fixWarnings = intakeFailures.filter((f) => f.severity === 'FIX');
+  return {
+    ruleset_version: RULESET_VERSION,
+    allowed: hardFailures.length === 0,
+    hard_blocked: hardFailures.some((f) => f.severity === 'BLOCK'),
+    safety_hold: hardFailures.some((f) => f.severity === 'HOLD'),
+    hard_failures: hardFailures,
+    fix_warnings: fixWarnings,
+    all_failures: intakeFailures,
+    recommended_status: hardFailures.some((f) => f.severity === 'HOLD')
+      ? 'hold'
+      : (hardFailures.length > 0 ? 'pending_verification' : 'active'),
+    verdict
+  };
+}
+
+/* ==================== NIGHTLY / ON-DEMAND SCHEDULED SWEEP ==================== */
+function runCatalogSweep(opts = {}) {
+  const triggerSource = String(opts.trigger_source || 'manual').trim();
+  const actor = String(opts.actor || 'system_nightly_sweep').trim();
+  const persist = opts.persist !== false;
+  const uploadsDir = opts.uploadsDir || '';
+  const now = new Date().toISOString();
+  const runCode = `SWP-${Date.now().toString(36).toUpperCase()}`;
+
+  const rawRows = db.prepare("SELECT * FROM inventory_items WHERE status != 'archived' ORDER BY price_we_pull DESC, id ASC").all();
+
+  // R17 — Export vs Live Drift Check (if buildExportSnapshotFn supplied)
+  const driftMap = new Map();
+  let driftCount = 0;
+  if (typeof opts.buildExportSnapshotFn === 'function') {
+    try {
+      const snapshotRows = opts.buildExportSnapshotFn(rawRows) || [];
+      const snapBySku = new Map(snapshotRows.map((r) => [String(r.sku || '').toUpperCase(), r]));
+      for (const live of rawRows) {
+        const skuKey = String(live.sku || '').toUpperCase();
+        const exp = snapBySku.get(skuKey);
+        const diffs = [];
+        if (!exp) {
+          diffs.push('missing from review export');
+        } else {
+          if (String(exp.bin_location || '') !== String(live.bin_location || '')) {
+            diffs.push(`bin export="${exp.bin_location}" vs live="${live.bin_location}"`);
+          }
+          if (String(exp.fitment_engine || '') !== String(live.fitment_engine || '')) {
+            diffs.push(`engine export="${exp.fitment_engine}" vs live="${live.fitment_engine}"`);
+          }
+          if (String(exp.hollander_number || '') !== String(live.hollander_number || '')) {
+            diffs.push(`hollander export="${exp.hollander_number}" vs live="${live.hollander_number}"`);
+          }
+          if (Number(exp.price_we_pull || 0) !== Number(live.price_we_pull || 0)) {
+            diffs.push(`price export=${exp.price_we_pull} vs live=${live.price_we_pull}`);
+          }
+        }
+        if (diffs.length > 0) {
+          driftMap.set(skuKey, diffs);
+          driftCount++;
+        }
+      }
+    } catch (_) {}
+  }
+
+  const byRule = {};
+  for (const spec of UNIVERSAL_RULES_SPEC) {
+    byRule[spec.id] = { id: spec.id, name: spec.name, severity: spec.severity, count: 0, sample_skus: [] };
+  }
+
+  let cleanCount = 0;
+  let blockedCount = 0;
+  let holdCount = 0;
+  let fixOnlyCount = 0;
+  let brokenPhotoCount = 0;
+  const flaggedSkus = [];
+
+  for (const row of rawRows) {
+    const skuKey = String(row.sku || '').toUpperCase();
+    const verdict = evaluateUniversalRules(row, {
+      allItems: rawRows,
+      uploadsDir,
+      exportDrift: driftMap.get(skuKey) || []
+    });
+
+    if (verdict.passed_all) {
+      cleanCount++;
+    } else {
+      if (verdict.hold_count > 0) holdCount++;
+      if (verdict.block_count > 0) blockedCount++;
+      if (verdict.block_count === 0 && verdict.hold_count === 0 && verdict.fix_count > 0) fixOnlyCount++;
+      if (verdict.failures.some((f) => f.rule_id === 'R7')) brokenPhotoCount++;
+
+      for (const f of verdict.failures) {
+        if (byRule[f.rule_id]) {
+          byRule[f.rule_id].count++;
+          if (byRule[f.rule_id].sample_skus.length < 25) {
+            byRule[f.rule_id].sample_skus.push(row.sku);
+          }
+        }
+      }
+      flaggedSkus.push({
+        sku: row.sku,
+        title: row.title,
+        price_we_pull: Number(row.price_we_pull || 0),
+        can_approve: verdict.can_approve,
+        requires_safety_hold: verdict.requires_safety_hold,
+        block: verdict.summary_badges.block,
+        hold: verdict.summary_badges.hold,
+        fix: verdict.summary_badges.fix
+      });
+    }
+  }
+
+  const report = {
+    run_code: runCode,
+    ruleset_version: RULESET_VERSION,
+    trigger_source: triggerSource,
+    actor,
+    total_scanned: rawRows.length,
+    clean_count: cleanCount,
+    blocked_count: blockedCount,
+    hold_count: holdCount,
+    fix_only_count: fixOnlyCount,
+    drift_count: driftCount,
+    broken_photo_count: brokenPhotoCount,
+    by_rule: byRule,
+    flagged_skus: flaggedSkus,
+    created_at: now
+  };
+
+  if (persist) {
+    try {
+      db.prepare(`
+        INSERT INTO universal_sweep_runs (
+          run_code, ruleset_version, trigger_source, actor,
+          total_scanned, clean_count, blocked_count, hold_count, fix_only_count,
+          drift_count, broken_photo_count, by_rule_json, flagged_skus_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        runCode, RULESET_VERSION, triggerSource, actor,
+        report.total_scanned, report.clean_count, report.blocked_count,
+        report.hold_count, report.fix_only_count, report.drift_count,
+        report.broken_photo_count, JSON.stringify(byRule),
+        JSON.stringify(flaggedSkus.slice(0, 500)), now
+      );
+      logSync(
+        'internal',
+        'universal_ruleset_sweep',
+        `${triggerSource}_sweep`,
+        runCode,
+        'success',
+        `Ruleset ${RULESET_VERSION} sweep (${triggerSource}): scanned=${report.total_scanned} | clean=${cleanCount} | blocked=${blockedCount} | safety_hold=${holdCount} | fix_only=${fixOnlyCount} | drift=${driftCount}`
+      );
+    } catch (_) {}
+  }
+
+  return report;
+}
+
+function getLatestSweepRuns(limit = 10) {
+  const rows = db.prepare('SELECT * FROM universal_sweep_runs ORDER BY id DESC LIMIT ?').all(Number(limit) || 10);
+  return rows.map((r) => {
+    let byRule = {};
+    let flaggedSkus = [];
+    try { byRule = JSON.parse(r.by_rule_json || '{}'); } catch (_) {}
+    try { flaggedSkus = JSON.parse(r.flagged_skus_json || '[]'); } catch (_) {}
+    return {
+      run_code: r.run_code,
+      ruleset_version: r.ruleset_version,
+      trigger_source: r.trigger_source,
+      actor: r.actor,
+      total_scanned: r.total_scanned,
+      clean_count: r.clean_count,
+      blocked_count: r.blocked_count,
+      hold_count: r.hold_count,
+      fix_only_count: r.fix_only_count,
+      drift_count: r.drift_count,
+      broken_photo_count: r.broken_photo_count,
+      by_rule: byRule,
+      flagged_skus: flaggedSkus,
+      created_at: r.created_at
+    };
+  });
+}
+
+/* ==================== CHRIS-APPROVED BATCH-FIX TICKET APPLIER ==================== */
+function applyBatchFixTicket(ticket = {}, opts = {}) {
+  const dryRun = ticket.dry_run !== false; // Safe preview by default unless explicitly confirmed!
+  const ruleId = String(ticket.rule_id || '').trim().toUpperCase();
+  const action = String(ticket.action || 'set_fields').trim();
+  const actor = String(ticket.approved_by || opts.actor || 'Chris Aldridge').trim();
+  const skuList = Array.isArray(ticket.skus) ? ticket.skus.map((s) => String(s).trim()).filter(Boolean) : [];
+  const fields = ticket.fields && typeof ticket.fields === 'object' ? ticket.fields : {};
+
+  if (!skuList.length) {
+    const err = new Error('Batch-fix ticket requires a non-empty skus array.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const ALLOWED_BATCH_FIELDS = new Set([
+    'hollander_number', 'interchange_number', 'fitment_engine', 'oem_part_number',
+    'category', 'condition_grade', 'brand', 'title', 'description', 'defect_disclosure',
+    'bin_location', 'weight_lbs', 'length_in', 'width_in', 'height_in', 'shipping_class',
+    'install_labor_hours', 'quantity'
+  ]);
+
+  const now = new Date().toISOString();
+  const results = [];
+
+  for (const sku of skuList) {
+    const row = db.prepare('SELECT * FROM inventory_items WHERE sku = ?').get(sku);
+    if (!row) {
+      results.push({ sku, ok: false, reason: 'SKU not found' });
+      continue;
+    }
+
+    const updates = {};
+    if (action === 'regenerate_r5_descriptions') {
+      updates.description = syncDescriptionWeightDimsFromFields(row.description || '', row);
+    } else if (action === 'append_r23_aspca_clause') {
+      updates.description = ensureAspcaDonationClause(row.description || '');
+    } else if (action === 'normalize_r10_titles') {
+      updates.title = buildSafeShortTitle(row.title || '', 70);
+    } else if (action === 'set_fields') {
+      for (const [k, v] of Object.entries(fields)) {
+        if (ALLOWED_BATCH_FIELDS.has(k)) updates[k] = v;
+      }
+      if (updates.hollander_number && !updates.interchange_number) {
+        updates.interchange_number = updates.hollander_number;
+      }
+    }
+
+    const changedKeys = Object.keys(updates).filter((k) => String(row[k] ?? '') !== String(updates[k] ?? ''));
+    if (!dryRun && changedKeys.length > 0) {
+      const setClause = changedKeys.map((k) => `${k} = ?`).join(', ');
+      db.prepare(`UPDATE inventory_items SET ${setClause}, updated_at = ? WHERE id = ?`)
+        .run(...changedKeys.map((k) => updates[k]), now, row.id);
+    }
+
+    const beforeAfter = changedKeys.map((k) => ({ field: k, before: row[k], after: updates[k] }));
+    results.push({ sku, ok: true, changed: beforeAfter.length > 0, diffs: beforeAfter });
+  }
+
+  const changedCount = results.filter((r) => r.changed).length;
+  if (!dryRun && changedCount > 0) {
+    logSync(
+      'internal',
+      'universal_batch_fix_ticket',
+      `${ruleId || 'BATCH'}_${action}`,
+      `BFT-${Date.now().toString(36).toUpperCase()}`,
+      'success',
+      `Batch-fix ticket (${ruleId || action}) applied by ${actor}: updated ${changedCount}/${skuList.length} SKU(s).`
+    );
+  }
+
+  return {
+    ok: true,
+    dry_run: dryRun,
+    rule_id: ruleId,
+    action,
+    approved_by: actor,
+    total_requested: skuList.length,
+    changed_count: changedCount,
+    results
+  };
+}
+
+module.exports = {
+  RULESET_VERSION,
+  ASPCA_DONATION_CLAUSE,
+  ASPCA_DONATION_HTML,
+  hasAspcaDonationClause,
+  ensureAspcaDonationClause,
+  UNIVERSAL_RULES_SPEC,
+  RULES_BY_ID,
+  PART_TYPE_CATEGORY_MAP,
+  PART_TYPE_LABOR_RANGES,
+  SIDED_PART_TYPES,
+  validateVinCheckDigit,
+  validateMpnFormat,
+  normalizePartFunctionKey,
+  buildSafeShortTitle,
+  buildSingleSourceDescriptionSpecs,
+  syncDescriptionWeightDimsFromFields,
+  evaluateUniversalRules,
+  evaluateIntakeGate,
+  runCatalogSweep,
+  getLatestSweepRuns,
+  applyBatchFixTicket
+};

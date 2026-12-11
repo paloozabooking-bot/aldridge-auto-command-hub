@@ -6,6 +6,10 @@
     counts: { total: 0, unreviewed: 0, approved: 0, needs_fix: 0, hold: 0, archived: 0 },
     reviewedPct: 0,
     rules: [],
+    rulesetVersion: 'v1.0',
+    rulesetSpec: [],
+    rulesetSummary: null,
+    latestSweep: null,
     rootCauseCategories: [],
     validationGate: null,
     lastValidationRun: null,
@@ -19,6 +23,8 @@
       review_status: 'all',
       tier: 'top200', // Default: Top 200 Active
       shipping_class: 'all',
+      rule: 'all',
+      ruleset_state: 'all',
       sort: 'price_desc', // Default: Highest Price -> Lowest Price
       search: ''
     },
@@ -60,6 +66,8 @@
       if (rwState.filters.review_status && rwState.filters.review_status !== 'all') qs.set('review_status', rwState.filters.review_status);
       if (rwState.filters.tier && rwState.filters.tier !== 'all') qs.set('tier', rwState.filters.tier);
       if (rwState.filters.shipping_class && rwState.filters.shipping_class !== 'all') qs.set('shipping_class', rwState.filters.shipping_class);
+      if (rwState.filters.rule && rwState.filters.rule !== 'all') qs.set('rule', rwState.filters.rule);
+      if (rwState.filters.ruleset_state && rwState.filters.ruleset_state !== 'all') qs.set('ruleset_state', rwState.filters.ruleset_state);
       if (rwState.filters.sort) qs.set('sort', rwState.filters.sort);
       if (rwState.filters.search) qs.set('search', rwState.filters.search);
 
@@ -73,6 +81,10 @@
       rwState.items = queueRes.items || [];
       rwState.counts = queueRes.counts || rwState.counts;
       rwState.reviewedPct = queueRes.reviewed_pct || 0;
+      rwState.rulesetVersion = queueRes.ruleset_version || 'v1.0';
+      rwState.rulesetSpec = queueRes.ruleset_spec || [];
+      rwState.rulesetSummary = queueRes.ruleset_summary || null;
+      rwState.latestSweep = queueRes.latest_sweep || null;
       rwState.rootCauseCategories = queueRes.root_cause_categories || [];
       rwState.validationGate = queueRes.validation_gate || null;
       if (queueRes.validation_gate?.latest_run && !rwState.lastValidationRun) {
@@ -171,6 +183,102 @@
     `;
   }
 
+  function renderUniversalRulesetSweepBanner() {
+    const sum = rwState.rulesetSummary || { version: rwState.rulesetVersion, total_rules: 23, clean: 0, can_approve: 0, blocked: 0, safety_hold: 0, fix_only: 0, by_rule: {} };
+    const sw = rwState.latestSweep;
+    const ruleOptions = (rwState.rulesetSpec || []).map((r) => {
+      const cnt = sum.by_rule?.[r.id]?.count || 0;
+      return `<option value="${esc(r.id)}">${esc(r.id)} (${esc(r.severity)}) — ${esc(r.name)} [${cnt}]</option>`;
+    }).join('');
+    return `
+      <div style="margin-bottom:0.85rem;padding:0.8rem 0.95rem;border-radius:8px;background:rgba(37,99,235,0.045);border:1px solid rgba(37,99,235,0.28);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.65rem;flex-wrap:wrap;margin-bottom:0.55rem;">
+          <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+            <strong style="font-size:0.86rem;">🛡️ Universal Fix Ruleset ${esc(sum.version || 'v1.0')} (23 Rules • R1–R23)</strong>
+            <span class="badge badge-ok">✓ ${sum.can_approve} Can Approve (${sum.clean} 100% Clean)</span>
+            <span class="badge badge-warn" style="background:#fee2e2;color:#b91c1c;">⛔ ${sum.blocked} Blocked</span>
+            <span class="badge badge-warn" style="background:#7f1d1d;color:#fff;">🛑 ${sum.safety_hold} Safety Hold (R18)</span>
+            <span class="badge badge-warn">⚠ ${sum.fix_only} Fix-Only</span>
+          </div>
+          <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-rw-run-sweep" onclick="window.runRwCatalogSweep()">🧹 Run 23-Rule Sweep Now</button>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.6rem;flex-wrap:wrap;padding-top:0.5rem;border-top:1px dashed rgba(37,99,235,0.23);">
+          <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">
+            <span style="font-size:0.75rem;font-weight:800;color:#1e293b;">BATCH ACTIONS (Manual Trigger Only):</span>
+            <button type="button" class="btn btn-primary btn-sm" onclick="window.runRwBatchDecision('approve_all_clean')">✓ Approve All Clean (${sum.can_approve})</button>
+            <select id="rw-batch-deny-rule" class="select" style="font-size:0.75rem;padding:0.24rem 0.45rem;width:auto;max-width:255px;">
+              ${ruleOptions || '<option value="R1">R1 — Hollander Blank</option>'}
+            </select>
+            <button type="button" class="btn btn-dark btn-sm" onclick="window.runRwBatchDecision('deny_by_rule')">✕ Deny All With Rule</button>
+            <button type="button" class="btn btn-outline btn-sm" style="border-color:#991b1b;color:#991b1b;" onclick="window.runRwBatchDecision('hold_all_safety')">🛑 Hold All R18 Safety (${sum.safety_hold})</button>
+          </div>
+          <div style="font-size:0.73rem;color:var(--text-secondary);">
+            ${sw
+              ? `Last Sweep (<strong>${esc(sw.trigger_source)}</strong> • ${esc((sw.created_at || '').slice(0, 19).replace('T', ' '))}): ${sw.total_scanned} scanned • ${sw.blocked_count} blocked • ${sw.hold_count} safety holds • ${sw.drift_count} R17 drift • ${sw.broken_photo_count} R7 photo`
+              : 'Nightly Sweep scheduled automatically (02:00 PT) — read-only audit, never auto-approves.'}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderItemUniversalRulesetPanel(item) {
+    const ur = item.universal_ruleset || {
+      ruleset_version: rwState.rulesetVersion,
+      passed_all: true,
+      can_approve: true,
+      requires_safety_hold: false,
+      block_count: 0,
+      hold_count: 0,
+      fix_count: 0,
+      failures: []
+    };
+    const failures = ur.failures || [];
+    const headerBg = ur.requires_safety_hold
+      ? 'rgba(153,27,27,0.12)'
+      : (!ur.can_approve
+        ? 'rgba(230,38,38,0.09)'
+        : (failures.length > 0 ? 'rgba(217,119,6,0.10)' : 'rgba(23,163,74,0.09)'));
+    const headerBorder = ur.requires_safety_hold
+      ? '#991b1b'
+      : (!ur.can_approve ? '#dc2626' : (failures.length > 0 ? '#d97706' : '#16a34a'));
+    const headerTitle = ur.requires_safety_hold
+      ? `🛑 SAFETY HOLD REQUIRED (${ur.hold_count} HOLD, ${ur.block_count} BLOCK, ${ur.fix_count} FIX) — Physical Inspection Required`
+      : (!ur.can_approve
+        ? `⛔ APPROVE BLOCKED — ${ur.block_count} Hard Rule(s) Must Be Fixed (${ur.fix_count} Additional Fix)`
+        : (failures.length > 0
+          ? `⚠ ${ur.fix_count} Non-Blocking Fix Flag(s) — Review Before Approving`
+          : '✓ ALL 23 UNIVERSAL RULES CLEAN — READY TO APPROVE'));
+
+    return `
+      <div style="margin-bottom:0.95rem;padding:0.8rem 0.95rem;border-radius:8px;background:${headerBg};border:1.5px solid ${headerBorder};">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:${failures.length ? '0.55rem' : '0'};">
+          <strong style="font-size:0.84rem;color:${headerBorder};">${headerTitle}</strong>
+          <span style="font-size:0.72rem;color:var(--text-secondary);">Ruleset ${esc(ur.ruleset_version || 'v1.0')} • Checked Live</span>
+        </div>
+        ${failures.length > 0 ? `
+          <div style="display:flex;flex-direction:column;gap:0.4rem;max-height:240px;overflow-y:auto;">
+            ${failures.map((f) => {
+              const sevBg = f.severity === 'HOLD' ? '#7f1d1d' : (f.severity === 'BLOCK' ? '#dc2626' : '#d97706');
+              return `
+                <div style="padding:0.45rem 0.6rem;background:#fff;border:1px solid var(--border-light);border-left:4px solid ${sevBg};border-radius:6px;font-size:0.78rem;">
+                  <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.15rem;">
+                    <span style="background:${sevBg};color:#fff;font-size:0.68rem;font-weight:800;padding:0.1rem 0.4rem;border-radius:4px;">${esc(f.rule_id)} • ${esc(f.severity)}</span>
+                    <strong>${esc(f.name)}</strong>
+                  </div>
+                  <div style="color:#1e293b;"><strong>Found:</strong> ${esc(f.detail)}</div>
+                  <div style="color:#15803d;"><strong>Fix Needed:</strong> ${esc(f.fix)}</div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
   function renderWorkspace() {
     const host = document.getElementById('staff-item-review-host');
     if (!host) return;
@@ -184,10 +292,10 @@
       <div class="surface-card" style="margin-bottom:1.1rem;border-left:4px solid #2563eb;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:0.8rem;">
           <div>
-            <div class="eyebrow-label" style="color:#2563eb;">ZERO HARDCODED DEFAULTS • ITEM-SPECIFIC MARKET PRICING &amp; BOOK LABOR ($174.99/HR) • CONDITION-EDITED BAY DISCLAIMER</div>
-            <h3 style="margin:0.15rem 0 0.3rem;">Item-by-Item Manual Review &amp; Global Workflow Propagation Studio (v35.2)</h3>
+            <div class="eyebrow-label" style="color:#2563eb;">UNIVERSAL 23-RULE GATE (R1–R23) • ITEM-SPECIFIC PRICING &amp; BOOK LABOR ($174.99/HR) • NIGHTLY SWEEP</div>
+            <h3 style="margin:0.15rem 0 0.3rem;">Item-by-Item Manual Review &amp; Global Workflow Propagation Studio (v36.0)</h3>
             <p style="margin:0;font-size:0.82rem;color:var(--text-secondary);">
-              Sorted <strong>Highest Price → Lowest Price</strong> (Top 200 Active default). Every item carries its own researched market/condition price, exact book labor hours ($174.99/hr), bay install total, and item-specific installation disclaimer across all feeds (auto-stripped on eBay US).
+              Sorted <strong>Highest Price → Lowest Price</strong> (Top 200 Active default). Every item is evaluated live against all 23 Universal Fix Rules — <strong>Approve is blocked</strong> whenever any BLOCK or Safety HOLD rule fails. Nothing auto-approves.
             </p>
           </div>
           <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
@@ -210,7 +318,7 @@
             <div style="font-size:0.71rem;color:var(--text-secondary);font-weight:700;">UNREVIEWED</div>
             <div style="font-size:1.25rem;font-weight:900;color:#64748b;">${c.unreviewed}</div>
           </div>
-          <div style="padding:0.55rem 0.75rem;border-radius:8px;background:rgba(22,163,74,0.08);border:1px solid rgba(22,163,74,0.28);">
+          <div style="padding:0.55rem 0.75rem;border-radius:8px;background:rgba(23,163,74,0.08);border:1px solid rgba(23,163,74,0.28);">
             <div style="font-size:0.71rem;color:#15803d;font-weight:700;">✓ APPROVED</div>
             <div style="font-size:1.25rem;font-weight:900;color:#15803d;">${c.approved}</div>
           </div>
@@ -218,9 +326,9 @@
             <div style="font-size:0.71rem;color:#b45309;font-weight:700;">⚠ NEEDS FIX</div>
             <div style="font-size:1.25rem;font-weight:900;color:#b45309;">${c.needs_fix}</div>
           </div>
-          <div style="padding:0.55rem 0.75rem;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-light);">
-            <div style="font-size:0.71rem;color:var(--text-secondary);font-weight:700;">HARD-CODED RULES</div>
-            <div style="font-size:1.25rem;font-weight:900;color:#7c3aed;">${activeRulesCount}</div>
+          <div style="padding:0.55rem 0.75rem;border-radius:8px;background:rgba(153,27,27,0.08);border:1px solid rgba(153,27,27,0.28);">
+            <div style="font-size:0.71rem;color:#991b1b;font-weight:700;">🛑 HOLD</div>
+            <div style="font-size:1.25rem;font-weight:900;color:#991b1b;">${c.hold}</div>
           </div>
           <div style="padding:0.55rem 0.75rem;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-light);">
             <div style="font-size:0.71rem;color:var(--text-secondary);font-weight:700;">PLATFORMS</div>
@@ -228,17 +336,24 @@
           </div>
         </div>
 
+        ${renderUniversalRulesetSweepBanner()}
         ${renderValidationGatePanel()}
 
         <!-- Sub-view Switcher -->
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
-          <button type="button" class="btn btn-sm ${rwState.subview === 'reviewer' ? 'btn-primary' : 'btn-outline'}" onclick="window.setRwSubview('reviewer')">🔍 1. Item-by-Item Reviewer (${rwState.items.length})</button>
+          <button type="button" class="btn btn-sm ${rwState.subview === 'reviewer' ? 'btn-primary' : 'btn-outline'}" onclick="window.setRwSubview('reviewer')">🔍 1. Approve / Deny Reviewer (${rwState.items.length})</button>
           <button type="button" class="btn btn-sm ${rwState.subview === 'rules' ? 'btn-primary' : 'btn-outline'}" onclick="window.setRwSubview('rules')">⚡ 2. Hard-Coded Rules &amp; System Propagation (${activeRulesCount})</button>
           <button type="button" class="btn btn-sm ${rwState.subview === 'platforms' ? 'btn-primary' : 'btn-outline'}" onclick="window.setRwSubview('platforms')">🌐 3. All-Platform Registry (16 Channels) + Feeds</button>
         </div>
       </div>
 
       <div id="rw-subview-body"></div>
+      <div id="rw-photo-lightbox" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,0.92);align-items:center;justify-content:center;padding:1.5rem;" onclick="window.closeRwPhotoLightbox()">
+        <div style="position:relative;max-width:95vw;max-height:92vh;" onclick="event.stopPropagation()">
+          <button type="button" class="btn btn-dark btn-sm" style="position:absolute;top:-12px;right:-12px;z-index:2;" onclick="window.closeRwPhotoLightbox()">✕ Close</button>
+          <img id="rw-photo-lightbox-img" src="" alt="Full size part photo" style="max-width:92vw;max-height:88vh;object-fit:contain;border-radius:10px;background:#0f172a;" />
+        </div>
+      </div>
     `;
 
     if (rwState.subview === 'reviewer') renderReviewerSubview();
@@ -256,11 +371,11 @@
         ${ch.passed ? '✓' : '✕'} ${esc(ch.label)}
       </span>`).join('');
     return `
-      <div style="margin-bottom:0.85rem;padding:0.65rem 0.85rem;border-radius:8px;background:${okAll ? 'rgba(22,163,74,0.08)' : 'rgba(220,38,38,0.08)'};border:1px solid ${okAll ? 'rgba(22,163,74,0.35)' : 'rgba(220,38,38,0.35)'};font-size:0.78rem;">
+      <div style="margin-bottom:0.85rem;padding:0.65rem 0.85rem;border-radius:8px;background:${okAll ? 'rgba(23,163,74,0.08)' : 'rgba(230,38,38,0.08)'};border:1px solid ${okAll ? 'rgba(23,163,74,0.35)' : 'rgba(230,38,38,0.35)'};font-size:0.78rem;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem;">
           <strong style="color:${okAll ? '#15803d' : '#b91c1c'};">
             ⚡ Last Save Live Push (${esc(rep.sku)}):
-            Shopify = ${rep.shopify_synced ? '✓ PUSHED LIVE' : esc(rep.shopify_detail?.reason || rep.shopify_detail?.error || 'Queued/Local')} •
+            Shopify = ${rep.shopify_synced ? '✓ PUSHED LIVE' : esc(rep.shopify_detail?.reason || rep.shopify_detail?.error || 'Not pushed (denied/local)')} •
             Feeds = ${okAll ? '✓ 0 ERRORS ACROSS ALL CHANNELS' : `${feeds.total_errors} ERROR(S)`}
           </strong>
         </div>
@@ -286,6 +401,12 @@
           { key: 'platform_compliance_leak', label: 'Platform Compliance (eBay Links / QR / Field Rule)' }
         ];
 
+    const sumByRule = rwState.rulesetSummary?.by_rule || {};
+    const ruleFilterOptions = (rwState.rulesetSpec || []).map((r) => {
+      const cnt = sumByRule[r.id]?.count || 0;
+      return `<option value="${esc(r.id)}" ${f.rule === r.id ? 'selected' : ''}>${esc(r.id)} (${esc(r.severity)}) ${esc(r.name)} [${cnt}]</option>`;
+    }).join('');
+
     const filterBar = `
       <div class="surface-card" style="margin-bottom:1rem;padding:0.85rem 1rem;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.65rem;flex-wrap:wrap;">
@@ -301,6 +422,18 @@
             `).join('')}
           </div>
           <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
+            <select class="select" style="font-size:0.78rem;padding:0.28rem 0.5rem;width:auto;font-weight:700;" onchange="window.setRwFilter('ruleset_state', this.value)" title="Filter by 23-rule verdict">
+              <option value="all" ${f.ruleset_state === 'all' ? 'selected' : ''}>🛡️ All Rule States</option>
+              <option value="can_approve" ${f.ruleset_state === 'can_approve' ? 'selected' : ''}>✓ Can Approve (0 Block/Hold)</option>
+              <option value="clean" ${f.ruleset_state === 'clean' ? 'selected' : ''}>✓ 100% Clean (0 Failures)</option>
+              <option value="blocked" ${f.ruleset_state === 'blocked' ? 'selected' : ''}>⛔ Blocked (BLOCK)</option>
+              <option value="hold" ${f.ruleset_state === 'hold' ? 'selected' : ''}>🛑 Safety Hold (R18)</option>
+              <option value="fix" ${f.ruleset_state === 'fix' ? 'selected' : ''}>⚠ Has Fix Flag</option>
+            </select>
+            <select class="select" style="font-size:0.78rem;padding:0.28rem 0.5rem;width:auto;max-width:210px;" onchange="window.setRwFilter('rule', this.value)" title="Filter by specific rule R1–R23">
+              <option value="all" ${f.rule === 'all' ? 'selected' : ''}>All 23 Rules (R1–R23)</option>
+              ${ruleFilterOptions}
+            </select>
             <select class="select" style="font-size:0.78rem;padding:0.28rem 0.5rem;width:auto;font-weight:700;" onchange="window.setRwFilter('sort', this.value)" title="Sort order">
               <option value="price_desc" ${f.sort === 'price_desc' ? 'selected' : ''}>💰 Highest Price → Lowest</option>
               <option value="price_asc" ${f.sort === 'price_asc' ? 'selected' : ''}>Lowest Price → Highest</option>
@@ -317,7 +450,7 @@
               <option value="parcel_calculated" ${f.shipping_class === 'parcel_calculated' ? 'selected' : ''}>Parcel Shippable</option>
               <option value="local_pickup_only" ${f.shipping_class === 'local_pickup_only' ? 'selected' : ''}>Local Pickup Only</option>
             </select>
-            <input type="search" class="input" style="max-width:205px;font-size:0.8rem;padding:0.3rem 0.55rem;" placeholder="Search SKU, OEM, vehicle..." value="${esc(f.search)}" oninput="window.setRwSearchDebounced(this.value)" />
+            <input type="search" class="input" style="max-width:190px;font-size:0.8rem;padding:0.3rem 0.55rem;" placeholder="Search SKU, OEM, vehicle..." value="${esc(f.search)}" oninput="window.setRwSearchDebounced(this.value)" />
           </div>
         </div>
       </div>
@@ -330,7 +463,7 @@
           <p style="font-size:0.85rem;color:var(--text-secondary);max-width:560px;margin:0 auto 1rem;">
             ${rwState.counts.total === 0
               ? 'Your local database currently has 0 inventory items. On production, Shopify Co-Master hydrates all active SKUs automatically.'
-              : 'Try switching Tier to <strong>All Tiers</strong> or clearing your search filter.'}
+              : 'Try switching Tier to <strong>All Tiers</strong> or clearing your rule/search filter.'}
           </p>
           <button type="button" class="btn btn-outline btn-sm" onclick="window.resetRwFilters()">Reset Filters</button>
         </div>`;
@@ -340,6 +473,9 @@
     const photos = (item.photos || []).filter((u) => !/\.qr\.png(\?|$)/i.test(String(u)));
     const activePhoto = photos[rwState.selectedPhotoIdx] || photos[0] || '';
     const pr = item.platform_readiness || { summary: { ready: 0, warn: 0, blocked: 0, total: 16 }, platforms: {} };
+    const ur = item.universal_ruleset || { can_approve: true, requires_safety_hold: false, block_count: 0, hold_count: 0, fix_count: 0, failures: [] };
+    const canApprove = Boolean(ur.can_approve);
+    const hardBlockTotal = (ur.block_count || 0) + (ur.hold_count || 0);
     const platEntries = Object.values(pr.platforms || {});
     const statusColors = {
       approved: 'badge-ok',
@@ -351,36 +487,50 @@
 
     body.innerHTML = filterBar + renderLastLiveSyncBanner() + `
       <div class="surface-card" style="margin-bottom:1rem;">
-        <!-- Navigation Header -->
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;padding-bottom:0.85rem;margin-bottom:0.95rem;border-bottom:1px solid var(--border-light);">
+        <!-- Navigation Header + Prominent Title / Price / Approve-Deny Bar -->
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;padding-bottom:0.85rem;margin-bottom:0.85rem;border-bottom:1px solid var(--border-light);">
           <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
             <button type="button" class="btn btn-outline btn-sm" onclick="window.stepRwItem(-1)" ${rwState.currentIndex <= 0 ? 'disabled' : ''}>← Prev</button>
             <strong class="mono" style="font-size:0.9rem;">Item ${rwState.currentIndex + 1} / ${rwState.items.length}</strong>
             <button type="button" class="btn btn-outline btn-sm" onclick="window.stepRwItem(1)" ${rwState.currentIndex >= rwState.items.length - 1 ? 'disabled' : ''}>Next →</button>
-            <span class="badge badge-ok mono" style="font-size:0.85rem;">$${Number(item.price_we_pull || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+            <span class="badge badge-ok mono" style="font-size:0.95rem;">$${Number(item.price_we_pull || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
             <span class="badge badge-dark mono">${esc(item.sku)}</span>
             <span class="badge ${statusColors[item.review_status] || 'badge-dark'}">${esc(String(item.review_status || 'unreviewed').toUpperCase())}</span>
-            <span class="badge ${item.deployment_tier === 'top200' ? 'badge-ok' : 'badge-warn'}">${item.deployment_tier === 'top200' ? '🎯 TOP 200 ACTIVE' : '📦 OVERFLOW RESERVE'}</span>
+            <span class="badge ${item.deployment_tier === 'top200' ? 'badge-ok' : 'badge-warn'}">${item.deployment_tier === 'top200' ? '🎯 TOP 200' : '📦 OVERFLOW'}</span>
           </div>
           <div style="display:flex;align-items:center;gap:0.65rem;flex-wrap:wrap;">
             <label style="font-size:0.78rem;display:flex;align-items:center;gap:0.3rem;cursor:pointer;font-weight:700;color:#15803d;">
               <input type="checkbox" id="rw-sync-shopify-chk" ${rwState.syncShopifyOnSave ? 'checked' : ''} onchange="window.toggleRwShopifySync(this.checked)" />
-              ⚡ Auto-Push Live to Shopify + All 16 Feeds on Save
+              ⚡ Auto-Push Live to Shopify on Approve
             </label>
-            <span style="font-size:0.74rem;color:var(--text-secondary);"><code>Alt+←/→</code> Nav • <code>Alt+A</code> Approve</span>
+            <span style="font-size:0.74rem;color:var(--text-secondary);"><code>Alt+←/→</code> Nav • <code>Alt+A</code> Approve • <code>Alt+F</code> Deny</span>
           </div>
         </div>
 
+        <div style="margin-bottom:0.8rem;">
+          <h4 style="margin:0 0 0.25rem;font-size:1.05rem;">${esc(item.title || '(Untitled Listing)')}</h4>
+          <div style="font-size:0.78rem;color:var(--text-secondary);">
+            Donor: <strong>${esc(`${item.fitment_years || ''} ${item.fitment_make || ''} ${item.fitment_model || ''}`.trim() || 'Unknown')}</strong>
+            • Engine: <strong>${esc(item.fitment_engine || 'BLANK (R2)')}</strong>
+            • Hollander: <strong class="mono">${esc(item.hollander_number || item.interchange_number || 'BLANK (R1)')}</strong>
+            • OEM MPN: <strong class="mono">${esc(item.oem_part_number || 'Unstamped')}</strong>
+            • Bin: <strong class="mono">${esc(item.bin_location || 'N/A')}</strong>
+          </div>
+        </div>
+
+        ${renderItemUniversalRulesetPanel(item)}
+
         <div class="grid-2" style="align-items:start;">
-          <!-- LEFT COLUMN: Photos + Multi-Platform Readiness Matrix -->
+          <!-- LEFT COLUMN: Full-Size Product Photo + Multi-Platform Readiness Matrix -->
           <div style="display:flex;flex-direction:column;gap:0.9rem;">
-            <div style="background:#0f172a;border-radius:10px;overflow:hidden;min-height:260px;display:flex;align-items:center;justify-content:center;position:relative;">
+            <div style="background:#0f172a;border-radius:10px;overflow:hidden;min-height:360px;display:flex;align-items:center;justify-content:center;position:relative;">
               ${activePhoto
-                ? `<img src="${esc(activePhoto)}" alt="${esc(item.title)}" style="max-width:100%;max-height:360px;object-fit:contain;" />`
-                : `<div style="color:#94a3b8;padding:2rem;text-align:center;">No clean part photo attached yet</div>`}
-              <div style="position:absolute;top:8px;left:8px;background:${/\.ref2\.(jpe?g|png)(\?|$)/i.test(activePhoto) ? 'rgba(217,119,6,0.94)' : 'rgba(22,163,74,0.92)'};color:#fff;font-size:0.71rem;font-weight:800;padding:0.2rem 0.55rem;border-radius:4px;">
+                ? `<img src="${esc(activePhoto)}" alt="${esc(item.title)}" onclick="window.openRwPhotoLightbox('${esc(activePhoto)}')" title="Click to view full size" style="max-width:100%;max-height:520px;object-fit:contain;cursor:zoom-in;" />`
+                : `<div style="color:#f87171;padding:2rem;text-align:center;font-weight:700;">⛔ R7 BLOCK: No actual removed-part photo attached</div>`}
+              <div style="position:absolute;top:8px;left:8px;background:${/\.ref2\.(jpe?g|png)(\?|$)/i.test(activePhoto) ? 'rgba(217,119,6,0.94)' : 'rgba(23,163,74,0.92)'};color:#fff;font-size:0.71rem;font-weight:800;padding:0.2rem 0.55rem;border-radius:4px;">
                 ${/\.ref2\.(jpe?g|png)(\?|$)/i.test(activePhoto) ? 'PHOTO 2 — STOCK / REFERENCE ILLUSTRATION' : `PHOTO ${rwState.selectedPhotoIdx + 1} — ACTUAL PHYSICAL PART`}
               </div>
+              ${activePhoto ? `<button type="button" class="btn btn-dark btn-sm" style="position:absolute;top:8px;right:8px;font-size:0.72rem;padding:0.2rem 0.5rem;" onclick="window.openRwPhotoLightbox('${esc(activePhoto)}')">🔍 Full Size</button>` : ''}
               <div style="position:absolute;bottom:8px;right:8px;background:rgba(15,23,42,0.82);color:#fff;font-size:0.72rem;padding:0.2rem 0.5rem;border-radius:4px;">
                 ${photos.length} clean photo(s) • Security: ${esc(item.security_mark_code || 'N/A')}
               </div>
@@ -415,7 +565,7 @@
               </div>
               <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:0.35rem;">
                 ${platEntries.map((pe) => {
-                  const bg = pe.state === 'ready' ? 'rgba(22,163,74,0.1)' : pe.state === 'warn' ? 'rgba(217,119,6,0.12)' : 'rgba(220,38,38,0.1)';
+                  const bg = pe.state === 'ready' ? 'rgba(23,163,74,0.1)' : pe.state === 'warn' ? 'rgba(217,119,6,0.12)' : 'rgba(230,38,38,0.1)';
                   const fg = pe.state === 'ready' ? '#15803d' : pe.state === 'warn' ? '#b45309' : '#b91c1c';
                   const icon = pe.state === 'ready' ? '✓' : pe.state === 'warn' ? '!' : '✕';
                   const tip = [...(pe.issues || []), ...(pe.warnings || [])].join(' | ') || 'Ready for export';
@@ -444,10 +594,10 @@
             </div>
           </div>
 
-          <!-- RIGHT COLUMN: Complete Inline Item Editor + Root Cause + 1-Click Hard-Code -->
+          <!-- RIGHT COLUMN: Complete Inline Item Editor + Root Cause + Approve / Deny / Safety Hold -->
           <form id="rw-item-form" onsubmit="event.preventDefault();window.saveRwCurrentItem('approved', true);">
             <div class="form-group">
-              <label for="rw-title">Listing Title (<span id="rw-title-len">${String(item.title || '').length}</span>/80 eBay/CL chars)</label>
+              <label for="rw-title">Listing Title (<span id="rw-title-len">${String(item.title || '').length}</span>/70 R10 cap)</label>
               <input type="text" id="rw-title" class="input" value="${esc(item.title)}" oninput="document.getElementById('rw-title-len').textContent=this.value.length" />
             </div>
 
@@ -466,8 +616,10 @@
               <div class="form-group">
                 <label for="rw-condition-grade">Condition Grade</label>
                 <select id="rw-condition-grade" class="select">
-                  <option value="used_tested_oem" ${item.condition_grade !== 'core_rebuildable' && item.condition_grade !== 'new_oem' ? 'selected' : ''}>Tested Working OEM</option>
+                  <option value="used_tested_oem" ${!['core_rebuildable', 'new_oem', 'for_parts_needs_repair', 'aftermarket_used'].includes(item.condition_grade) ? 'selected' : ''}>Tested Working OEM</option>
+                  <option value="for_parts_needs_repair" ${item.condition_grade === 'for_parts_needs_repair' ? 'selected' : ''}>For Parts / Needs Repair</option>
                   <option value="core_rebuildable" ${item.condition_grade === 'core_rebuildable' ? 'selected' : ''}>Rebuildable Core</option>
+                  <option value="aftermarket_used" ${item.condition_grade === 'aftermarket_used' ? 'selected' : ''}>Aftermarket (Used)</option>
                   <option value="new_oem" ${item.condition_grade === 'new_oem' ? 'selected' : ''}>New OEM</option>
                 </select>
               </div>
@@ -483,7 +635,7 @@
                 <input type="text" id="rw-oem" class="input mono" value="${esc(item.oem_part_number)}" placeholder="Blank if unstamped" />
               </div>
               <div class="form-group">
-                <label for="rw-hollander">Hollander / Interchange #</label>
+                <label for="rw-hollander">Hollander / Interchange # (R1)</label>
                 <input type="text" id="rw-hollander" class="input mono" value="${esc(item.hollander_number || item.interchange_number)}" />
               </div>
             </div>
@@ -502,7 +654,7 @@
                 <input type="text" id="rw-model" class="input" value="${esc(item.fitment_model)}" />
               </div>
               <div class="form-group">
-                <label for="rw-engine">Engine</label>
+                <label for="rw-engine">Engine (R2)</label>
                 <input type="text" id="rw-engine" class="input" value="${esc(item.fitment_engine)}" />
               </div>
             </div>
@@ -521,7 +673,7 @@
                 <input type="number" step="0.01" id="rw-install" class="input mono" value="${Number(item.bay_install_total || item.price_pull_install || 0).toFixed(2)}" readonly style="background:var(--bg-subtle);font-weight:800;" />
               </div>
               <div class="form-group">
-                <label for="rw-qty">Qty</label>
+                <label for="rw-qty">Qty (R22)</label>
                 <input type="number" min="0" id="rw-qty" class="input mono" value="${Number(item.quantity ?? 1)}" />
               </div>
             </div>
@@ -578,7 +730,7 @@
             </div>
 
             <div class="form-group">
-              <label for="rw-defect">Defect Disclosure / Condition Inspection Note</label>
+              <label for="rw-defect">Defect Disclosure / Condition Inspection Note (R21 — Actual Defects or Blank)</label>
               <input type="text" id="rw-defect" class="input" value="${esc(item.defect_disclosure)}" />
             </div>
 
@@ -601,9 +753,11 @@
             </div>
 
             <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
-              <button type="submit" class="btn btn-primary" style="flex:2;">✓ Save, Push Live &amp; Approve → Next</button>
-              <button type="button" class="btn btn-dark" style="flex:1;" onclick="window.saveRwCurrentItem('needs_fix', true)">⚠ Flag Needs Fix → Next</button>
-              <button type="button" class="btn btn-outline" onclick="window.saveRwCurrentItem('hold', true)">⏸ Hold</button>
+              <button type="submit" class="btn btn-primary" style="flex:2;${canApprove ? '' : 'opacity:0.65;background:#94a3b8;border-color:#94a3b8;'}" title="${canApprove ? 'Approve & push live' : 'Fix all BLOCK/HOLD rules above first (or save edits below to re-evaluate)'}">
+                ${canApprove ? '✓ Approve & Push Live → Next' : `⛔ Approve Blocked (${hardBlockTotal} Hard Rule(s)) — Save Fixes First`}
+              </button>
+              <button type="button" class="btn btn-dark" style="flex:1;" onclick="window.saveRwCurrentItem('needs_fix', true)">✕ Deny (Needs Fix) → Next</button>
+              <button type="button" class="btn btn-outline" style="${ur.requires_safety_hold ? 'border-color:#991b1b;color:#991b1b;font-weight:800;' : ''}" onclick="window.saveRwCurrentItem('hold', true)">🛑 Safety Hold</button>
             </div>
           </form>
         </div>
@@ -839,9 +993,79 @@
   };
 
   window.resetRwFilters = function () {
-    rwState.filters = { review_status: 'all', tier: 'top200', shipping_class: 'all', sort: 'price_desc', search: '' };
+    rwState.filters = { review_status: 'all', tier: 'top200', shipping_class: 'all', rule: 'all', ruleset_state: 'all', sort: 'price_desc', search: '' };
     rwState.currentIndex = 0;
     loadReviewWorkspace();
+  };
+
+  window.openRwPhotoLightbox = function (url) {
+    const box = document.getElementById('rw-photo-lightbox');
+    const img = document.getElementById('rw-photo-lightbox-img');
+    if (box && img && url) {
+      img.src = url;
+      box.style.display = 'flex';
+    }
+  };
+
+  window.closeRwPhotoLightbox = function () {
+    const box = document.getElementById('rw-photo-lightbox');
+    if (box) box.style.display = 'none';
+  };
+
+  window.runRwCatalogSweep = async function () {
+    const btn = document.getElementById('btn-rw-run-sweep');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Running 23-Rule Sweep...'; }
+    try {
+      const res = await apiJson('/api/review-workspace/sweep/run', {
+        method: 'POST',
+        body: JSON.stringify({ trigger_source: 'manual', actor: 'Chris Aldridge' })
+      });
+      const sw = res.sweep || {};
+      rwState.latestSweep = sw;
+      toast(
+        `✓ 23-Rule Sweep ${sw.run_code || ''}: ${sw.total_scanned || 0} scanned • ${sw.clean_count || 0} clean • ${sw.blocked_count || 0} blocked • ${sw.hold_count || 0} safety holds • ${sw.drift_count || 0} R17 drift.`,
+        'ok'
+      );
+      const cur = rwState.items[rwState.currentIndex]?.sku || null;
+      await loadReviewWorkspace(cur);
+    } catch (err) {
+      toast(`Sweep failed: ${err.message}`, 'err');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '🧹 Run 23-Rule Sweep Now'; }
+    }
+  };
+
+  window.runRwBatchDecision = async function (action) {
+    const ruleId = action === 'deny_by_rule'
+      ? (document.getElementById('rw-batch-deny-rule')?.value || 'R1')
+      : '';
+    const promptMsg = action === 'approve_all_clean'
+      ? `Approve ALL clean items in the current tier (${rwState.filters.tier || 'all'}) that pass every hard BLOCK/HOLD universal rule with verified price & labor?\n\n(Blocked and Safety Hold items are automatically skipped.)`
+      : action === 'hold_all_safety'
+        ? 'Move ALL items flagged with R18 Safety Hold into HOLD status (physical inspection required)?'
+        : `Deny (Needs Fix) ALL items currently failing ${ruleId}?`;
+    if (!confirm(promptMsg)) return;
+
+    try {
+      const res = await apiJson('/api/review-workspace/batch-decision', {
+        method: 'POST',
+        body: JSON.stringify({
+          action,
+          rule_id: ruleId,
+          tier: rwState.filters.tier || 'all',
+          sync_shopify: action === 'approve_all_clean' && rwState.syncShopifyOnSave,
+          actor: 'Chris Aldridge'
+        })
+      });
+      toast(
+        `✓ Batch ${action}${ruleId ? ` (${ruleId})` : ''}: updated ${res.affected_count || 0} SKU(s), skipped ${res.skipped_count || 0}.`,
+        'ok'
+      );
+      const cur = rwState.items[rwState.currentIndex]?.sku || null;
+      await loadReviewWorkspace(cur);
+    } catch (err) {
+      toast(`Batch action failed: ${err.message}`, 'err');
+    }
   };
 
   window.stepRwItem = function (delta) {

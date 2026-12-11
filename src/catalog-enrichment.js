@@ -548,7 +548,8 @@ function buildRichStructuredDescription(item = {}, settings = {}) {
     specLine
   ].filter(Boolean);
 
-  return dedupeSentences(stripOffPlatformViolations(parts.join(' ')));
+  const { ensureAspcaDonationClause } = require('./universal-fix-ruleset');
+  return ensureAspcaDonationClause(dedupeSentences(stripOffPlatformViolations(parts.join(' '))));
 }
 
 function enrichAllActiveInventoryInDb() {
