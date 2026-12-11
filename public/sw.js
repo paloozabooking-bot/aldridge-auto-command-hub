@@ -1,11 +1,11 @@
-const CACHE_NAME = 'aldridge-autos-hub-v35.2';
+const CACHE_NAME = 'aldridge-autos-hub-v36.0';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
-  '/styles.css?v=35.2',
-  '/app.js?v=35.2',
-  '/review-workspace.js?v=35.2',
-  '/voice-geo-b2b.js?v=35.2',
+  '/styles.css?v=36.0',
+  '/app.js?v=36.0',
+  '/review-workspace.js?v=36.0',
+  '/voice-geo-b2b.js?v=36.0',
   '/storefront-menu.js?v=30.0',
   '/sourcing-storefront.js?v=30.0',
   '/vin-aggregator-ui.js?v=30.0',

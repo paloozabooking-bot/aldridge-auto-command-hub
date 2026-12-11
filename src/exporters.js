@@ -24,6 +24,7 @@ const {
 const { generateAllPolicies } = require('./policies');
 const { csvEscape, xmlEscape, parseCsv } = require('./exporters-csv-utils');
 const { isQrCardUrl } = require('./qr-card');
+const { ensureAspcaDonationClause } = require('./universal-fix-ruleset');
 const {
   resolvePartTaxonomyAndMetafields,
   sanitizeVerifiedMpn,
@@ -347,7 +348,7 @@ function buildCleanPlainListingDesc(item, settings, { includeBayInstall = true }
   if (includeBayInstall && est.disclaimer) {
     plainBody = ensureBayInstallDisclaimerInDescription(plainBody, item, est.quote);
   }
-  return ensureStockPhotoDisclosure(plainBody);
+  return ensureAspcaDonationClause(ensureStockPhotoDisclosure(plainBody));
 }
 
 function renderCleanOemSpecHtml(item, settings, templateKey = 'shopify_direct_html_template') {
@@ -399,7 +400,7 @@ function renderCleanOemSpecHtml(item, settings, templateKey = 'shopify_direct_ht
   } else {
     renderedHtml = stripBayInstallBlocks(renderedHtml);
   }
-  return ensureStockPhotoDisclosure(renderedHtml, { html: true });
+  return ensureAspcaDonationClause(ensureStockPhotoDisclosure(renderedHtml, { html: true }), { html: true });
 }
 
 function renderShopifyHtml(item, settings) {
@@ -437,7 +438,7 @@ function renderLocalMarketplacePacket(item, settings) {
     .replaceAll('{{DIMENSIONS_IN}}', `${dims.length_in}x${dims.width_in}x${dims.height_in}`)
     .replaceAll('{{SHIPPING_SUMMARY_LABEL}}', heavyPickupOnly ? 'Local Pickup Only' : 'Calculated Parcel Shipping')
     .replaceAll('{{BIN_LOCATION}}', item.bin_location || 'BAY-B');
-  return ensureStockPhotoDisclosure(ensureBayInstallDisclaimerInDescription(renderedLocal, item, est.quote));
+  return ensureAspcaDonationClause(ensureStockPhotoDisclosure(ensureBayInstallDisclaimerInDescription(renderedLocal, item, est.quote)));
 }
 
 function renderCraigslistDescription(item, settings, baseUrl = '') {
@@ -5286,6 +5287,7 @@ module.exports = {
   isHeavyLocalPickupItem,
   renderShopifyHtml,
   renderEbayHtml,
+  buildCleanPlainListingDesc,
   importInventoryCsv,
   generateMasterImportTemplateCsv,
   generateShopifyCsv,

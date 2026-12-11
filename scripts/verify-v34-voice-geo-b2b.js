@@ -20,14 +20,15 @@ async function main() {
   console.log(`[Verify v34.0] Running against isolated temp DATA_DIR=${tmpDir} on ${base}`);
 
   try {
-    // 1. Verify /api/health v35.2 flags
+    // 1. Verify /api/health v36.0 flags
     const healthRes = await fetch(`${base}/api/health`);
     assert.strictEqual(healthRes.status, 200);
     const health = await healthRes.json();
-    assert.strictEqual(health.sw_version, 'v35.2');
+    assert.strictEqual(health.sw_version, 'v36.0');
+    assert.strictEqual(health.universal_ruleset_version, 'v1.1');
     assert.strictEqual(health.ai_voice_receptionist_enabled, true);
     assert.strictEqual(health.b2b_growth_engine_enabled, true);
-    console.log('  ✓ /api/health reports sw_version=v35.2 with Voice, GEO & B2B enabled');
+    console.log('  ✓ /api/health reports sw_version=v36.0 with Universal Ruleset v1.1, Voice, GEO & B2B enabled');
 
     // Seed 1 verified active OEM part from the 2010 Toyota Tundra donor (5TFHW5F12AX134337)
     const boot = await (await fetch(`${base}/api/bootstrap`)).json();
@@ -220,7 +221,8 @@ async function main() {
     })).json();
     assert.strictEqual(repT2.funnel_stage, 'repair_ask_slot');
     assert.ok(repT2.spoken_reply.includes('$249'), 'Repair Turn 2 quotes real $249 Brake Service Package');
-    assert.ok(/book a bay appointment/i.test(repT2.spoken_reply), 'Repair Turn 2 explicitly offers appointment booking');
+    assert.ok(!/book a bay/i.test(repT2.spoken_reply), 'Repair Turn 2 NEVER says banned phrase "book a bay"');
+    assert.ok(/schedule|calendar|appointment/i.test(repT2.spoken_reply), 'Repair Turn 2 explicitly offers calendar-linked repair appointment booking');
 
     const repT3 = await (await fetch(`${base}/api/voice/simulate`, {
       method: 'POST',
@@ -285,7 +287,7 @@ async function main() {
     })).json();
     assert.strictEqual(srcT1.funnel_stage, 'parts_offer_sourcing');
     assert.strictEqual(srcT1.matched_parts.length, 0);
-    assert.ok(/bay labor/i.test(srcT1.spoken_reply), 'Non-shelf transmission quotes estimated bay install labor');
+    assert.ok(/book labor/i.test(srcT1.spoken_reply) && /AutoZone/i.test(srcT1.spoken_reply), 'Non-shelf transmission quotes estimated book labor & ordered supplier hierarchy');
     const srcT2 = await (await fetch(`${base}/api/voice/simulate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

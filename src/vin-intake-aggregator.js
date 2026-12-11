@@ -41,6 +41,11 @@ const {
   buildItemSpecificBayInstallDisclaimer,
   ensureBayInstallDisclaimerInDescription
 } = require('./item-pricing-labor-engine');
+const {
+  evaluateIntakeGate,
+  buildSafeShortTitle,
+  syncDescriptionWeightDimsFromFields
+} = require('./universal-fix-ruleset');
 
 const AGGREGATOR_MARKUP_MULTIPLIER = 1.50; // Exact +50% retail markup over wholesale/source cost
 
@@ -585,21 +590,23 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
   const cleanNotes = stripDriveUrlsFromPublicText(
     `VIN-Verified Donor: ${session.year} ${session.make} ${session.model} ${session.trim} ${session.engine} ${session.drivetrain} | Session ${session.session_code}${payload.notes ? ` | ${payload.notes}` : ''}`
   );
+  const safeShortTitle = buildSafeShortTitle(fullTitle, 70);
   const candidate = {
     sku,
-    title: fullTitle,
+    title: safeShortTitle,
     category: tax.partType,
     condition: payload.condition || 'Used',
     condition_grade: conditionGrade,
     brand: `${session.make} OEM`,
     oem_part_number: cleanMpn,
     interchange_number: cleanInterchange,
+    hollander_number: cleanInterchange,
     fitment_years: String(session.year),
     fitment_make: session.make,
     fitment_model: session.model,
     fitment_engine: session.engine,
     fitment_notes: cleanNotes,
-    defect_disclosure: payload.defect_disclosure || 'Used OEM — pulled & inspected on-site from VIN-verified donor vehicle; see actual photos.',
+    defect_disclosure: payload.defect_disclosure !== undefined ? String(payload.defect_disclosure) : '',
     price_we_pull: priceWePull,
     install_labor_hours: laborHours,
     labor_rate: laborRate,
@@ -613,14 +620,19 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
     shipping_class: shippingClass,
     verified_vin: session.vin,
     intake_session_id: session.session_code,
-    intake_source: 'vin_intake_pipeline'
+    intake_source: 'vin_intake_pipeline',
+    photos: savedPhotos,
+    no_oem_number: Boolean(payload.no_oem_number)
   };
-  const description = ensureStockPhotoDisclosure(
-    ensureBayInstallDisclaimerInDescription(
-      stripDriveUrlsFromPublicText(buildRichStructuredDescription(candidate, settings)),
-      candidate,
-      { bay_install_disclaimer: bayInstallDisclaimer }
-    )
+  const description = syncDescriptionWeightDimsFromFields(
+    ensureStockPhotoDisclosure(
+      ensureBayInstallDisclaimerInDescription(
+        stripDriveUrlsFromPublicText(buildRichStructuredDescription(candidate, settings)),
+        candidate,
+        { bay_install_disclaimer: bayInstallDisclaimer }
+      )
+    ),
+    candidate
   );
   const gate = validateInventoryItemForPublish({ ...candidate, description });
   if (!gate.valid) {
@@ -629,11 +641,25 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
     throw err;
   }
 
+  // Universal Fix Ruleset v1 (R1–R22) INTAKE GATE — blocks hard BLOCK/HOLD failures at the source
+  const existingActiveForDupeCheck = db.prepare("SELECT sku, title, category, verified_vin, status FROM inventory_items WHERE status = 'active'").all();
+  const rulesetGate = evaluateIntakeGate({ ...candidate, description }, { allItems: existingActiveForDupeCheck });
+  const quarantineOnBlock = payload.quarantine_on_block === true;
+  if (!rulesetGate.allowed && !quarantineOnBlock) {
+    const reasons = rulesetGate.hard_failures.map((f) => `[${f.rule_id} ${f.severity}] ${f.detail} -> Fix: ${f.fix}`);
+    const err = new Error(`Universal Ruleset v1 Intake Gate blocked part: ${reasons.join(' | ')}`);
+    err.statusCode = 422;
+    err.universal_ruleset = rulesetGate;
+    throw err;
+  }
+  const initialRecordStatus = rulesetGate.allowed ? 'active' : rulesetGate.recommended_status;
+  const initialRecordQty = rulesetGate.allowed ? 1 : 0;
+
   const now = new Date().toISOString();
   const ins = db.prepare(`
     INSERT INTO inventory_items (
       org_id, sku, title, category, condition, condition_id, brand,
-      oem_part_number, interchange_number, placement_on_vehicle, donor_vehicle_id,
+      oem_part_number, interchange_number, hollander_number, placement_on_vehicle, donor_vehicle_id,
       fitment_years, fitment_make, fitment_model, fitment_engine, fitment_notes,
       description, defect_disclosure, bin_location, security_mark_code, security_mark_verified,
       photos_json, pull_status, allow_self_pull, price_self_pull, allow_we_pull, price_we_pull,
@@ -643,25 +669,25 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
       channels_json, status, verified_vin, intake_session_id, intake_source, created_at, updated_at
     ) VALUES (
       1, ?, ?, ?, ?, ?, ?,
-      ?, ?, ?, ?,
+      ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?,
       ?, ?, ?, ?, 1,
       ?, 'pulled_on_shelf', 0, 0, 1, ?,
       ?, ?, ?, ?,
-      ?, ?, ?, ?, 1, 1,
+      ?, ?, ?, ?, 1, ?,
       ?, ?, ?, ?, ?, ?, ?,
-      '{}', 'active', ?, ?, 'vin_intake_pipeline', ?, ?
+      '{}', ?, ?, ?, 'vin_intake_pipeline', ?, ?
     )
   `).run(
-    sku, fullTitle, tax.partType, candidate.condition, candidate.condition === 'New' ? 1000 : 3000, candidate.brand,
-    cleanMpn, cleanInterchange, placement, session.donor_vehicle_id || null,
+    sku, safeShortTitle, tax.partType, candidate.condition, candidate.condition === 'New' ? 1000 : 3000, candidate.brand,
+    cleanMpn, cleanInterchange, cleanInterchange, placement, session.donor_vehicle_id || null,
     String(session.year), session.make, session.model, session.engine, cleanNotes,
     description, candidate.defect_disclosure, String(payload.bin_location || 'BAY-B-SHELF'), secCode,
     JSON.stringify(savedPhotos), priceWePull,
     laborHours > 0 ? 1 : 0, pricePullInstall, laborHours, laborRate,
-    bayInstallLabor, pricePullInstall, bayInstallDisclaimer, conditionGrade,
+    bayInstallLabor, pricePullInstall, bayInstallDisclaimer, conditionGrade, initialRecordQty,
     weightLbs, lengthIn, widthIn, heightIn, shippingClass, Number(settings.handling_fee_default || 10), Number(settings.handling_days_default || 3),
-    session.vin, session.session_code, now, now
+    initialRecordStatus, session.vin, session.session_code, now, now
   );
 
   // Enforce permanent zero-duplicate rule immediately after intake!
@@ -674,12 +700,13 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
     'part_published_single_variant',
     sku,
     'success',
-    `${staffUser} published VIN-locked single-variant part ${sku} (${fullTitle}) for VIN ${session.vin} @ $${priceWePull.toFixed(2)} (installed $${pricePullInstall.toFixed(2)}).`
+    `${staffUser} published VIN-locked single-variant part ${sku} (${safeShortTitle}) for VIN ${session.vin} @ $${priceWePull.toFixed(2)} (installed $${pricePullInstall.toFixed(2)}) [status=${initialRecordStatus}].`
   );
 
   return {
     ok: true,
     item: created,
+    universal_ruleset: rulesetGate,
     taxonomy: {
       shopify_taxonomy_id: tax.shopifyTaxonomyId,
       ebay_us_category_id: tax.ebayUsCategoryId

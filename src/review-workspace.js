@@ -26,6 +26,17 @@ const {
   ensureBayInstallDisclaimerInDescription,
   stripBayInstallBlocks
 } = require('./item-pricing-labor-engine');
+const {
+  RULESET_VERSION,
+  UNIVERSAL_RULES_SPEC,
+  evaluateUniversalRules,
+  evaluateIntakeGate,
+  runCatalogSweep,
+  getLatestSweepRuns,
+  applyBatchFixTicket,
+  syncDescriptionWeightDimsFromFields,
+  buildSafeShortTitle
+} = require('./universal-fix-ruleset');
 
 function hydrateInventoryItem(row) {
   if (!row) return null;
@@ -893,7 +904,7 @@ function getValidationGateSummary(counts, settings = null) {
   };
 }
 
-function getReviewWorkspaceQueue(filters = {}) {
+function getReviewWorkspaceQueue(filters = {}, opts = {}) {
   const settings = getSettings();
   const platforms = getPlatformRegistry();
   const rawItems = db.prepare('SELECT * FROM inventory_items ORDER BY price_we_pull DESC, id ASC').all();
@@ -901,8 +912,24 @@ function getReviewWorkspaceQueue(filters = {}) {
   const auditMap = getReviewAuditMap();
   const top200Plan = computeTop200Plan(rawItems, settings);
   const top200Set = new Set((top200Plan.top200 || []).map((x) => x.sku));
+  const uploadsDir = opts.uploadsDir || '';
 
   const counts = { total: items.length, unreviewed: 0, approved: 0, needs_fix: 0, hold: 0, archived: 0 };
+  const rulesetByRule = {};
+  for (const spec of UNIVERSAL_RULES_SPEC) {
+    rulesetByRule[spec.id] = { id: spec.id, name: spec.name, severity: spec.severity, count: 0 };
+  }
+  const rulesetSummary = {
+    version: RULESET_VERSION,
+    total_rules: UNIVERSAL_RULES_SPEC.length,
+    clean: 0,
+    can_approve: 0,
+    blocked: 0,
+    safety_hold: 0,
+    fix_only: 0,
+    by_rule: rulesetByRule
+  };
+
   const merged = items.map((item) => {
     const audit = auditMap.get(item.sku) || {
       sku: item.sku,
@@ -918,6 +945,17 @@ function getReviewWorkspaceQueue(filters = {}) {
     };
     counts[audit.review_status] = (counts[audit.review_status] || 0) + 1;
     const readiness = evaluateItemPlatformReadiness(item, settings, platforms);
+    const universalRuleset = evaluateUniversalRules(item, { allItems: items, uploadsDir });
+    if (universalRuleset.passed_all) rulesetSummary.clean++;
+    if (universalRuleset.can_approve) rulesetSummary.can_approve++;
+    if (universalRuleset.block_count > 0) rulesetSummary.blocked++;
+    if (universalRuleset.hold_count > 0) rulesetSummary.safety_hold++;
+    if (universalRuleset.block_count === 0 && universalRuleset.hold_count === 0 && universalRuleset.fix_count > 0) {
+      rulesetSummary.fix_only++;
+    }
+    for (const f of universalRuleset.failures) {
+      if (rulesetByRule[f.rule_id]) rulesetByRule[f.rule_id].count++;
+    }
     const stockRefUrl = (item.photos || []).find((u) => isStockReferencePhotoUrl(u)) || '';
     return {
       ...item,
@@ -932,7 +970,8 @@ function getReviewWorkspaceQueue(filters = {}) {
       has_stock_photo_2: Boolean(stockRefUrl),
       stock_photo_2_url: stockRefUrl,
       deployment_tier: top200Set.has(item.sku) ? 'top200' : 'overflow',
-      platform_readiness: readiness
+      platform_readiness: readiness,
+      universal_ruleset: universalRuleset
     };
   });
 
@@ -945,6 +984,20 @@ function getReviewWorkspaceQueue(filters = {}) {
   }
   if (filters.shipping_class && filters.shipping_class !== 'all') {
     filtered = filtered.filter((it) => it.shipping_class === filters.shipping_class);
+  }
+  if (filters.rule && filters.rule !== 'all') {
+    const targetRule = String(filters.rule).trim().toUpperCase();
+    filtered = filtered.filter((it) =>
+      (it.universal_ruleset?.failures || []).some((f) => f.rule_id === targetRule)
+    );
+  }
+  if (filters.ruleset_state && filters.ruleset_state !== 'all') {
+    const st = String(filters.ruleset_state).trim().toLowerCase();
+    if (st === 'clean') filtered = filtered.filter((it) => it.universal_ruleset?.passed_all);
+    else if (st === 'can_approve') filtered = filtered.filter((it) => it.universal_ruleset?.can_approve);
+    else if (st === 'blocked') filtered = filtered.filter((it) => (it.universal_ruleset?.block_count || 0) > 0);
+    else if (st === 'hold') filtered = filtered.filter((it) => (it.universal_ruleset?.hold_count || 0) > 0);
+    else if (st === 'fix') filtered = filtered.filter((it) => (it.universal_ruleset?.fix_count || 0) > 0);
   }
   if (filters.vehicle && filters.vehicle !== 'all') {
     const vq = String(filters.vehicle).toLowerCase();
@@ -975,11 +1028,17 @@ function getReviewWorkspaceQueue(filters = {}) {
     return Number(b.price_we_pull || 0) - Number(a.price_we_pull || 0) || Number(a.id || 0) - Number(b.id || 0);
   });
 
+  const latestSweep = getLatestSweepRuns(1)[0] || null;
+
   return {
     counts,
     sort: sortMode,
     reviewed_pct: counts.total ? Math.round(((counts.total - counts.unreviewed) / counts.total) * 100) : 0,
     rules_count: listGlobalRules({ onlyEnabled: true }).length,
+    ruleset_version: RULESET_VERSION,
+    ruleset_spec: UNIVERSAL_RULES_SPEC,
+    ruleset_summary: rulesetSummary,
+    latest_sweep: latestSweep,
     root_cause_categories: ROOT_CAUSE_CATEGORIES,
     validation_gate: getValidationGateSummary(counts, settings),
     platforms_summary: {
@@ -1229,6 +1288,22 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
   }
   const finalItem = ruleResult.item;
 
+  // Universal Fix Ruleset v1 (R1–R22) HARD APPROVAL GATE:
+  // Cannot Approve while ANY BLOCK or HOLD rule fails. (Needs Fix / Hold / Unreviewed always allowed!)
+  const allForRuleset = db.prepare("SELECT sku, title, category, verified_vin, status FROM inventory_items WHERE status = 'active'").all();
+  const universalVerdict = evaluateUniversalRules(finalItem, {
+    allItems: allForRuleset,
+    uploadsDir: opts.uploadsDir || ''
+  });
+  if (nextReviewStatus === 'approved' && !universalVerdict.can_approve) {
+    const hardFails = universalVerdict.failures.filter((f) => f.severity === 'BLOCK' || f.severity === 'HOLD');
+    const summaryList = hardFails.map((f) => `[${f.rule_id} ${f.severity}] ${f.detail}`).join(' | ');
+    const err = new Error(`Approval Blocked by Universal Fix Ruleset (${hardFails.length} blocking/hold rule(s)): ${summaryList}`);
+    err.statusCode = 422;
+    err.universal_ruleset = universalVerdict;
+    throw err;
+  }
+
   // Compute human-readable diff between existingRow and finalItem
   const trackedFields = [
     'title', 'category', 'condition', 'condition_grade', 'brand', 'oem_part_number', 'interchange_number',
@@ -1360,9 +1435,9 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
   const freshRow = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(existingRow.id);
   const hydrated = hydrateInventoryItem(freshRow);
 
-  // REQUIREMENT 2: Push live immediately to Shopify by default (unless explicitly disabled)
+  // REQUIREMENT 2: Push live immediately to Shopify ONLY when Approved (so denied/held/blocked listings never push live)
   let shopifySync = null;
-  const shouldSyncShopify = body.sync_shopify !== false;
+  const shouldSyncShopify = body.sync_shopify !== false && nextReviewStatus === 'approved';
   if (shouldSyncShopify && typeof opts.pushSingleItemFn === 'function') {
     try {
       shopifySync = await opts.pushSingleItemFn(hydrated, settings, opts.uploadsDir);
@@ -1395,7 +1470,8 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
       platform_overrides: nextPlatformOverrides,
       reviewed_by: actor,
       reviewed_at: now,
-      platform_readiness: evaluateItemPlatformReadiness(hydrated, settings)
+      platform_readiness: evaluateItemPlatformReadiness(hydrated, settings),
+      universal_ruleset: universalVerdict
     },
     diffs,
     applied_rules: ruleResult.appliedRules,
@@ -1685,13 +1761,18 @@ function generateReviewAuditCsv() {
   const queue = getReviewWorkspaceQueue({});
   const headers = [
     'SKU', 'Review_Status', 'Deployment_Tier', 'Title', 'Category', 'OEM_Part_Number',
-    'Fitment_YMM', 'Price_USD', 'Bay_Install_USD', 'Weight_Lbs', 'Dims_LxWxH',
-    'Shipping_Class', 'Bin_Location', 'Platforms_Ready', 'Platforms_Warn', 'Platforms_Blocked',
+    'Hollander_Number', 'Fitment_YMM', 'Fitment_Engine', 'Price_USD', 'Bay_Install_USD',
+    'Weight_Lbs', 'Dims_LxWxH', 'Shipping_Class', 'Bin_Location',
+    'Ruleset_Status', 'Ruleset_Failures',
+    'Platforms_Ready', 'Platforms_Warn', 'Platforms_Blocked',
     'Review_Notes', 'Reviewed_By', 'Reviewed_At', 'Recent_Changes'
   ];
   const lines = [headers.map(csvEscape).join(',')];
   for (const it of queue.items) {
     const recent = (it.change_log || []).slice(0, 3).map((c) => `${c.at}: ${(c.changed_fields || []).map((d) => d.field).join(',')} (${c.notes || c.review_status})`).join(' | ');
+    const ur = it.universal_ruleset || {};
+    const rsStatus = ur.requires_safety_hold ? 'HOLD' : (!ur.can_approve ? 'BLOCK' : ((ur.fix_count || 0) > 0 ? 'FIX' : 'CLEAN'));
+    const rsFails = (ur.failures || []).map((f) => `${f.rule_id}(${f.severity})`).join('; ');
     lines.push([
       it.sku,
       it.review_status,
@@ -1699,13 +1780,17 @@ function generateReviewAuditCsv() {
       it.title,
       it.category,
       it.oem_part_number || '',
+      it.hollander_number || it.interchange_number || '',
       `${it.fitment_years || ''} ${it.fitment_make || ''} ${it.fitment_model || ''}`.trim(),
+      it.fitment_engine || '',
       it.price_we_pull,
       it.price_pull_install,
       it.weight_lbs,
       `${it.length_in}x${it.width_in}x${it.height_in}`,
       it.shipping_class,
       it.bin_location || '',
+      rsStatus,
+      rsFails,
       it.platform_readiness?.summary?.ready ?? 0,
       it.platform_readiness?.summary?.warn ?? 0,
       it.platform_readiness?.summary?.blocked ?? 0,
@@ -2352,9 +2437,206 @@ async function backfillAllActiveSkusPricingAndLabor(opts = {}) {
   };
 }
 
+/**
+ * Builds an export-row snapshot from the live Review Audit CSV generator so the Nightly Sweep (R17)
+ * can verify live database records against the generated export round-trip with zero drift.
+ */
+function buildReviewExportSnapshot() {
+  const csv = generateReviewAuditCsv();
+  const parsed = parseCsv(csv, { includeHeaders: true });
+  return (parsed.rows || []).map((row) => ({
+    sku: String(row.SKU || row.sku || '').trim(),
+    bin_location: String(row.Bin_Location || row.Bin || row.bin_location || '').trim(),
+    fitment_engine: String(row.Fitment_Engine || row.Engine || row.fitment_engine || '').trim(),
+    hollander_number: String(row.Hollander_Number || row.Hollander || row.hollander_number || '').trim(),
+    price_we_pull: Number(row.Price_USD || row.PartPrice || row.price_we_pull || 0)
+  })).filter((r) => r.sku);
+}
+
+/**
+ * Chris-triggered Batch Review Actions for Tab 0B Approve/Deny Screen:
+ *  - approve_all_clean: approves ONLY items passing ALL hard BLOCK/HOLD universal rules (+ price & labor verified).
+ *  - deny_by_rule: marks all items failing rule_id (R1-R22) as needs_fix (or hold for R18).
+ *  - hold_all_safety: marks all items failing R18 (safety hold) as hold.
+ *  - deny_selected: marks specific skus as needs_fix.
+ * NEVER runs automatically; always requires explicit staff trigger.
+ */
+async function batchReviewDecision(body = {}, opts = {}) {
+  const action = String(body.action || '').trim().toLowerCase();
+  const actor = String(body.actor || opts.actor || 'Chris Aldridge').trim();
+  const ruleId = String(body.rule_id || '').trim().toUpperCase();
+  const skuSet = Array.isArray(body.skus) && body.skus.length > 0
+    ? new Set(body.skus.map((s) => String(s).trim().toUpperCase()))
+    : null;
+  const dryRun = body.dry_run === true;
+  const syncShopify = body.sync_shopify === true;
+  const uploadsDir = opts.uploadsDir || '';
+
+  const VALID_ACTIONS = new Set(['approve_all_clean', 'deny_by_rule', 'hold_all_safety', 'deny_selected']);
+  if (!VALID_ACTIONS.has(action)) {
+    const err = new Error(`Invalid batch action "${action}". Allowed: approve_all_clean, deny_by_rule, hold_all_safety, deny_selected.`);
+    err.statusCode = 400;
+    throw err;
+  }
+  if (action === 'deny_by_rule' && !/^R([1-9]|1[0-9]|2[0-3])$/.test(ruleId)) {
+    const err = new Error('deny_by_rule requires a valid rule_id (R1–R23).');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (action === 'deny_selected' && (!skuSet || skuSet.size === 0)) {
+    const err = new Error('deny_selected requires a non-empty skus array.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const queue = getReviewWorkspaceQueue(
+    { tier: body.tier || 'all', review_status: body.review_status || 'all' },
+    { uploadsDir }
+  );
+  const candidates = (queue.items || []).filter((it) => {
+    if (String(it.status || '').toLowerCase() === 'archived') return false;
+    if (skuSet && !skuSet.has(String(it.sku || '').toUpperCase())) return false;
+    return true;
+  });
+
+  const now = new Date().toISOString();
+  const affected = [];
+  const skipped = [];
+  const shopifyPushes = [];
+  const settings = getSettings();
+
+  const upsertAudit = db.prepare(`
+    INSERT INTO item_review_audits (
+      sku, review_status, review_notes, root_cause_category, root_cause_notes,
+      change_log_json, platform_overrides_json, reviewed_by, reviewed_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(sku) DO UPDATE SET
+      review_status = excluded.review_status,
+      review_notes = excluded.review_notes,
+      root_cause_category = excluded.root_cause_category,
+      root_cause_notes = excluded.root_cause_notes,
+      change_log_json = excluded.change_log_json,
+      reviewed_by = excluded.reviewed_by,
+      reviewed_at = excluded.reviewed_at,
+      updated_at = excluded.updated_at
+  `);
+
+  for (const item of candidates) {
+    const ur = item.universal_ruleset || evaluateUniversalRules(item, { allItems: queue.items, uploadsDir });
+    let nextStatus = null;
+    let noteText = '';
+
+    if (action === 'approve_all_clean') {
+      const priceOk = Number(item.price_we_pull || 0) > 0;
+      const laborOk = Number(item.install_labor_hours || item.labor_hours || 0) > 0;
+      const verifiedOk = Number(item.pricing_labor_verified || 0) === 1;
+      if (!ur.can_approve) {
+        skipped.push({ sku: item.sku, reason: `Blocked by rules: ${[...ur.summary_badges.hold, ...ur.summary_badges.block].join(', ')}` });
+        continue;
+      }
+      if (!priceOk || !laborOk || !verifiedOk) {
+        skipped.push({ sku: item.sku, reason: 'Price or book labor hours missing/unverified' });
+        continue;
+      }
+      if (item.review_status === 'approved') {
+        skipped.push({ sku: item.sku, reason: 'Already approved' });
+        continue;
+      }
+      nextStatus = 'approved';
+      noteText = String(body.notes || 'Batch approved (all Universal Fix Ruleset BLOCK/HOLD checks passed).');
+    } else if (action === 'deny_by_rule') {
+      const hit = (ur.failures || []).find((f) => f.rule_id === ruleId);
+      if (!hit) continue;
+      nextStatus = ruleId === 'R18' ? 'hold' : 'needs_fix';
+      noteText = String(body.notes || `Batch denied via ${ruleId} (${hit.severity}): ${hit.detail} -> Fix: ${hit.fix}`);
+    } else if (action === 'hold_all_safety') {
+      const hit = (ur.failures || []).find((f) => f.rule_id === 'R18');
+      if (!hit) continue;
+      nextStatus = 'hold';
+      noteText = String(body.notes || `Batch Safety Hold (R18): ${hit.detail} -> Fix: ${hit.fix}`);
+    } else if (action === 'deny_selected') {
+      nextStatus = 'needs_fix';
+      noteText = String(body.notes || 'Batch flagged Needs Fix from Tab 0B.');
+    }
+
+    if (!nextStatus) continue;
+
+    affected.push({
+      sku: item.sku,
+      title: item.title,
+      previous_status: item.review_status,
+      new_status: nextStatus,
+      note: noteText
+    });
+
+    if (!dryRun) {
+      const prevLog = Array.isArray(item.change_log) ? item.change_log : [];
+      const nextLog = [
+        {
+          at: now,
+          by: actor,
+          review_status: nextStatus,
+          notes: noteText,
+          batch_action: action,
+          rule_id: ruleId || ''
+        },
+        ...prevLog
+      ].slice(0, 50);
+
+      upsertAudit.run(
+        item.sku,
+        nextStatus,
+        noteText,
+        item.root_cause_category || (ruleId ? `universal_${ruleId.toLowerCase()}` : ''),
+        item.root_cause_notes || '',
+        JSON.stringify(nextLog),
+        JSON.stringify(item.platform_overrides || {}),
+        actor,
+        now,
+        now
+      );
+
+      if (nextStatus === 'approved' && syncShopify && typeof opts.pushSingleItemFn === 'function') {
+        try {
+          const pRes = await opts.pushSingleItemFn(item, settings, uploadsDir);
+          shopifyPushes.push({ sku: item.sku, pushed: Boolean(pRes?.pushed) });
+        } catch (err) {
+          shopifyPushes.push({ sku: item.sku, pushed: false, error: err.message });
+        }
+      }
+    }
+  }
+
+  if (!dryRun && affected.length > 0) {
+    logSync(
+      'internal',
+      'manual_review_workspace',
+      `batch_${action}`,
+      ruleId || 'BATCH',
+      'success',
+      `Batch review (${action}${ruleId ? ` ${ruleId}` : ''}) by ${actor}: updated=${affected.length}, skipped=${skipped.length}, shopify_pushed=${shopifyPushes.filter((p) => p.pushed).length}.`
+    );
+  }
+
+  return {
+    ok: true,
+    dry_run: dryRun,
+    action,
+    rule_id: ruleId || null,
+    actor,
+    affected_count: affected.length,
+    skipped_count: skipped.length,
+    affected,
+    skipped,
+    shopify_pushes: shopifyPushes
+  };
+}
+
 module.exports = {
   ROOT_CAUSE_CATEGORIES,
   DEFAULT_PLATFORM_REGISTRY,
+  RULESET_VERSION,
+  UNIVERSAL_RULES_SPEC,
   getPlatformRegistry,
   updatePlatformRegistryEntry,
   listGlobalRules,
@@ -2364,6 +2646,13 @@ module.exports = {
   applyGlobalRulesToItem,
   getIntakePolicyInstructionsBlock,
   evaluateItemPlatformReadiness,
+  evaluateUniversalRules,
+  evaluateIntakeGate,
+  runCatalogSweep,
+  getLatestSweepRuns,
+  applyBatchFixTicket,
+  buildReviewExportSnapshot,
+  batchReviewDecision,
   verifyItemsAcrossAllFeeds,
   getReviewWorkspaceQueue,
   saveManualItemReview,
