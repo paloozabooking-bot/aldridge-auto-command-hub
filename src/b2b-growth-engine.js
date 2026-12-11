@@ -633,6 +633,11 @@ async function handleWholesaleApplication(payload, settings, baseUrl) {
     `Shop: ${shopName}\nContact: ${contactName}\nPhone: ${phone}\nEmail: ${payload.email || 'N/A'}\nCategory: ${payload.category || 'commercial'}\nParts/Notes: ${payload.notes || 'Requested B2B Shop Pro 20%–25% wholesale pricing'}`,
     now
   );
+  try {
+    const { notifyOwnerNewInquiry } = require('./staff-alerts');
+    const createdInq = db.prepare('SELECT * FROM inquiries WHERE ticket_number = ?').get(ticket);
+    if (createdInq) await notifyOwnerNewInquiry(createdInq, { source: 'b2b_wholesale_portal' });
+  } catch (_) {}
 
   const ownerTarget = s.voice_forward_number || s.phone || '(253) 245-4206';
   const smsLead = `[${shopName} / ${contactName || 'Manager'}] | [${phone}] | [DEPT: B2B WHOLESALE] | [${payload.category || 'Commercial Shop'}] | [New B2B account signup (${ticket}) — ${String(payload.notes || 'activate Shop Pro').slice(0, 80)}]`;

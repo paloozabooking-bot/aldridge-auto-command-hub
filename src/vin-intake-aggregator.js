@@ -1144,6 +1144,11 @@ function placeAggregatorPartOrder(payload = {}) {
       `Part Retail $${retailPrice.toFixed(2)} + ${laborHours}h @ $${inst.labor_rate_hourly}/hr -> Est OTD $${inst.installed_total_usd.toFixed(2)} (${supplierName})`,
       String(payload.notes || ''), now
     );
+    try {
+      const { notifyOwnerNewApproval } = require('./staff-alerts');
+      const createdApt = db.prepare('SELECT * FROM appointments WHERE booking_code = ?').get(bookingCode);
+      if (createdApt) notifyOwnerNewApproval(createdApt, { source: 'vin_parts_aggregator' }).catch(() => {});
+    } catch (_) {}
   }
 
   logSync(

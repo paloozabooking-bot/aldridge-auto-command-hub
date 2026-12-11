@@ -124,6 +124,16 @@ const {
   buildSafeShortTitle,
   syncDescriptionWeightDimsFromFields
 } = require('./universal-fix-ruleset');
+const {
+  enrichAppointmentRecord,
+  enrichInquiryRecord,
+  notifyOwnerNewApproval,
+  notifyOwnerNewInquiry,
+  acknowledgeAlertsForRecord,
+  acknowledgeAlertById,
+  acknowledgeAllAlerts,
+  getBriefingInboxSummary
+} = require('./staff-alerts');
 const { ensureStockPhotoDisclosure } = require('./stock-reference-photo');
 const {
   SHOP_LABOR_RATE_STANDARD,
@@ -961,8 +971,9 @@ const server = http.createServer(async (req, res) => {
         .all()
         .filter((d) => isAllowedActiveDonorVehicle(d).allowed);
       const specials = db.prepare('SELECT * FROM specials WHERE active = 1 ORDER BY id DESC').all();
+      const nowMs = Date.now();
       const appointments = db.prepare('SELECT * FROM appointments ORDER BY id DESC LIMIT 100').all().map((a) => ({
-        ...a,
+        ...enrichAppointmentRecord(a, nowMs),
         gcal_url: buildGoogleCalendarUrl(a, settings),
         ics_url: `/api/appointments/${encodeURIComponent(a.booking_code)}/calendar.ics`
       }));
@@ -979,7 +990,9 @@ const server = http.createServer(async (req, res) => {
         tags: JSON.parse(c.tags_json || '[]'),
         vehicles: JSON.parse(c.vehicles_json || '[]')
       }));
-      const inquiries = db.prepare('SELECT * FROM inquiries ORDER BY id DESC LIMIT 100').all();
+      const inquiries = db.prepare('SELECT * FROM inquiries ORDER BY id DESC LIMIT 100').all()
+        .map((inq) => enrichInquiryRecord(inq, nowMs));
+      const staffInboxAlerts = getBriefingInboxSummary(nowMs);
       const returnClaims = db.prepare('SELECT * FROM return_claims ORDER BY id DESC LIMIT 100').all();
       const syncLogs = db.prepare('SELECT * FROM sync_logs ORDER BY id DESC LIMIT 60').all();
       const policies = generateAllPolicies(settings);
@@ -1001,6 +1014,7 @@ const server = http.createServer(async (req, res) => {
         workOrders,
         customers,
         inquiries,
+        staffInboxAlerts,
         returnClaims,
         syncLogs,
         policies,
@@ -1191,6 +1205,22 @@ const server = http.createServer(async (req, res) => {
         shop_labor_rate_hourly: Number(cfg.shop_labor_rate || 174.99),
         sw_version: 'v36.0',
         universal_ruleset_version: RULESET_VERSION,
+        inbox_alert_summary: (() => {
+          const s = getBriefingInboxSummary();
+          return {
+            owner_alert_email: s.owner_alert_email,
+            email_transport_configured: s.email_transport_configured,
+            email_transport_provider: s.email_transport_provider,
+            stale_threshold_days: s.stale_threshold_days,
+            unread_alerts_count: s.unread_alerts_count,
+            pending_approvals_count: s.pending_approvals_count,
+            open_inquiries_count: s.open_inquiries_count,
+            stale_approvals_count: s.stale_approvals_count,
+            stale_inquiries_count: s.stale_inquiries_count,
+            total_stale_count: s.total_stale_count,
+            briefing_endpoint: '/api/briefing/inbox'
+          };
+        })(),
         ai_voice_receptionist_enabled: true,
         twilio_voice_configured: Boolean(cfg.twilio_account_sid && cfg.twilio_auth_token && cfg.twilio_phone_number),
         geo_ai_discovery_endpoints: ['/llms.txt', '/llms-full.txt', '/agents.md'],
@@ -1229,6 +1259,24 @@ const server = http.createServer(async (req, res) => {
         sold_order_and_srs_filter: true,
         requires_google_drive: false
       });
+      return;
+    }
+
+    // Staff Portal Inbox Alerts & Go-fer Daily Briefing Endpoint (Timestamps + >7-Day Stale SLA Flags)
+    if (method === 'GET' && (pathname === '/api/staff/alerts' || pathname === '/api/briefing/inbox')) {
+      sendJson(res, 200, { ok: true, ...getBriefingInboxSummary() });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/staff/alerts/ack-all') {
+      const r = acknowledgeAllAlerts();
+      sendJson(res, 200, { ok: true, ...r });
+      return;
+    }
+    const staffAlertAckMatch = pathname.match(/^\/api\/staff\/alerts\/(\d+)\/ack$/);
+    if (method === 'POST' && staffAlertAckMatch) {
+      const updated = acknowledgeAlertById(Number(staffAlertAckMatch[1]));
+      if (!updated) return sendJson(res, 404, { error: 'Alert not found' });
+      sendJson(res, 200, { ok: true, alert: updated });
       return;
     }
 
@@ -4248,6 +4296,8 @@ const server = http.createServer(async (req, res) => {
         const apt = db.prepare('SELECT * FROM appointments WHERE booking_code = ?').get(linkedBookingCode);
         gcalUrl = buildGoogleCalendarUrl(apt, settings);
         icsUrl = `/api/appointments/${encodeURIComponent(linkedBookingCode)}/calendar.ics`;
+        const canonicalBase = resolvePublicAppBaseUrl(settings) || baseUrl;
+        if (apt) await notifyOwnerNewApproval(apt, { baseUrl: canonicalBase, source: `storefront_order_${mode}` });
       }
 
       sendJson(res, 201, {
@@ -4332,8 +4382,11 @@ const server = http.createServer(async (req, res) => {
           b.customer_notes || '', now
         );
         const created = db.prepare('SELECT * FROM appointments WHERE id = ?').get(r.lastInsertRowid);
+        const canonicalBase = resolvePublicAppBaseUrl(settings) || baseUrl;
+        const alertRecord = await notifyOwnerNewApproval(created, { baseUrl: canonicalBase, source: 'website_booking_form' });
         sendJson(res, 201, {
-          ...created,
+          ...enrichAppointmentRecord(created),
+          alert: alertRecord,
           gcal_url: buildGoogleCalendarUrl(created, settings),
           ics_url: `/api/appointments/${encodeURIComponent(bookingCode)}/calendar.ics`
         });
@@ -4348,13 +4401,16 @@ const server = http.createServer(async (req, res) => {
       const existing = db.prepare('SELECT * FROM appointments WHERE id = ?').get(id);
       if (!existing) return sendJson(res, 404, { error: 'Appointment not found' });
 
+      const now = new Date().toISOString();
+      const actionedAt = (b.status && b.status !== 'pending_approval') || (b.staff_notes && String(b.staff_notes).trim()) ? now : '';
       db.prepare(`
         UPDATE appointments SET
           status = COALESCE(?, status),
           assigned_bay = COALESCE(?, assigned_bay),
           preferred_date = COALESCE(?, preferred_date),
           preferred_time = COALESCE(?, preferred_time),
-          staff_notes = COALESCE(?, staff_notes)
+          staff_notes = COALESCE(?, staff_notes),
+          actioned_at = CASE WHEN ? != '' THEN ? ELSE actioned_at END
         WHERE id = ?
       `).run(
         b.status || null,
@@ -4362,8 +4418,12 @@ const server = http.createServer(async (req, res) => {
         b.preferred_date || null,
         b.preferred_time || null,
         b.staff_notes ?? null,
+        actionedAt,
+        actionedAt,
         id
       );
+
+      if (actionedAt) acknowledgeAlertsForRecord('appointments', id);
 
       if (existing.linked_order_number && b.status) {
         const orderStatus = b.status === 'approved' ? 'approved' : b.status === 'declined' ? 'cancelled' : 'pending_staff_approval';
@@ -4372,7 +4432,7 @@ const server = http.createServer(async (req, res) => {
 
       const updated = db.prepare('SELECT * FROM appointments WHERE id = ?').get(id);
       sendJson(res, 200, {
-        ...updated,
+        ...enrichAppointmentRecord(updated),
         gcal_url: buildGoogleCalendarUrl(updated, getSettings()),
         ics_url: `/api/appointments/${encodeURIComponent(updated.booking_code)}/calendar.ics`
       });
@@ -4943,7 +5003,7 @@ const server = http.createServer(async (req, res) => {
         email_opt_in: b.email_opt_in ? 1 : 0,
         sms_opt_in: b.sms_opt_in ? 1 : 0
       });
-      db.prepare(`
+      const ins = db.prepare(`
         INSERT INTO inquiries (
           ticket_number, customer_name, customer_email, customer_phone,
           pillar, subject, message, related_sku, vehicle_vin, status, created_at
@@ -4953,7 +5013,15 @@ const server = http.createServer(async (req, res) => {
         b.pillar || 'parts', b.subject || 'Customer Question', b.message || '',
         b.related_sku || '', (b.vehicle_vin || '').toUpperCase(), now
       );
-      sendJson(res, 201, { ok: true, ticket_number: ticket });
+      const createdInq = db.prepare('SELECT * FROM inquiries WHERE id = ?').get(ins.lastInsertRowid);
+      const canonicalBase = resolvePublicAppBaseUrl(getSettings()) || baseUrl;
+      const alertRecord = await notifyOwnerNewInquiry(createdInq, { baseUrl: canonicalBase, source: 'website_inquiry_form' });
+      sendJson(res, 201, {
+        ok: true,
+        ticket_number: ticket,
+        inquiry: enrichInquiryRecord(createdInq),
+        alert: alertRecord
+      });
       return;
     }
 
@@ -4961,10 +5029,19 @@ const server = http.createServer(async (req, res) => {
     if (method === 'PUT' && inqIdMatch) {
       const id = Number(inqIdMatch[1]);
       const b = JSON.parse((await readRawBody(req)) || '{}');
-      db.prepare('UPDATE inquiries SET status = COALESCE(?, status), staff_reply = COALESCE(?, staff_reply) WHERE id = ?').run(
-        b.status || 'replied', b.staff_reply ?? null, id
-      );
-      sendJson(res, 200, { ok: true });
+      const now = new Date().toISOString();
+      const nextStatus = b.status || 'replied';
+      const actionedAt = nextStatus !== 'open' || (b.staff_reply && String(b.staff_reply).trim()) ? now : '';
+      db.prepare(`
+        UPDATE inquiries
+        SET status = COALESCE(?, status),
+            staff_reply = COALESCE(?, staff_reply),
+            actioned_at = CASE WHEN ? != '' THEN ? ELSE actioned_at END
+        WHERE id = ?
+      `).run(nextStatus, b.staff_reply ?? null, actionedAt, actionedAt, id);
+      if (actionedAt) acknowledgeAlertsForRecord('inquiries', id);
+      const updated = db.prepare('SELECT * FROM inquiries WHERE id = ?').get(id);
+      sendJson(res, 200, { ok: true, inquiry: enrichInquiryRecord(updated) });
       return;
     }
 

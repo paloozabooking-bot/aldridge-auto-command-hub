@@ -604,6 +604,11 @@ async function bookShopService(payload = {}, { baseUrl = 'https://aldridgeautosu
     customerNotes,
     now
   );
+  try {
+    const { notifyOwnerNewApproval } = require('./staff-alerts');
+    const createdApt = db.prepare('SELECT * FROM appointments WHERE booking_code = ?').get(bookingCode);
+    if (createdApt) notifyOwnerNewApproval(createdApt, { baseUrl, source: 'shop_services_menu' }).catch(() => {});
+  } catch (_) {}
 
   const stripe = await createStripeServiceCheckout(service, {
     amountUsd: totalUsd,

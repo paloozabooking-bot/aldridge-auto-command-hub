@@ -670,6 +670,11 @@ function createVoiceAppointment({ callRow, appointmentType, serviceCategory, lin
     );
     db.prepare('UPDATE voice_call_logs SET booking_code = ?, updated_at = ? WHERE call_sid = ?')
       .run(code, now, callRow.call_sid);
+    try {
+      const { notifyOwnerNewApproval } = require('./staff-alerts');
+      const createdApt = db.prepare('SELECT * FROM appointments WHERE booking_code = ?').get(code);
+      if (createdApt) notifyOwnerNewApproval(createdApt, { source: 'ai_voice_receptionist' }).catch(() => {});
+    } catch (_) {}
     return code;
   } catch (_) {
     return code;
@@ -1346,6 +1351,11 @@ function ensureVoiceInquiryTicket(callRow) {
     );
     db.prepare('UPDATE voice_call_logs SET inquiry_ticket = ?, customer_id = COALESCE(?, customer_id), updated_at = ? WHERE call_sid = ?')
       .run(ticket, linkedCustomerId, now, callRow.call_sid);
+    try {
+      const { notifyOwnerNewInquiry } = require('./staff-alerts');
+      const createdInq = db.prepare('SELECT * FROM inquiries WHERE ticket_number = ?').get(ticket);
+      if (createdInq) notifyOwnerNewInquiry(createdInq, { source: 'ai_voice_receptionist' }).catch(() => {});
+    } catch (_) {}
     return ticket;
   } catch (_) {
     return '';
