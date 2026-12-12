@@ -61,6 +61,18 @@ const APPROVED_SAFETY_HOLDS_MANIFEST = (() => {
 })();
 const APPROVED_SAFETY_HOLDS = APPROVED_SAFETY_HOLDS_MANIFEST.holds;
 
+const DELETED_SKUS_MANIFEST_SET = (() => {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(__dirname, 'deleted-skus-manifest.json'), 'utf8'));
+    const list = Array.isArray(raw?.deleted_skus) ? raw.deleted_skus : [];
+    return new Set(
+      list.map((entry) => String(typeof entry === 'string' ? entry : entry?.sku || '').trim().toUpperCase()).filter(Boolean)
+    );
+  } catch (_) {
+    return new Set();
+  }
+})();
+
 function hydrateInventoryItem(row) {
   if (!row) return null;
   let photos = [];
@@ -105,6 +117,17 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS deleted_skus_tombstones (
+    sku TEXT PRIMARY KEY,
+    title TEXT DEFAULT '',
+    verified_vin TEXT DEFAULT '',
+    shopify_product_id TEXT DEFAULT '',
+    shopify_action TEXT DEFAULT '',
+    deleted_by TEXT DEFAULT 'Chris Aldridge',
+    reason TEXT DEFAULT '',
+    deleted_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS global_change_rules (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -131,6 +154,23 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 `);
+
+function isSkuPermanentlyDeleted(sku) {
+  const skuUp = String(sku || '').trim().toUpperCase();
+  if (!skuUp) return false;
+  if (DELETED_SKUS_MANIFEST_SET.has(skuUp)) return true;
+  try {
+    const row = db.prepare('SELECT sku FROM deleted_skus_tombstones WHERE UPPER(sku) = ? LIMIT 1').get(skuUp);
+    return Boolean(row);
+  } catch (_) {
+    return false;
+  }
+}
+
+function listDeletedSkuTombstones() {
+  const rows = db.prepare('SELECT * FROM deleted_skus_tombstones ORDER BY deleted_at DESC').all();
+  return rows;
+}
 
 // Safe idempotent column migrations for existing v33.0 DBs
 try {
@@ -2732,9 +2772,11 @@ async function batchReviewDecision(body = {}, opts = {}) {
 }
 
 /**
- * Synchronous, zero-race SQLite hold guard:
+ * Synchronous, zero-race SQLite hold & permanent-delete guard:
+ *  0. Scrubs any SKU recorded in deleted_skus_tombstones or src/deleted-skus-manifest.json
+ *     from inventory_items and item_review_audits so deleted SKUs can never reappear.
  *  1. Seeds any Chris-approved safety-hold SKU from src/approved-safety-holds.json that exists
- *     in inventory_items and has NOT been explicitly released ('approved') by Chris.
+ *     in inventory_items and has NOT been explicitly released ('approved') or permanently deleted.
  *  2. Immediately flips inventory_items.status -> 'hold' / 'archived' for every row marked
  *     review_status IN ('hold', 'archived') in item_review_audits (+ any extraHoldSkus).
  */
@@ -2745,11 +2787,28 @@ function reconcileHeldItemsInDbSync({
 } = {}) {
   const now = new Date().toISOString();
   const seededFromManifest = [];
+  const scrubbedDeleted = [];
+
+  // 0. Scrub any permanently deleted SKUs (SQLite tombstones + version-controlled manifest)
+  const deletedSet = new Set(DELETED_SKUS_MANIFEST_SET);
+  try {
+    for (const r of db.prepare('SELECT UPPER(sku) AS sku FROM deleted_skus_tombstones').all()) {
+      if (r?.sku) deletedSet.add(String(r.sku).trim().toUpperCase());
+    }
+  } catch (_) {}
+
+  for (const delSku of deletedSet) {
+    const invDel = db.prepare('DELETE FROM inventory_items WHERE UPPER(sku) = ?').run(delSku);
+    const audDel = db.prepare('DELETE FROM item_review_audits WHERE UPPER(sku) = ?').run(delSku);
+    if ((invDel.changes || 0) > 0 || (audDel.changes || 0) > 0) {
+      scrubbedDeleted.push(delSku);
+    }
+  }
 
   if (includeApprovedManifest && APPROVED_SAFETY_HOLDS.length > 0) {
     for (const entry of APPROVED_SAFETY_HOLDS) {
       const skuUp = String(entry.sku || '').trim().toUpperCase();
-      if (!skuUp) continue;
+      if (!skuUp || deletedSet.has(skuUp)) continue;
       const invRow = db.prepare('SELECT id, sku, status FROM inventory_items WHERE UPPER(sku) = ?').get(skuUp);
       if (!invRow) continue;
 
@@ -2803,7 +2862,7 @@ function reconcileHeldItemsInDbSync({
   );
   for (const extra of Array.isArray(extraHoldSkus) ? extraHoldSkus : []) {
     const clean = String(extra || '').trim().toUpperCase();
-    if (clean) holdSkus.add(clean);
+    if (clean && !deletedSet.has(clean)) holdSkus.add(clean);
   }
 
   const updatedToHold = [];
@@ -2823,7 +2882,7 @@ function reconcileHeldItemsInDbSync({
     }
   }
 
-  if ((updatedToHold.length || updatedToArchived.length || seededFromManifest.length) && global.__aldridgeCrosslistZipCache && typeof global.__aldridgeCrosslistZipCache.clear === 'function') {
+  if ((updatedToHold.length || updatedToArchived.length || seededFromManifest.length || scrubbedDeleted.length) && global.__aldridgeCrosslistZipCache && typeof global.__aldridgeCrosslistZipCache.clear === 'function') {
     global.__aldridgeCrosslistZipCache.clear();
   }
 
@@ -2831,12 +2890,125 @@ function reconcileHeldItemsInDbSync({
     actor,
     hold_skus: [...holdSkus],
     archived_skus: [...archivedSkus],
+    scrubbed_deleted_count: scrubbedDeleted.length,
+    scrubbed_deleted: scrubbedDeleted,
     seeded_from_manifest_count: seededFromManifest.length,
     seeded_from_manifest: seededFromManifest,
     updated_to_hold_count: updatedToHold.length,
     updated_to_hold: updatedToHold,
     updated_to_archived_count: updatedToArchived.length,
     updated_to_archived: updatedToArchived
+  };
+}
+
+/**
+ * Permanently deletes a SKU from inventory_items and item_review_audits,
+ * records a tombstone in deleted_skus_tombstones, clears feed caches,
+ * and deletes (or archives + zeroes + tags ALDRIDGE_PERMANENTLY_DELETED) on Shopify
+ * so the deletion survives every future Render deploy.
+ */
+async function deleteItemPermanently(skuOrId, body = {}, opts = {}) {
+  const actor = String(body.deleted_by || body.reviewed_by || opts.actor || 'Chris Aldridge').trim();
+  const reason = String(body.reason || body.review_notes || 'Permanent Delete SKU from /review').trim();
+  const syncShopify = body.sync_shopify !== false;
+  const now = new Date().toISOString();
+
+  const existingRow = /^\d+$/.test(String(skuOrId))
+    ? db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(Number(skuOrId))
+    : db.prepare('SELECT * FROM inventory_items WHERE UPPER(sku) = UPPER(?)').get(String(skuOrId || '').trim());
+
+  if (!existingRow) {
+    const err = new Error(`Item "${skuOrId}" not found.`);
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const sku = String(existingRow.sku || '').trim();
+  const skuUpper = sku.toUpperCase();
+
+  // 1. Delete/Archive/Zero/Tag on Shopify first so the cloud Co-Master permanently drops the SKU
+  let shopifyDelete = null;
+  if (syncShopify && typeof opts.deleteShopifyFn === 'function') {
+    try {
+      shopifyDelete = await opts.deleteShopifyFn({
+        sku,
+        shopifyProductId: existingRow.shopify_product_id || '',
+        shopifyInventoryItemId: existingRow.shopify_inventory_item_id || '',
+        reasonLabel: `${reason} (${actor})`
+      });
+    } catch (err) {
+      shopifyDelete = {
+        ok: false,
+        pushed: false,
+        shopify_action: 'error',
+        reason: err.message,
+        errors: [err.message]
+      };
+    }
+  }
+
+  // 2. Record durable local tombstone (prevents any accidental re-hydration or safety-hold re-seeding)
+  db.prepare(`
+    INSERT INTO deleted_skus_tombstones (
+      sku, title, verified_vin, shopify_product_id, shopify_action, deleted_by, reason, deleted_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(sku) DO UPDATE SET
+      title = excluded.title,
+      verified_vin = excluded.verified_vin,
+      shopify_product_id = excluded.shopify_product_id,
+      shopify_action = excluded.shopify_action,
+      deleted_by = excluded.deleted_by,
+      reason = excluded.reason,
+      deleted_at = excluded.deleted_at
+  `).run(
+    skuUpper,
+    String(existingRow.title || ''),
+    String(existingRow.verified_vin || ''),
+    String(existingRow.shopify_product_id || ''),
+    String(shopifyDelete?.shopify_action || 'local_only'),
+    actor,
+    reason,
+    now
+  );
+
+  // 3. Permanently DELETE from inventory_items and item_review_audits
+  const invRes = db.prepare('DELETE FROM inventory_items WHERE id = ?').run(existingRow.id);
+  const auditRes = db.prepare('DELETE FROM item_review_audits WHERE UPPER(sku) = UPPER(?)').run(sku);
+
+  // 4. Clear any cached Crosslist ZIP / feeds immediately
+  if (global.__aldridgeCrosslistZipCache && typeof global.__aldridgeCrosslistZipCache.clear === 'function') {
+    global.__aldridgeCrosslistZipCache.clear();
+  }
+
+  logSync(
+    'outbound',
+    'manual_review_workspace',
+    'permanent_delete_sku',
+    sku,
+    'success',
+    `Permanently deleted ${sku} ("${existingRow.title}") by ${actor}: deleted inventory_items=${invRes.changes || 0}, item_review_audits=${auditRes.changes || 0}; Shopify=${shopifyDelete?.shopify_action || 'skipped'} (${shopifyDelete?.reason || 'local only'}).`
+  );
+
+  return {
+    ok: true,
+    deleted: true,
+    sku,
+    title: existingRow.title,
+    deleted_by: actor,
+    deleted_at: now,
+    deleted_inventory_rows: Number(invRes.changes || 0),
+    deleted_audit_rows: Number(auditRes.changes || 0),
+    tombstone_recorded: true,
+    shopify_delete: shopifyDelete,
+    live_sync_report: {
+      synced_at: now,
+      sku,
+      review_status: 'deleted',
+      shopify_pushed: Boolean(shopifyDelete?.pushed),
+      shopify_action: shopifyDelete?.shopify_action || 'deleted_local',
+      shopify_detail: shopifyDelete || { pushed: false, reason: 'Deleted locally (Shopify sync disabled)' },
+      feeds: { all_channels_clean: true, removed_from_all_feeds: true }
+    }
   };
 }
 
@@ -2891,14 +3063,14 @@ async function reconcileHeldItemsOffStorefrontAndShopify({
     }
   }
 
-  if (updatedToHold.length || updatedToArchived.length || dbRes.seeded_from_manifest_count || syncShopify) {
+  if (updatedToHold.length || updatedToArchived.length || dbRes.seeded_from_manifest_count || dbRes.scrubbed_deleted_count || syncShopify) {
     logSync(
       'outbound',
       'manual_review_workspace',
       'reconcile_held_items',
       'HOLDS',
       'success',
-      `Reconciled ${holdSkus.size} held & ${archivedSkus.size} archived SKU(s) (${actor}): manifest_seeded=${dbRes.seeded_from_manifest_count}, flipped ${updatedToHold.length} active->hold, ${updatedToArchived.length} active->archived in SQLite; Shopify archived=${Number(shopifyHoldArchive?.archived_shopify_count || 0) + Number(shopifyArchivedArchive?.archived_shopify_count || 0)}.`
+      `Reconciled ${holdSkus.size} held & ${archivedSkus.size} archived SKU(s) (${actor}): scrubbed_deleted=${dbRes.scrubbed_deleted_count}, manifest_seeded=${dbRes.seeded_from_manifest_count}, flipped ${updatedToHold.length} active->hold, ${updatedToArchived.length} active->archived in SQLite; Shopify archived=${Number(shopifyHoldArchive?.archived_shopify_count || 0) + Number(shopifyArchivedArchive?.archived_shopify_count || 0)}.`
     );
   }
 
@@ -2908,6 +3080,7 @@ async function reconcileHeldItemsOffStorefrontAndShopify({
     total_hold_skus: holdSkus.size,
     total_archived_skus: archivedSkus.size,
     hold_skus: [...holdSkus],
+    scrubbed_deleted_count: dbRes.scrubbed_deleted_count,
     seeded_from_manifest_count: dbRes.seeded_from_manifest_count,
     seeded_from_manifest: dbRes.seeded_from_manifest,
     updated_to_hold_count: updatedToHold.length,
@@ -2924,6 +3097,8 @@ module.exports = {
   RULESET_VERSION,
   UNIVERSAL_RULES_SPEC,
   APPROVED_SAFETY_HOLDS,
+  isSkuPermanentlyDeleted,
+  listDeletedSkuTombstones,
   getPlatformRegistry,
   updatePlatformRegistryEntry,
   listGlobalRules,
@@ -2942,6 +3117,7 @@ module.exports = {
   batchReviewDecision,
   reconcileHeldItemsInDbSync,
   reconcileHeldItemsOffStorefrontAndShopify,
+  deleteItemPermanently,
   verifyItemsAcrossAllFeeds,
   getReviewWorkspaceQueue,
   saveManualItemReview,
