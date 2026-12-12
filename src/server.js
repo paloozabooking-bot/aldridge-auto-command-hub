@@ -70,6 +70,7 @@ const {
   syncAllToShopifyCoMaster,
   syncAllNativeShippingToShopify,
   archiveSkusOnShopifyAndDb,
+  deleteSkuPermanentlyOnShopify,
   updateShopifyProductTypesAndCategories,
   hydrateInventoryFromShopifyCoMaster,
   purgeAllShopifyPreVinListings,
@@ -93,6 +94,7 @@ const {
   RULESET_VERSION,
   UNIVERSAL_RULES_SPEC,
   APPROVED_SAFETY_HOLDS,
+  isSkuPermanentlyDeleted,
   getPlatformRegistry,
   updatePlatformRegistryEntry,
   listGlobalRules,
@@ -110,6 +112,7 @@ const {
   batchReviewDecision,
   reconcileHeldItemsInDbSync,
   reconcileHeldItemsOffStorefrontAndShopify,
+  deleteItemPermanently,
   getReviewWorkspaceQueue,
   saveManualItemReview,
   hardcodeFixIntoPipeline,
@@ -612,14 +615,18 @@ const server = http.createServer(async (req, res) => {
       const skuParam = decodeURIComponent(pathname.slice('/parts/'.length).replace(/\/+$/, '')).trim();
       const item = db.prepare('SELECT * FROM inventory_items WHERE UPPER(sku) = UPPER(?) LIMIT 1').get(skuParam);
       const revAudit = item ? db.prepare('SELECT review_status FROM item_review_audits WHERE UPPER(sku) = UPPER(?)').get(item.sku) : null;
+      const isDeleted = isSkuPermanentlyDeleted(skuParam);
       const isHeld = Boolean(item && (item.status === 'hold' || revAudit?.review_status === 'hold'));
-      const isUnavailable = !item || item.status !== 'active' || Number(item.quantity || 0) <= 0 || isHeld || revAudit?.review_status === 'archived';
+      const isUnavailable = isDeleted || !item || item.status !== 'active' || Number(item.quantity || 0) <= 0 || isHeld || revAudit?.review_status === 'archived';
       if (isUnavailable) {
-        res.writeHead(isHeld ? 410 : 404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        const statusCode = isDeleted || isHeld ? 410 : 404;
+        res.writeHead(statusCode, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(
-          isHeld
-            ? `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><title>Item On Safety Hold — Aldridge Auto Supply</title></head><body style="font-family:system-ui,sans-serif;max-width:640px;margin:3rem auto;padding:1.5rem;"><h1>Part Currently Unavailable (Safety Inspection Hold)</h1><p>SKU <strong>${skuParam.replace(/[<>&"]/g, '')}</strong> has been pulled from sale pending physical shop inspection and is not available for purchase or installation.</p><p><a href="/">Browse Verified Available OEM Parts</a> • Call/Text (253) 245-4206</p></body></html>`
-            : '<h1>OEM Part Not Found or Sold</h1><p><a href="/">Browse Live Aldridge Auto Parts Inventory</a></p>'
+          isDeleted
+            ? `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><title>Part Permanently Removed — Aldridge Auto Supply</title></head><body style="font-family:system-ui,sans-serif;max-width:640px;margin:3rem auto;padding:1.5rem;"><h1>Part Permanently Removed</h1><p>SKU <strong>${skuParam.replace(/[<>&"]/g, '')}</strong> has been permanently removed from our catalog and is no longer available.</p><p><a href="/">Browse Verified Available OEM Parts</a> • Call/Text (253) 245-4206</p></body></html>`
+            : isHeld
+              ? `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><title>Item On Safety Hold — Aldridge Auto Supply</title></head><body style="font-family:system-ui,sans-serif;max-width:640px;margin:3rem auto;padding:1.5rem;"><h1>Part Currently Unavailable (Safety Inspection Hold)</h1><p>SKU <strong>${skuParam.replace(/[<>&"]/g, '')}</strong> has been pulled from sale pending physical shop inspection and is not available for purchase or installation.</p><p><a href="/">Browse Verified Available OEM Parts</a> • Call/Text (253) 245-4206</p></body></html>`
+              : '<h1>OEM Part Not Found or Sold</h1><p><a href="/">Browse Live Aldridge Auto Parts Inventory</a></p>'
         );
         return;
       }
@@ -1868,6 +1875,29 @@ const server = http.createServer(async (req, res) => {
           ok: false,
           error: err.message || 'Failed to save manual review.',
           ...(err.universal_ruleset ? { universal_ruleset: err.universal_ruleset } : {})
+        });
+      }
+      return;
+    }
+
+    if (method === 'DELETE' && revItemMatch) {
+      try {
+        const skuOrId = decodeURIComponent(revItemMatch[1]);
+        const rawBody = await readRawBody(req);
+        const body = rawBody ? JSON.parse(rawBody) : {};
+        if (body.confirm === false) {
+          sendJson(res, 400, { ok: false, error: 'Deletion confirmation is required.' });
+          return;
+        }
+        const result = await deleteItemPermanently(skuOrId, body, {
+          actor: body.deleted_by || body.reviewed_by || 'Chris Aldridge',
+          deleteShopifyFn: deleteSkuPermanentlyOnShopify
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, err.statusCode || 400, {
+          ok: false,
+          error: err.message || 'Failed to permanently delete SKU.'
         });
       }
       return;
