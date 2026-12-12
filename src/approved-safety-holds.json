@@ -1,0 +1,52 @@
+{
+  "version": "v36.0.2",
+  "approved_by": "Chris Aldridge",
+  "approved_at": "2026-12-10T22:20:00-08:00",
+  "notes": "Canonical manifest of Chris-approved safety-hold SKUs from /review (Dec 10, 2026 10:05-10:20 PM PST). Persisted in version control alongside Shopify ALDRIDGE_SAFETY_HOLD archived-tag sync so holds survive every ephemeral Render container deploy.",
+  "holds": [
+    {
+      "sku": "ALD-13TOY-FUEL-TANK-ASSE-BF34",
+      "reason": "Safety Hold (Chris Aldridge, Dec 10 2026) — physical shop inspection required before any sale (fuel tank integrity)."
+    },
+    {
+      "sku": "ALD-10TOY-FRONT-RIGHT-PA-4F75",
+      "reason": "Safety Hold (Chris Aldridge, Dec 10 2026) — physical shop inspection required before any sale (structural/suspension)."
+    },
+    {
+      "sku": "ALD-10TOY-TRAILER-HITCH--F424",
+      "reason": "Safety Hold (Chris Aldridge, Dec 10 2026) — physical shop inspection required before any sale (towing/heavy rust/wiring)."
+    },
+    {
+      "sku": "ALD-13TOY-FRONT-RIGHT-PA-8FDB",
+      "reason": "Safety Hold (Chris Aldridge, Dec 10 2026) — physical shop inspection required before any sale (structural/suspension)."
+    },
+    {
+      "sku": "ALD-10TOY-FRONT-CORE-SUP-12BA",
+      "reason": "Safety Hold (Chris Aldridge, Dec 10 2026) — physical shop inspection required before any sale (front core support)."
+    },
+    {
+      "sku": "ALD-10TOY-FRONT-SUBFRAME-E795",
+      "reason": "Safety Hold (Chris Aldridge, Dec 10 2026) — physical shop inspection required before any sale (front subframe structural)."
+    },
+    {
+      "sku": "ALD-13TOY-TRANSMISSION-C-98FE",
+      "reason": "Safety Hold (Chris Aldridge, Dec 10 2026) — physical shop inspection required before any sale (transmission crossmember structural)."
+    },
+    {
+      "sku": "ALD-13TOY-BODY-WIRING-HA-FEB3",
+      "reason": "Safety Hold (Chris Aldridge, Dec 10 2026) — physical shop inspection required before any sale (cut/compromised wiring harness)."
+    },
+    {
+      "sku": "ALD-04TOY-REAR-LOWER-CON-915C",
+      "reason": "Safety Hold (Chris Aldridge, Dec 10 2026) — physical shop inspection required before any sale (rear lower control arm structural)."
+    },
+    {
+      "sku": "ALD-04TOY-TIRE-D312",
+      "reason": "Safety Hold (Chris Aldridge, Dec 10 2026) — physical shop inspection required before any sale (tire safety)."
+    },
+    {
+      "sku": "ALD-06DOD-WINDSHIELD-GLA-8BA0",
+      "reason": "Safety Hold (Chris Aldridge, Dec 10 2026) — physical shop inspection required before any sale (windshield glass safety)."
+    }
+  ]
+}

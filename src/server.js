@@ -92,6 +92,7 @@ const {
 const {
   RULESET_VERSION,
   UNIVERSAL_RULES_SPEC,
+  APPROVED_SAFETY_HOLDS,
   getPlatformRegistry,
   updatePlatformRegistryEntry,
   listGlobalRules,
@@ -107,6 +108,7 @@ const {
   applyBatchFixTicket,
   buildReviewExportSnapshot,
   batchReviewDecision,
+  reconcileHeldItemsInDbSync,
   reconcileHeldItemsOffStorefrontAndShopify,
   getReviewWorkspaceQueue,
   saveManualItemReview,
@@ -1196,6 +1198,8 @@ const server = http.createServer(async (req, res) => {
         service: "Aldridge Auto's Command Hub + Mobile PWA",
         active_skus: activeCount,
         held_skus_count: Number(heldCount || 0),
+        deploy_proof_hold_persistence: true,
+        approved_safety_holds_manifest_count: APPROVED_SAFETY_HOLDS.length,
         duplicate_archived_skus: duplicateArchivedCount,
         vin_intake_sessions_count: vinSessionsCount,
         mandatory_vin_intake_only: true,
@@ -5676,6 +5680,22 @@ async function autoSyncKeepItemsOnStartup() {
       );
     }
 
+    // 1b. IMMEDIATE LOCAL SAFETY-HOLD GUARD: Ensure any existing DB rows matching Chris's approved holds
+    // or item_review_audits are flipped to status='hold' BEFORE checking Shopify credentials.
+    try {
+      const localHoldRes = reconcileHeldItemsInDbSync({
+        includeApprovedManifest: true,
+        actor: 'startup_local_hold_guard'
+      });
+      if (localHoldRes.seeded_from_manifest_count || localHoldRes.updated_to_hold_count) {
+        console.log(
+          `[Startup Local Hold Guard] holds=${localHoldRes.hold_skus.length} | manifest_seeded=${localHoldRes.seeded_from_manifest_count} | flipped_to_hold=${localHoldRes.updated_to_hold_count}`
+        );
+      }
+    } catch (localHoldErr) {
+      console.error('[Startup Local Hold Guard Error]', localHoldErr.message || localHoldErr);
+    }
+
     // 2. Authenticate Shopify Admin API (client_credentials OAuth if shpss_ + SHOPIFY_CLIENT_ID)
     let shopifyAuthReady = false;
     const rawToken = String(cfg.shopify_admin_token || process.env.SHOPIFY_ADMIN_TOKEN || '').trim();
@@ -5708,9 +5728,10 @@ async function autoSyncKeepItemsOnStartup() {
       console.error('[Startup Shopify Webhooks Error]', whErr.message || whErr);
     }
 
-    // 4. SHOPIFY CO-MASTER SELF-HEALING HYDRATION (v32.2):
+    // 4. SHOPIFY CO-MASTER SELF-HEALING HYDRATION (v32.2 + v36.0.2 Deploy-Proof Safety Holds):
     // NEVER purge Shopify on startup! Instead, if Render restarted with a fresh ephemeral SQLite DB (0 active SKUs),
-    // automatically hydrate all ACTIVE verified 7-vehicle allowlist products straight from Shopify Co-Master in ~5s!
+    // automatically hydrate all ACTIVE verified 7-vehicle allowlist products AND ALDRIDGE_SAFETY_HOLD archived items
+    // straight from Shopify Co-Master in ~5s!
     const currentVerifiedCount = Number(
       db.prepare(`
         SELECT COUNT(*) c FROM inventory_items
@@ -5724,7 +5745,7 @@ async function autoSyncKeepItemsOnStartup() {
           reactivateAccidentallyArchived: false
         });
         console.log(
-          `[Startup Shopify Co-Master Hydration] scanned=${hyd.scanned || 0} | hydrated=${hyd.hydrated_count || 0} | skipped_non_allowlist=${hyd.skipped_non_allowlist || 0} | errors=${(hyd.errors || []).length}`
+          `[Startup Shopify Co-Master Hydration] scanned=${hyd.scanned || 0} | hydrated=${hyd.hydrated_count || 0} | safety_holds_restored=${hyd.hydrated_hold_count || 0} | skipped_non_allowlist=${hyd.skipped_non_allowlist || 0} | errors=${(hyd.errors || []).length}`
         );
       } catch (hydErr) {
         console.error('[Startup Shopify Co-Master Hydration Error]', hydErr.message || hydErr);
@@ -5768,15 +5789,18 @@ async function autoSyncKeepItemsOnStartup() {
       console.error('[Startup v33.3 Backfill Error]', bfErr.message || bfErr);
     }
 
-    // 4d. SAFETY HOLD RECONCILIATION: Ensure every /review HOLD & ARCHIVED SKU leaves public storefront & Shopify immediately on boot!
+    // 4d. DEPLOY-PROOF SAFETY HOLD RECONCILIATION:
+    // Reconciles approved-safety-holds.json manifest + Shopify ALDRIDGE_SAFETY_HOLD holds + /review HOLDs
+    // so every held SKU leaves public storefront AND is ARCHIVED + ALDRIDGE_SAFETY_HOLD-tagged + qty=0 on Shopify!
     try {
       const holdRec = await reconcileHeldItemsOffStorefrontAndShopify({
         syncShopify: true,
+        includeApprovedManifest: true,
         archiveShopifyFn: archiveSkusOnShopifyAndDb,
         actor: 'startup_hold_reconciler'
       });
       console.log(
-        `[Startup Hold Reconciler] holds=${holdRec.total_hold_skus} | flipped_to_hold=${holdRec.updated_to_hold_count} | shopify_archived=${Number(holdRec.shopify_hold_archive?.archived_shopify_count || 0)}`
+        `[Startup Hold Reconciler] holds=${holdRec.total_hold_skus} | manifest_seeded=${holdRec.seeded_from_manifest_count} | flipped_to_hold=${holdRec.updated_to_hold_count} | shopify_archived=${Number(holdRec.shopify_hold_archive?.archived_shopify_count || 0)} | shopify_zeroed=${Number(holdRec.shopify_hold_archive?.zeroed_shopify_inventory_count || 0)}`
       );
     } catch (holdErr) {
       console.error('[Startup Hold Reconciler Error]', holdErr.message || holdErr);
@@ -5834,6 +5858,9 @@ function maybeRunNightlyUniversalSweep() {
 }
 
 if (require.main === module) {
+  try {
+    reconcileHeldItemsInDbSync({ includeApprovedManifest: true, actor: 'boot_immediate_hold_guard' });
+  } catch (_) {}
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Auto Command Hub & Co-Master Sync Server running at http://localhost:${PORT}`);
     setImmediate(() => {
@@ -5860,4 +5887,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, maybeRunNightlyUniversalSweep };
+module.exports = { server, maybeRunNightlyUniversalSweep, autoSyncKeepItemsOnStartup };

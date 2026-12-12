@@ -26,6 +26,8 @@ const {
   ensureBayInstallDisclaimerInDescription,
   stripBayInstallBlocks
 } = require('./item-pricing-labor-engine');
+const fs = require('node:fs');
+const path = require('node:path');
 const {
   RULESET_VERSION,
   UNIVERSAL_RULES_SPEC,
@@ -37,6 +39,27 @@ const {
   syncDescriptionWeightDimsFromFields,
   buildSafeShortTitle
 } = require('./universal-fix-ruleset');
+
+const APPROVED_SAFETY_HOLDS_MANIFEST = (() => {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(__dirname, 'approved-safety-holds.json'), 'utf8'));
+    const holds = Array.isArray(raw?.holds) ? raw.holds : [];
+    return {
+      version: String(raw?.version || 'v36.0.2'),
+      approved_by: String(raw?.approved_by || 'Chris Aldridge'),
+      approved_at: String(raw?.approved_at || ''),
+      holds: holds
+        .map((h) => ({
+          sku: String(h?.sku || '').trim().toUpperCase(),
+          reason: String(h?.reason || 'Approved safety hold — physical inspection required before sale.')
+        }))
+        .filter((h) => h.sku)
+    };
+  } catch (_) {
+    return { version: 'v36.0.2', approved_by: 'Chris Aldridge', approved_at: '', holds: [] };
+  }
+})();
+const APPROVED_SAFETY_HOLDS = APPROVED_SAFETY_HOLDS_MANIFEST.holds;
 
 function hydrateInventoryItem(row) {
   if (!row) return null;
@@ -2709,18 +2732,63 @@ async function batchReviewDecision(body = {}, opts = {}) {
 }
 
 /**
- * Reconciles every SKU marked review_status IN ('hold', 'archived') in item_review_audits
- * so inventory_items.status immediately reflects 'hold' / 'archived' (removing them from
- * the public storefront, /parts/:sku, /api/orders, /api/health, and all marketplace feeds),
- * and optionally archives & zeroes them on Shopify (sole publisher -> eBay US).
+ * Synchronous, zero-race SQLite hold guard:
+ *  1. Seeds any Chris-approved safety-hold SKU from src/approved-safety-holds.json that exists
+ *     in inventory_items and has NOT been explicitly released ('approved') by Chris.
+ *  2. Immediately flips inventory_items.status -> 'hold' / 'archived' for every row marked
+ *     review_status IN ('hold', 'archived') in item_review_audits (+ any extraHoldSkus).
  */
-async function reconcileHeldItemsOffStorefrontAndShopify({
-  syncShopify = false,
-  archiveShopifyFn = null,
+function reconcileHeldItemsInDbSync({
+  includeApprovedManifest = true,
   actor = 'hold_reconciler',
   extraHoldSkus = []
 } = {}) {
   const now = new Date().toISOString();
+  const seededFromManifest = [];
+
+  if (includeApprovedManifest && APPROVED_SAFETY_HOLDS.length > 0) {
+    for (const entry of APPROVED_SAFETY_HOLDS) {
+      const skuUp = String(entry.sku || '').trim().toUpperCase();
+      if (!skuUp) continue;
+      const invRow = db.prepare('SELECT id, sku, status FROM inventory_items WHERE UPPER(sku) = ?').get(skuUp);
+      if (!invRow) continue;
+
+      const existingAudit = db.prepare('SELECT sku, review_status FROM item_review_audits WHERE UPPER(sku) = ?').get(skuUp);
+      const curReviewStatus = String(existingAudit?.review_status || '').trim().toLowerCase();
+      // Respect explicit physical-inspection release ('approved') by Chris
+      if (curReviewStatus === 'approved') continue;
+
+      if (!existingAudit) {
+        db.prepare(`
+          INSERT INTO item_review_audits (
+            sku, review_status, review_notes, root_cause_category, root_cause_notes,
+            change_log_json, platform_overrides_json, reviewed_by, reviewed_at, updated_at
+          ) VALUES (?, 'hold', ?, 'safety_hold', 'approved_holds_manifest', '[]', '{}', ?, ?, ?)
+        `).run(
+          invRow.sku,
+          entry.reason,
+          APPROVED_SAFETY_HOLDS_MANIFEST.approved_by || 'Chris Aldridge',
+          APPROVED_SAFETY_HOLDS_MANIFEST.approved_at || now,
+          now
+        );
+        seededFromManifest.push(invRow.sku);
+      } else if (curReviewStatus === 'unreviewed') {
+        db.prepare(`
+          UPDATE item_review_audits
+          SET review_status = 'hold', review_notes = ?, reviewed_by = ?, reviewed_at = ?, updated_at = ?
+          WHERE UPPER(sku) = ?
+        `).run(
+          entry.reason,
+          APPROVED_SAFETY_HOLDS_MANIFEST.approved_by || 'Chris Aldridge',
+          APPROVED_SAFETY_HOLDS_MANIFEST.approved_at || now,
+          now,
+          skuUp
+        );
+        seededFromManifest.push(invRow.sku);
+      }
+    }
+  }
+
   const auditRows = db.prepare(`
     SELECT sku, review_status, review_notes
     FROM item_review_audits
@@ -2755,9 +2823,42 @@ async function reconcileHeldItemsOffStorefrontAndShopify({
     }
   }
 
-  if ((updatedToHold.length || updatedToArchived.length) && global.__aldridgeCrosslistZipCache && typeof global.__aldridgeCrosslistZipCache.clear === 'function') {
+  if ((updatedToHold.length || updatedToArchived.length || seededFromManifest.length) && global.__aldridgeCrosslistZipCache && typeof global.__aldridgeCrosslistZipCache.clear === 'function') {
     global.__aldridgeCrosslistZipCache.clear();
   }
+
+  return {
+    actor,
+    hold_skus: [...holdSkus],
+    archived_skus: [...archivedSkus],
+    seeded_from_manifest_count: seededFromManifest.length,
+    seeded_from_manifest: seededFromManifest,
+    updated_to_hold_count: updatedToHold.length,
+    updated_to_hold: updatedToHold,
+    updated_to_archived_count: updatedToArchived.length,
+    updated_to_archived: updatedToArchived
+  };
+}
+
+/**
+ * Reconciles every SKU marked review_status IN ('hold', 'archived') in item_review_audits
+ * (plus Chris's version-controlled approved-safety-holds.json manifest on fresh deploys)
+ * so inventory_items.status immediately reflects 'hold' / 'archived' (removing them from
+ * the public storefront, /parts/:sku, /api/orders, /api/health, and all marketplace feeds),
+ * and optionally archives, stamps ALDRIDGE_SAFETY_HOLD, and zeroes them on Shopify (sole publisher -> eBay US).
+ */
+async function reconcileHeldItemsOffStorefrontAndShopify({
+  syncShopify = false,
+  archiveShopifyFn = null,
+  actor = 'hold_reconciler',
+  extraHoldSkus = [],
+  includeApprovedManifest = true
+} = {}) {
+  const dbRes = reconcileHeldItemsInDbSync({ includeApprovedManifest, actor, extraHoldSkus });
+  const holdSkus = new Set(dbRes.hold_skus);
+  const archivedSkus = new Set(dbRes.archived_skus);
+  const updatedToHold = dbRes.updated_to_hold;
+  const updatedToArchived = dbRes.updated_to_archived;
 
   let shopifyHoldArchive = null;
   let shopifyArchivedArchive = null;
@@ -2790,14 +2891,14 @@ async function reconcileHeldItemsOffStorefrontAndShopify({
     }
   }
 
-  if (updatedToHold.length || updatedToArchived.length || syncShopify) {
+  if (updatedToHold.length || updatedToArchived.length || dbRes.seeded_from_manifest_count || syncShopify) {
     logSync(
       'outbound',
       'manual_review_workspace',
       'reconcile_held_items',
       'HOLDS',
       'success',
-      `Reconciled ${holdSkus.size} held & ${archivedSkus.size} archived SKU(s) (${actor}): flipped ${updatedToHold.length} active->hold, ${updatedToArchived.length} active->archived in SQLite; Shopify archived=${Number(shopifyHoldArchive?.archived_shopify_count || 0) + Number(shopifyArchivedArchive?.archived_shopify_count || 0)}.`
+      `Reconciled ${holdSkus.size} held & ${archivedSkus.size} archived SKU(s) (${actor}): manifest_seeded=${dbRes.seeded_from_manifest_count}, flipped ${updatedToHold.length} active->hold, ${updatedToArchived.length} active->archived in SQLite; Shopify archived=${Number(shopifyHoldArchive?.archived_shopify_count || 0) + Number(shopifyArchivedArchive?.archived_shopify_count || 0)}.`
     );
   }
 
@@ -2807,6 +2908,8 @@ async function reconcileHeldItemsOffStorefrontAndShopify({
     total_hold_skus: holdSkus.size,
     total_archived_skus: archivedSkus.size,
     hold_skus: [...holdSkus],
+    seeded_from_manifest_count: dbRes.seeded_from_manifest_count,
+    seeded_from_manifest: dbRes.seeded_from_manifest,
     updated_to_hold_count: updatedToHold.length,
     updated_to_hold: updatedToHold,
     updated_to_archived_count: updatedToArchived.length,
@@ -2820,6 +2923,7 @@ module.exports = {
   DEFAULT_PLATFORM_REGISTRY,
   RULESET_VERSION,
   UNIVERSAL_RULES_SPEC,
+  APPROVED_SAFETY_HOLDS,
   getPlatformRegistry,
   updatePlatformRegistryEntry,
   listGlobalRules,
@@ -2836,6 +2940,7 @@ module.exports = {
   applyBatchFixTicket,
   buildReviewExportSnapshot,
   batchReviewDecision,
+  reconcileHeldItemsInDbSync,
   reconcileHeldItemsOffStorefrontAndShopify,
   verifyItemsAcrossAllFeeds,
   getReviewWorkspaceQueue,
