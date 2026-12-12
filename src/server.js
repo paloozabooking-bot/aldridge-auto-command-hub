@@ -128,6 +128,13 @@ const {
   syncDescriptionWeightDimsFromFields
 } = require('./universal-fix-ruleset');
 const {
+  runRemoteImageProbeJob,
+  runGeminiVisionPhotoAuditJob,
+  getPhotoAuditCacheSummary,
+  getPhotoAuditJobStatus,
+  startBackgroundPhotoAuditJob
+} = require('./photo-audit-engine');
+const {
   enrichAppointmentRecord,
   enrichInquiryRecord,
   notifyOwnerNewApproval,
@@ -1236,6 +1243,8 @@ const server = http.createServer(async (req, res) => {
         shop_labor_rate_hourly: Number(cfg.shop_labor_rate || 174.99),
         sw_version: 'v36.0',
         universal_ruleset_version: RULESET_VERSION,
+        server_photo_audit_ready: true,
+        photo_audit_summary: getPhotoAuditCacheSummary(),
         inbox_alert_summary: (() => {
           const s = getBriefingInboxSummary();
           return {
@@ -1813,6 +1822,192 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 200, { ok: true, sweep: report });
       } catch (err) {
         sendJson(res, err.statusCode || 500, { ok: false, error: err.message || 'Catalog sweep failed.' });
+      }
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/review-workspace/photo-audit/status') {
+      sendJson(res, 200, {
+        ok: true,
+        read_only: true,
+        ruleset_version: RULESET_VERSION,
+        cache: getPhotoAuditCacheSummary(),
+        active_job: getPhotoAuditJobStatus(),
+        latest_sweep: getLatestSweepRuns(1)[0] || null
+      });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/review-workspace/photo-audit/probe') {
+      try {
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const runProbeAndSweep = async (onProgress) => {
+          const probe = await runRemoteImageProbeJob({
+            skus: Array.isArray(body.skus) ? body.skus : [],
+            concurrency: Number(body.concurrency || 8),
+            forceRefresh: body.force_refresh === true,
+            maxAgeHours: Number(body.max_age_hours ?? 24),
+            uploadsDir: UPLOADS_DIR,
+            onProgress
+          });
+          const sweep = body.run_sweep !== false
+            ? runCatalogSweep({
+                trigger_source: 'photo_probe_audit',
+                actor: body.actor || 'server_photo_probe',
+                persist: body.persist !== false,
+                uploadsDir: UPLOADS_DIR,
+                buildExportSnapshotFn: body.skip_export_drift ? null : buildReviewExportSnapshot
+              })
+            : null;
+          return {
+            read_only: true,
+            probe: {
+              total_skus: probe.total_skus,
+              total_unique_urls: probe.total_unique_urls,
+              probed_network: probe.probed_network,
+              cache_hits: probe.cache_hits,
+              ok_count: probe.ok_count,
+              broken_count: probe.broken_count,
+              md5_computed: probe.md5_computed,
+              dhash_computed: probe.dhash_computed,
+              broken_urls: probe.broken_urls,
+              r31_reused_clusters: probe.r31_reused_clusters,
+              duration_ms: probe.duration_ms
+            },
+            sweep
+          };
+        };
+
+        if (body.background === true) {
+          const started = startBackgroundPhotoAuditJob({
+            mode: 'probe',
+            actor: body.actor || 'Chris Aldridge',
+            runnerFn: runProbeAndSweep
+          });
+          sendJson(res, 202, { ok: true, read_only: true, ...started });
+          return;
+        }
+        const result = await runProbeAndSweep(null);
+        sendJson(res, 200, { ok: true, ...result });
+      } catch (err) {
+        sendJson(res, err.statusCode || 500, { ok: false, error: err.message || 'Remote photo probe failed.' });
+      }
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/review-workspace/photo-audit/vision') {
+      try {
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const runVisionAndSweep = async (onProgress) => {
+          const vision = await runGeminiVisionPhotoAuditJob({
+            skus: Array.isArray(body.skus) ? body.skus : [],
+            concurrency: Number(body.concurrency || 4),
+            forceRefresh: body.force_refresh === true,
+            limit: Number(body.limit || 0),
+            probeFirst: body.probe_first !== false,
+            uploadsDir: UPLOADS_DIR,
+            onProgress
+          });
+          const sweep = body.run_sweep !== false
+            ? runCatalogSweep({
+                trigger_source: 'photo_vision_audit',
+                actor: body.actor || 'server_photo_vision_audit',
+                persist: body.persist !== false,
+                uploadsDir: UPLOADS_DIR,
+                buildExportSnapshotFn: body.skip_export_drift ? null : buildReviewExportSnapshot
+              })
+            : null;
+          return { read_only: true, vision, sweep };
+        };
+
+        if (body.background === true) {
+          const started = startBackgroundPhotoAuditJob({
+            mode: 'vision',
+            actor: body.actor || 'Chris Aldridge',
+            runnerFn: runVisionAndSweep
+          });
+          sendJson(res, 202, { ok: true, read_only: true, ...started });
+          return;
+        }
+        const result = await runVisionAndSweep(null);
+        sendJson(res, 200, { ok: Boolean(result.vision?.ok || result.vision?.configured === false), ...result });
+      } catch (err) {
+        sendJson(res, err.statusCode || 500, { ok: false, error: err.message || 'Gemini Vision photo audit failed.' });
+      }
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/review-workspace/photo-audit/run-all') {
+      try {
+        const body = JSON.parse((await readRawBody(req)) || '{}');
+        const runFullAudit = async (onProgress) => {
+          const probe = await runRemoteImageProbeJob({
+            skus: Array.isArray(body.skus) ? body.skus : [],
+            concurrency: Number(body.probe_concurrency || 8),
+            forceRefresh: body.force_refresh_probe === true,
+            maxAgeHours: Number(body.max_age_hours ?? 24),
+            uploadsDir: UPLOADS_DIR,
+            onProgress
+          });
+          const vision = await runGeminiVisionPhotoAuditJob({
+            skus: Array.isArray(body.skus) ? body.skus : [],
+            concurrency: Number(body.vision_concurrency || 4),
+            forceRefresh: body.force_refresh_vision === true,
+            limit: Number(body.limit || 0),
+            probeFirst: false,
+            uploadsDir: UPLOADS_DIR,
+            onProgress
+          });
+          const sweep = runCatalogSweep({
+            trigger_source: 'full_server_photo_audit',
+            actor: body.actor || 'server_photo_audit_pipeline',
+            persist: body.persist !== false,
+            uploadsDir: UPLOADS_DIR,
+            buildExportSnapshotFn: body.skip_export_drift ? null : buildReviewExportSnapshot
+          });
+          return {
+            read_only: true,
+            probe: {
+              total_skus: probe.total_skus,
+              total_unique_urls: probe.total_unique_urls,
+              probed_network: probe.probed_network,
+              cache_hits: probe.cache_hits,
+              ok_count: probe.ok_count,
+              broken_count: probe.broken_count,
+              md5_computed: probe.md5_computed,
+              dhash_computed: probe.dhash_computed,
+              broken_urls: probe.broken_urls,
+              r31_reused_clusters: probe.r31_reused_clusters,
+              duration_ms: probe.duration_ms
+            },
+            vision: {
+              ok: vision.ok,
+              configured: vision.configured,
+              total_skus: vision.total_skus,
+              audited_live_gemini: vision.audited_live_gemini,
+              cache_hits: vision.cache_hits,
+              skipped_broken_photo: vision.skipped_broken_photo,
+              error_count: vision.error_count || 0,
+              errors: vision.errors || [],
+              duration_ms: vision.duration_ms || 0
+            },
+            sweep
+          };
+        };
+
+        if (body.background === true) {
+          const started = startBackgroundPhotoAuditJob({
+            mode: 'run_all',
+            actor: body.actor || 'Chris Aldridge',
+            runnerFn: runFullAudit
+          });
+          sendJson(res, 202, { ok: true, read_only: true, ...started });
+          return;
+        }
+        const result = await runFullAudit(null);
+        sendJson(res, 200, { ok: true, ...result });
+      } catch (err) {
+        sendJson(res, err.statusCode || 500, { ok: false, error: err.message || 'Full server photo audit failed.' });
       }
       return;
     }
@@ -5827,7 +6022,10 @@ async function autoSyncKeepItemsOnStartup() {
   }
 }
 
-function maybeRunNightlyUniversalSweep() {
+let nightlySweepInFlight = false;
+
+async function maybeRunNightlyUniversalSweep() {
+  if (nightlySweepInFlight) return null;
   try {
     const latest = getLatestSweepRuns(1)[0] || null;
     const nowMs = Date.now();
@@ -5840,6 +6038,41 @@ function maybeRunNightlyUniversalSweep() {
     const dueByStaleness = hoursSinceLast >= 24;
     if (!dueBySchedule && !dueByStaleness) return null;
 
+    nightlySweepInFlight = true;
+
+    // 1) Read-only remote image probe + byte MD5 / perceptual dHash (closes R7 remote broken URLs + R31 CDN reuse)
+    try {
+      const probe = await runRemoteImageProbeJob({
+        concurrency: 8,
+        forceRefresh: false,
+        maxAgeHours: 24,
+        uploadsDir: UPLOADS_DIR
+      });
+      console.log(
+        `[Nightly Photo Probe] urls=${probe.total_unique_urls} ok=${probe.ok_count} broken=${probe.broken_count} md5=${probe.md5_computed} dhash=${probe.dhash_computed} r31_clusters=${probe.r31_reused_clusters.length}`
+      );
+    } catch (probeErr) {
+      console.error('[Nightly Photo Probe Error]', probeErr.message || probeErr);
+    }
+
+    // 2) Read-only MD5-cached Gemini Vision photo audit (closes R6/R7/R20/R22/R26/R28/R29; $0 on MD5 cache hits!)
+    try {
+      const vision = await runGeminiVisionPhotoAuditJob({
+        concurrency: 4,
+        forceRefresh: false,
+        probeFirst: false,
+        uploadsDir: UPLOADS_DIR
+      });
+      if (vision.configured) {
+        console.log(
+          `[Nightly Vision Photo Audit] skus=${vision.total_skus} live_gemini=${vision.audited_live_gemini} md5_cache_hits=${vision.cache_hits} skipped_broken=${vision.skipped_broken_photo} errors=${vision.error_count || 0}`
+        );
+      }
+    } catch (visionErr) {
+      console.error('[Nightly Vision Photo Audit Error]', visionErr.message || visionErr);
+    }
+
+    // 3) Read-only Ruleset v1.2 sweep + prioritized dry_run batch-fix tickets (NEVER modifies inventory_items!)
     const report = runCatalogSweep({
       trigger_source: 'nightly',
       actor: 'render_nightly_sweep',
@@ -5848,12 +6081,14 @@ function maybeRunNightlyUniversalSweep() {
       buildExportSnapshotFn: buildReviewExportSnapshot
     });
     console.log(
-      `[Nightly Universal Ruleset Sweep ${report.run_code}] scanned=${report.total_scanned} clean=${report.clean_count} blocked=${report.blocked_count} safety_hold=${report.hold_count} fix_only=${report.fix_only_count} drift=${report.drift_count}`
+      `[Nightly Universal Ruleset Sweep ${report.run_code}] scanned=${report.total_scanned} clean=${report.clean_count} blocked=${report.blocked_count} safety_hold=${report.hold_count} fix_only=${report.fix_only_count} drift=${report.drift_count} vision_cached=${report.photo_audit_coverage?.vision_audited_skus || 0}`
     );
     return report;
   } catch (e) {
     console.error('[Nightly Universal Sweep Error]', e.message || e);
     return null;
+  } finally {
+    nightlySweepInFlight = false;
   }
 }
 

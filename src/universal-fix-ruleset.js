@@ -17,6 +17,11 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { db, ACTIVE_DONOR_ALLOWLIST, isAllowedActiveDonorVehicle, logSync } = require('./db');
+const {
+  DHASH_HAMMING_THRESHOLD,
+  hammingDistanceHex64,
+  loadPhotoAuditContextFromCache
+} = require('./photo-audit-engine');
 
 const RULESET_VERSION = 'v1.2';
 const ASPCA_DONATION_CLAUSE = 'Giving Back: 3% of proceeds from every sale is donated directly to the ASPCA to help animals in need.';
@@ -220,7 +225,7 @@ function safeParseArray(val) {
 
 const PHOTO_MD5_CACHE = new Map();
 
-function computePhotoFingerprints(item = {}, uploadsDir = '') {
+function computePhotoFingerprints(item = {}, uploadsDir = '', photoProbeMap = null) {
   const fps = new Set();
   const photos = safeParseArray(item.photos || item.photos_json);
   for (const raw of photos) {
@@ -229,6 +234,11 @@ function computePhotoFingerprints(item = {}, uploadsDir = '') {
     // Normalized URL key (strip query string)
     const normUrl = u.split('?')[0].toLowerCase();
     fps.add(`url:${normUrl}`);
+    // Cached remote probe MD5 (Shopify CDN / remote HTTPS images)
+    if (photoProbeMap && typeof photoProbeMap.get === 'function') {
+      const probe = photoProbeMap.get(u);
+      if (probe?.md5_hash) fps.add(`md5:${String(probe.md5_hash).trim().toLowerCase()}`);
+    }
     if (uploadsDir) {
       let fullPath = '';
       if (u.startsWith('/uploads/')) {
@@ -257,6 +267,21 @@ function computePhotoFingerprints(item = {}, uploadsDir = '') {
     if (clean) fps.add(`md5:${clean}`);
   }
   return fps;
+}
+
+function extractPhotoDHashes(item = {}, photoProbeMap = null) {
+  const out = [];
+  if (!photoProbeMap || typeof photoProbeMap.get !== 'function') return out;
+  const photos = safeParseArray(item.photos || item.photos_json);
+  for (const raw of photos) {
+    const u = String(raw || '').trim();
+    if (!u || /\.ref2\.|\.qr\.png|stock[-_]?ref/i.test(u)) continue;
+    const probe = photoProbeMap.get(u);
+    if (probe?.dhash && String(probe.dhash).length === 16) {
+      out.push(String(probe.dhash).toLowerCase());
+    }
+  }
+  return out;
 }
 
 function normalizePartFunctionKey(title = '', category = '') {
@@ -553,13 +578,29 @@ function evaluateUniversalRules(item = {}, ctx = {}) {
     }
   }
 
+  // Resolve cached Gemini Vision photo audit (if available via ctx.visionAudit or ctx.visionAuditBySku)
+  const skuUpperForAudit = String(item.sku || '').trim().toUpperCase();
+  const visionAudit =
+    (ctx.visionAudit && typeof ctx.visionAudit === 'object' ? ctx.visionAudit : null) ||
+    (ctx.visionAuditBySku && typeof ctx.visionAuditBySku.get === 'function' && skuUpperForAudit
+      ? ctx.visionAuditBySku.get(skuUpperForAudit) || null
+      : null);
+  const visionFrameType = String(visionAudit?.photo_frame_type || '').trim().toLowerCase();
+  const visionPieceCount = Number(visionAudit?.photo_piece_count || 0);
+  const visionDefects = Array.isArray(visionAudit?.visible_defects)
+    ? visionAudit.visible_defects.map((d) => String(d || '').trim()).filter(Boolean)
+    : [];
+
   // R6 — Photo shows part still mounted on donor (in situ), not removed (FIX)
-  const frameType = String(item.photo_frame_type || '').toLowerCase();
+  const frameType = String(item.photo_frame_type || visionFrameType || '').toLowerCase();
   const inSituHint =
     ['wide_vehicle_overview', 'engine_bay_overview', 'in_situ', 'multi_part_pile'].includes(frameType) ||
+    ['wide_vehicle_overview', 'engine_bay_overview', 'in_situ', 'multi_part_pile'].includes(visionFrameType) ||
     /\b(still\s+mounted\s+on\s+donor|still\s+installed\s+on\s+vehicle|in\s+situ\s+photo|photographed\s+in\s+vehicle|still\s+on\s+truck)\b/i.test(`${desc} ${fitNotes} ${defect}`);
   if (inSituHint) {
-    add('R6', 'Photo appears to show part still mounted on donor (in situ) instead of an isolated removed-part photo.');
+    add('R6', visionFrameType && ['wide_vehicle_overview', 'engine_bay_overview', 'in_situ', 'multi_part_pile'].includes(visionFrameType)
+      ? `Vision audit classified Photo 1 as "${visionFrameType}" (part still mounted/in situ instead of isolated removed-part photo).`
+      : 'Photo appears to show part still mounted on donor (in situ) instead of an isolated removed-part photo.');
   }
 
   // R7 — Photo shows wrong part, or photo is broken/missing (BLOCK)
@@ -569,6 +610,13 @@ function evaluateUniversalRules(item = {}, ctx = {}) {
   }
   if (/\b(not\s+present\s+in\s+the\s+photo|missing\s+from\s+(?:the\s+)?donor|whole[- ]vehicle\s+shot|shows\s+only\s+(?:a\s+)?(?:tag|label|id\s+label))\b/i.test(`${desc} ${defect} ${fitNotes}`)) {
     r7Issues.push('Description/notes indicate photo does not show the actual part being sold');
+  }
+  if (visionAudit) {
+    if (visionAudit.photo_matches_title === false) {
+      r7Issues.push(`Vision audit: Photo 1 does not match title${visionAudit.wrong_part_reason ? ` (${visionAudit.wrong_part_reason})` : ''}`);
+    } else if (visionFrameType === 'label_only' || visionFrameType === 'non_part_reference') {
+      r7Issues.push(`Vision audit: Photo 1 classified as "${visionFrameType}" rather than the sellable part`);
+    }
   }
   if (ctx.uploadsDir && realPhotos.length > 0) {
     for (const u of realPhotos) {
@@ -593,8 +641,15 @@ function evaluateUniversalRules(item = {}, ctx = {}) {
       }
     }
   }
-  if (ctx.brokenPhotoUrls && realPhotos.some((u) => ctx.brokenPhotoUrls.has(String(u)))) {
-    r7Issues.push('Primary product photo URL returned HTTP error on image check');
+  if (ctx.brokenPhotoUrls) {
+    const brokenHit = realPhotos.find((u) => ctx.brokenPhotoUrls.has(String(u)));
+    if (brokenHit) {
+      const probeDetail = ctx.photoProbeMap && typeof ctx.photoProbeMap.get === 'function'
+        ? ctx.photoProbeMap.get(String(brokenHit))
+        : null;
+      const reasonTag = probeDetail?.error_message || (probeDetail?.http_status ? `HTTP ${probeDetail.http_status}` : 'HTTP error');
+      r7Issues.push(`Remote product photo URL failed probe (${reasonTag}): ${String(brokenHit).slice(0, 90)}`);
+    }
   }
   if (r7Issues.length > 0) {
     add('R7', r7Issues.join('; ') + '.');
@@ -650,10 +705,11 @@ function evaluateUniversalRules(item = {}, ctx = {}) {
 
   // R12 — Damaged part listed as "Tested Working" (FIX)
   const defectEvidenceRe = /\b(bent\s+(?:fin|fins|bracket|tab|frame|arm|shaft|flange)|cracked(?:\s+fan\s+shroud|\s+shroud|\s+lens|\s+housing)?|chipped(?:\s+fan\s+blade|\s+blade)?|broken[- ]?off(?:\s+cowl(?:\s+section)?)?|broken\s+(?:tab|clip|mount|lens|housing|cowl)|damaged|torn|ripped\s+boot|missing\s+boot|heavy\s+rust|severe\s+rust|missing\s+end\s+cap|fibrous\s+repair(?:\s+material)?|repair\s+material|debris|leaking|seized|knocking|non[- ]?running|needs\s+rebuild|worn\s+tires|cut\s+wire|cut\s+wiring)\b/i;
-  const descHasDefect = defectEvidenceRe.test(`${desc} ${defect}`);
+  const visionDefectText = visionDefects.join(', ');
+  const descHasDefect = defectEvidenceRe.test(`${desc} ${defect} ${visionDefectText}`);
   if (descHasDefect && condGrade === 'used_tested_oem') {
-    const m = `${desc} ${defect}`.match(defectEvidenceRe);
-    add('R12', `Disclosed defect ("${m ? m[0] : 'damage'}") contradicts Condition Grade = Tested Working OEM.`);
+    const m = `${desc} ${defect} ${visionDefectText}`.match(defectEvidenceRe);
+    add('R12', `Disclosed/visible defect ("${m ? m[0] : 'damage'}") contradicts Condition Grade = Tested Working OEM.`);
   }
 
   // R13 — Labor hours outside sane range for part type + v1.2 implausible template labor detection (FIX)
@@ -756,17 +812,26 @@ function evaluateUniversalRules(item = {}, ctx = {}) {
     add('R19', 'Generic template spec "6 lbs • 10 x 8 x 6 in" pasted onto unrelated weight/dimension part.');
   }
 
-  // R20 — "Stock illustration" disclosure mismatch (bidirectional — strengthened v1.2) (FIX)
+  // R20 — "Stock illustration" disclosure mismatch (bidirectional + visual Gemini Vision — strengthened v1.2) (FIX)
   const mentionsStockIllus = /\b(stock\s+(?:\/?\s*reference\s+)?illustration|stock\s+reference\s+(?:photo|image|illustration)|photo\s*2\s*(?:is|shows)?\s*a?\s*stock(?:\/reference)?\s*(?:illustration|photo|image)?)\b/i.test(`${desc} ${fitNotes}`);
   const photo2Url = photos.length >= 2 ? String(photos[1] || '') : '';
-  const photo2IsStock = /\.ref2\.|stock[-_]?ref/i.test(photo2Url);
-  if (mentionsStockIllus && (stockRefPhotos.length === 0 || (photo2Url && !photo2IsStock))) {
-    add('R20', 'Description claims Photo 2 is a stock/reference illustration, but Photo 2 is a real photo (or no .ref2. stock illustration is attached).');
-  } else if (!mentionsStockIllus && (stockRefPhotos.length > 0 || photo2IsStock)) {
+  const photo2IsStockByName = /\.ref2\.|stock[-_]?ref/i.test(photo2Url);
+  const visionPhoto2Stock = typeof visionAudit?.photo2_is_stock_illustration === 'boolean'
+    ? visionAudit.photo2_is_stock_illustration
+    : null;
+  if (mentionsStockIllus) {
+    if (visionPhoto2Stock === false) {
+      add('R20', 'Vision audit: Description claims Photo 2 is a stock/reference illustration, but Photo 2 is visually a real photograph.');
+    } else if (visionPhoto2Stock === null && (stockRefPhotos.length === 0 || (photo2Url && !photo2IsStockByName))) {
+      add('R20', 'Description claims Photo 2 is a stock/reference illustration, but Photo 2 is a real photo (or no .ref2. stock illustration is attached).');
+    }
+  } else if (visionPhoto2Stock === true) {
+    add('R20', 'Vision audit: Photo 2 is visually a stock/reference illustration without matching stock-illustration disclosure in description.');
+  } else if (stockRefPhotos.length > 0 || photo2IsStockByName) {
     add('R20', 'A .ref2. stock/reference illustration is attached without matching stock-illustration disclosure in description.');
   }
 
-  // R21 — Defect Disclosure is generic boilerplate OR omits condition issues stated in description (strengthened v1.2) (FIX)
+  // R21 — Defect Disclosure is generic boilerplate OR omits condition issues stated in description or Vision visible_defects (strengthened v1.2) (FIX)
   const genericBoilerplateRe = /^(tested\s+oem\s+part\s*[—–-]\s*verified\s+donor\s+vin\.?|inspected\s*&?\s*verified\.?|used\s+oem\s*[—–-]\s*pulled\s*&?\s*inspected[^.]*\.?)$/i;
   const specificDefectChecks = [
     { label: 'chipped fan blade', re: /\bchipped\s+(?:fan\s+)?blade\b/i },
@@ -786,18 +851,27 @@ function evaluateUniversalRules(item = {}, ctx = {}) {
   const omittedDefects = specificDefectChecks
     .filter((chk) => chk.re.test(desc) && !chk.re.test(defect))
     .map((chk) => chk.label);
-  if (genericBoilerplateRe.test(defect) && (defectEvidenceRe.test(desc) || omittedDefects.length > 0)) {
-    add('R21', `Defect Disclosure is generic boilerplate ("${defect}") while description discloses actual defects${omittedDefects.length ? ` (${omittedDefects.join(', ')})` : ''}.`);
-  } else if (omittedDefects.length > 0) {
-    add('R21', `Defect Disclosure omits condition issue(s) stated in description: ${omittedDefects.join(', ')}.`);
+  const visionOmittedDefects = visionDefects.filter((vd) => {
+    const clean = vd.toLowerCase();
+    return clean.length >= 3 && !defect.toLowerCase().includes(clean);
+  });
+  const allOmittedDefects = [...new Set([...omittedDefects, ...visionOmittedDefects])];
+  if (genericBoilerplateRe.test(defect) && (defectEvidenceRe.test(desc) || allOmittedDefects.length > 0)) {
+    add('R21', `Defect Disclosure is generic boilerplate ("${defect}") while description/photo discloses actual defects${allOmittedDefects.length ? ` (${allOmittedDefects.join(', ')})` : ''}.`);
+  } else if (allOmittedDefects.length > 0) {
+    add('R21', `Defect Disclosure omits condition issue(s) from description/photo: ${allOmittedDefects.join(', ')}.`);
   }
 
-  // R22 — Quantity contradicts description or photo (FIX)
+  // R22 — Quantity contradicts description or photo (visual + text) (FIX)
   const multiUnitDescRe = /\b(both\s+units|both\s+driver\s+and\s+passenger\s+(?:side\s+)?\w+|set\s+of\s+(?:[2-9]|two|three|four)|all\s+four|all\s+4|pair\s+of\s+\w+|includes\s+(?:two|2|three|3|four|4)\s+\w+|two\s+(?:cargo|boxes|units|shocks|struts|wheels|tires|brackets|arms))\b/i;
   const titleDeclaresSet = /\b(set\s+of\s+\d|pair|kit|bundle|lot\s+of)\b/i.test(title);
-  if (qty === 1 && multiUnitDescRe.test(desc) && !titleDeclaresSet) {
-    const m = desc.match(multiUnitDescRe);
-    add('R22', `Qty = 1 contradicts description phrasing ("${m ? m[0] : 'multi-unit'}") — split into separate SKUs or align Qty.`);
+  if (qty === 1 && !titleDeclaresSet) {
+    if (multiUnitDescRe.test(desc)) {
+      const m = desc.match(multiUnitDescRe);
+      add('R22', `Qty = 1 contradicts description phrasing ("${m ? m[0] : 'multi-unit'}") — split into separate SKUs or align Qty.`);
+    } else if (visionPieceCount > 1) {
+      add('R22', `Vision audit: Photo 1 shows ${visionPieceCount} distinct pieces while Qty = 1 and title does not declare a pair/set — split into separate SKUs or align Qty.`);
+    }
   }
 
   // R23 — Missing 3% ASPCA donation clause in description (FIX)
@@ -835,12 +909,16 @@ function evaluateUniversalRules(item = {}, ctx = {}) {
     add('R25', `Brake/Suspension disclaimer applied to unrelated part ("${title}").`);
   }
 
-  // R26 — Photo is a wide vehicle/interior shot; part not shown close up (FIX — v1.2)
+  // R26 — Photo is a wide vehicle/interior shot; part not shown close up (visual + text — v1.2) (FIX)
+  const wideFrameTypes = ['wide_vehicle', 'whole_vehicle', 'wide_vehicle_overview', 'engine_bay_wide', 'interior_wide', 'frame_edge', 'wide_door_shot'];
   const wideShotHint =
-    ['wide_vehicle', 'whole_vehicle', 'wide_vehicle_overview', 'engine_bay_wide', 'interior_wide', 'frame_edge', 'wide_door_shot'].includes(frameType) ||
+    wideFrameTypes.includes(frameType) ||
+    wideFrameTypes.includes(visionFrameType) ||
     /\b(whole\s+(?:front\s+of\s+)?(?:truck|vehicle|car)|wide\s+(?:vehicle|door|interior)\s+shot|panel\s+at\s+the\s+frame\s+edge|part\s+(?:is\s+)?(?:small|at\s+the\s+frame\s+edge)|all\s+three\s+photos\s+are\s+vehicle\s+shots|whole\s+muddy\s+truck)\b/i.test(`${desc} ${fitNotes} ${defect}`);
   if (wideShotHint) {
-    add('R26', 'Photo is a wide vehicle/interior/frame-edge shot — part is not shown close up filling the frame so condition cannot be verified.');
+    add('R26', wideFrameTypes.includes(visionFrameType)
+      ? `Vision audit classified Photo 1 as "${visionFrameType}" — part is not shown close up filling the frame so condition cannot be verified.`
+      : 'Photo is a wide vehicle/interior/frame-edge shot — part is not shown close up filling the frame so condition cannot be verified.');
   }
 
   // R27 — Description weight/dims are a template default, wildly wrong for the part (BLOCK — v1.2)
@@ -853,21 +931,28 @@ function evaluateUniversalRules(item = {}, ctx = {}) {
     add('R27', `Description contains template-default weight/dims (45–48 lb / 48x30x14 in) that are wildly wrong for this ${weight ? `${weight} lb ` : ''}part.`);
   }
 
-  // R28 — Piece count / set membership unstated (FIX — v1.2)
+  // R28 — Piece count / set membership unstated (visual + text — v1.2) (FIX)
+  const effectivePieceCount = Math.max(Number(item.photo_piece_count || 0), visionPieceCount);
   const showsMultiPieces =
-    Number(item.photo_piece_count || 0) > 1 ||
+    effectivePieceCount > 1 ||
     /\b(both\s+driver\s+and\s+passenger|two\s+brackets|two\s+arms|two\s+pieces|2\s+brackets|2\s+arms|both\s+sides|pair\s+shown|shows\s+two)\b/i.test(`${desc} ${fitNotes}`);
   const statesPieceCountExplicitly = /\b(sold\s+as\s+(?:a\s+)?(?:pair|set|single)|single\s+piece|qty\s*1\s*=\s*(?:1\s+piece|pair|set|both)|set\s+of\s+\d+|pair\s+\(2\s*pcs?\)|includes\s+(?:1|one)\s+piece\s+only|includes\s+both\s+\(2\s*pcs?\)|1\s*piece\s+only)\b/i.test(`${title} ${desc}`);
   if (showsMultiPieces && !statesPieceCountExplicitly) {
-    add('R28', 'Photo/description shows multiple pieces (pair/set) while Qty = 1 without explicitly stating whether the listing is for a single piece, pair, or full set.');
+    add('R28', visionPieceCount > 1
+      ? `Vision audit detected ${visionPieceCount} pieces in Photo 1 while Qty = 1 without explicitly stating single / pair / set.`
+      : 'Photo/description shows multiple pieces (pair/set) while Qty = 1 without explicitly stating whether the listing is for a single piece, pair, or full set.');
   }
 
-  // R29 — Photo shows only the cover; functional part is not visible (BLOCK — v1.2)
+  // R29 — Photo shows only the cover; functional part is not visible (visual + text — v1.2) (BLOCK)
   const coverOnlyHint =
     frameType === 'cover_only' ||
+    visionFrameType === 'cover_only' ||
+    visionAudit?.is_cover_only === true ||
     /\b(cover\s+only|lid\s+only|interior\s+(?:never|not)\s+shown|located\s+underneath\s+the\s+cowl|underneath\s+the\s+cowl|hidden\s+underneath|shows\s+only\s+the\s+(?:cowl|cover|lid)|fuses\s+and\s+relays\s+not\s+(?:shown|visible))\b/i.test(`${desc} ${fitNotes} ${defect}`);
   if (coverOnlyHint) {
-    add('R29', 'Photo shows only the cover/lid/cowl — the actual functional part (fuses/relays/motor/linkage) is hidden and cannot be verified.');
+    add('R29', (visionAudit?.is_cover_only === true || visionFrameType === 'cover_only')
+      ? 'Vision audit: Photo 1 shows only the cover/lid/cowl — the actual functional component underneath is not visible.'
+      : 'Photo shows only the cover/lid/cowl — the actual functional part (fuses/relays/motor/linkage) is hidden and cannot be verified.');
   }
 
   // R30 — Key / accessory inclusion unstated for lock/keyed parts (FIX — v1.2)
@@ -877,18 +962,38 @@ function evaluateUniversalRules(item = {}, ctx = {}) {
     add('R30', 'Lock/keyed part listing does not explicitly state whether a key is included or not included.');
   }
 
-  // R31 — Same photo reused across two SKUs (BLOCK — v1.2)
+  // R31 — Same photo reused across two SKUs (exact URL/MD5 + perceptual dHash on Shopify CDN — v1.2) (BLOCK)
   if (Array.isArray(ctx.allItems) && realPhotos.length > 0) {
-    const myFingerprints = computePhotoFingerprints(item, ctx.uploadsDir);
-    if (myFingerprints.size > 0) {
+    const myFingerprints = (ctx.photoFingerprintsBySku && ctx.photoFingerprintsBySku.get(skuUpperForAudit))
+      || computePhotoFingerprints(item, ctx.uploadsDir, ctx.photoProbeMap);
+    const myDHashes = (ctx.photoDHashesBySku && ctx.photoDHashesBySku.get(skuUpperForAudit))
+      || extractPhotoDHashes(item, ctx.photoProbeMap);
+    if (myFingerprints.size > 0 || myDHashes.length > 0) {
       const reusedWith = [];
+      let matchMode = 'URL/MD5';
       for (const other of ctx.allItems) {
         if (!other || String(other.sku || '') === String(item.sku || '')) continue;
         if (String(other.status || '').toLowerCase() === 'archived') continue;
-        const otherFps = computePhotoFingerprints(other, ctx.uploadsDir);
+        const otherKey = String(other.sku || '').trim().toUpperCase();
+        const otherFps = (ctx.photoFingerprintsBySku && ctx.photoFingerprintsBySku.get(otherKey))
+          || computePhotoFingerprints(other, ctx.uploadsDir, ctx.photoProbeMap);
         let matched = false;
         for (const fp of myFingerprints) {
           if (otherFps.has(fp)) { matched = true; break; }
+        }
+        if (!matched && myDHashes.length > 0) {
+          const otherDHashes = (ctx.photoDHashesBySku && ctx.photoDHashesBySku.get(otherKey))
+            || extractPhotoDHashes(other, ctx.photoProbeMap);
+          for (const ha of myDHashes) {
+            for (const hb of otherDHashes) {
+              if (hammingDistanceHex64(ha, hb) <= DHASH_HAMMING_THRESHOLD) {
+                matched = true;
+                matchMode = 'perceptual dHash';
+                break;
+              }
+            }
+            if (matched) break;
+          }
         }
         if (matched) {
           reusedWith.push(other.sku);
@@ -896,7 +1001,7 @@ function evaluateUniversalRules(item = {}, ctx = {}) {
         }
       }
       if (reusedWith.length > 0) {
-        add('R31', `Identical product photo (URL or MD5 hash) is reused across multiple SKUs: ${reusedWith.join(', ')}.`);
+        add('R31', `Identical product photo (${matchMode}) is reused across multiple SKUs: ${reusedWith.join(', ')}.`);
       }
     }
   }
@@ -956,6 +1061,21 @@ function runCatalogSweep(opts = {}) {
 
   const rawRows = db.prepare("SELECT * FROM inventory_items WHERE status != 'archived' ORDER BY price_we_pull DESC, id ASC").all();
 
+  // Load read-only server-side photo probe cache (broken URLs + remote MD5/dHash) & Gemini Vision audit cache
+  const photoAuditCtx = opts.photoAuditCtx || loadPhotoAuditContextFromCache(rawRows);
+  const brokenPhotoUrls = photoAuditCtx?.brokenPhotoUrls || new Set();
+  const photoProbeMap = photoAuditCtx?.photoProbeMap || new Map();
+  const visionAuditBySku = photoAuditCtx?.visionAuditBySku || new Map();
+
+  // Precompute per-SKU fingerprints & perceptual dHashes once so R31 is fast across all 481+ SKUs
+  const photoFingerprintsBySku = new Map();
+  const photoDHashesBySku = new Map();
+  for (const r of rawRows) {
+    const skuKey = String(r.sku || '').trim().toUpperCase();
+    photoFingerprintsBySku.set(skuKey, computePhotoFingerprints(r, uploadsDir, photoProbeMap));
+    photoDHashesBySku.set(skuKey, extractPhotoDHashes(r, photoProbeMap));
+  }
+
   // R17 — Export vs Live Drift Check (if buildExportSnapshotFn supplied)
   const driftMap = new Map();
   let driftCount = 0;
@@ -1008,7 +1128,12 @@ function runCatalogSweep(opts = {}) {
     const verdict = evaluateUniversalRules(row, {
       allItems: rawRows,
       uploadsDir,
-      exportDrift: driftMap.get(skuKey) || []
+      exportDrift: driftMap.get(skuKey) || [],
+      brokenPhotoUrls,
+      photoProbeMap,
+      visionAuditBySku,
+      photoFingerprintsBySku,
+      photoDHashesBySku
     });
 
     if (verdict.passed_all) {
@@ -1048,6 +1173,7 @@ function runCatalogSweep(opts = {}) {
     ruleset_version: RULESET_VERSION,
     trigger_source: triggerSource,
     actor,
+    read_only: true,
     total_scanned: rawRows.length,
     clean_count: cleanCount,
     blocked_count: blockedCount,
@@ -1055,6 +1181,12 @@ function runCatalogSweep(opts = {}) {
     fix_only_count: fixOnlyCount,
     drift_count: driftCount,
     broken_photo_count: brokenPhotoCount,
+    photo_audit_coverage: {
+      probed_urls_cached: photoProbeMap.size,
+      broken_remote_urls: brokenPhotoUrls.size,
+      vision_audited_skus: visionAuditBySku.size,
+      total_scanned: rawRows.length
+    },
     by_rule: byRule,
     batch_fix_tickets: batchFixTickets,
     flagged_skus: flaggedSkus,
@@ -1082,7 +1214,7 @@ function runCatalogSweep(opts = {}) {
         `${triggerSource}_sweep`,
         runCode,
         'success',
-        `Ruleset ${RULESET_VERSION} sweep (${triggerSource}): scanned=${report.total_scanned} | clean=${cleanCount} | blocked=${blockedCount} | safety_hold=${holdCount} | fix_only=${fixOnlyCount} | drift=${driftCount} | tickets=${batchFixTickets.length}`
+        `Ruleset ${RULESET_VERSION} sweep (${triggerSource}): scanned=${report.total_scanned} | clean=${cleanCount} | blocked=${blockedCount} | safety_hold=${holdCount} | fix_only=${fixOnlyCount} | drift=${driftCount} | vision_cached=${visionAuditBySku.size} | tickets=${batchFixTickets.length}`
       );
     } catch (_) {}
   }
@@ -1116,6 +1248,7 @@ function generateBatchFixTicketsFromSweep(byRule = {}, flaggedSkus = []) {
         title: sp.title,
         affected_count: skus.length,
         skus,
+        dry_run: true,
         auto_executable_after_approval: true,
         payload_preview: {
           rule_id: sp.rule_id,
@@ -1127,10 +1260,17 @@ function generateBatchFixTicketsFromSweep(byRule = {}, flaggedSkus = []) {
     }
   }
 
-  // Also emit review-only anomaly tickets for duplicates (R11), photo reuse (R31), and template labor (R13)
+  // Emit read-only manual-review tickets for duplicates, labor anomalies, and all visual/probe photo rules (prioritized highest dollar first)
   for (const [ruleId, label] of [
+    ['R7',  'Replace wrong-part or broken remote/local product photos (R7)'],
+    ['R29', 'Retake cover-only / hidden-component photos showing functional part (R29)'],
+    ['R31', 'Resolve cross-SKU identical photo reuse via MD5 / perceptual dHash (R31)'],
+    ['R6',  'Retake mounted / in-situ donor photos with removed-part shots (R6)'],
+    ['R26', 'Retake wide vehicle/interior/frame-edge photos with close-up shots (R26)'],
+    ['R20', 'Fix Photo 2 stock-illustration disclosure mismatch (R20)'],
+    ['R22', 'Resolve Qty vs multi-piece photo/description contradiction (R22)'],
+    ['R28', 'State explicit single / pair / set piece count for multi-piece photos (R28)'],
     ['R11', 'Deduplicate same-donor same-function listing clusters (R11)'],
-    ['R31', 'Resolve cross-SKU identical photo reuse (R31)'],
     ['R13', 'Correct implausible template labor hours (R13)']
   ]) {
     const skus = skusForRule(ruleId);
@@ -1143,6 +1283,7 @@ function generateBatchFixTicketsFromSweep(byRule = {}, flaggedSkus = []) {
         title: label,
         affected_count: skus.length,
         skus,
+        dry_run: true,
         auto_executable_after_approval: false
       });
     }
