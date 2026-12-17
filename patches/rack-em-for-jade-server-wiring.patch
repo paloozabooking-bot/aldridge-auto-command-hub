@@ -1,0 +1,44 @@
+diff --git a/src/server.js b/src/server.js
+index 1bc8cf1..dbfca53 100644
+--- a/src/server.js
++++ b/src/server.js
+@@ -272,6 +272,7 @@ const {
+   buildShopifyGeoBundle,
+   buildGbpOptimizationKit
+ } = require('./seo-geo-engine');
++const { renderRackEmForJadePage } = require('./rack-em-for-jade-page');
+ const {
+   listB2bProspects,
+   createB2bProspect,
+@@ -567,6 +568,7 @@ const server = http.createServer(async (req, res) => {
+         `<url><loc>${canonicalBase}/uhaul-university-place-wa</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
+         `<url><loc>${canonicalBase}/privacy-policy</loc><lastmod>${todayIso}</lastmod><changefreq>monthly</changefreq><priority>0.6</priority></url>`,
+         `<url><loc>${canonicalBase}/terms-and-conditions</loc><lastmod>${todayIso}</lastmod><changefreq>monthly</changefreq><priority>0.6</priority></url>`,
++        `<url><loc>${canonicalBase}/rack-em-for-jade</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.95</priority></url>`,
+         `<url><loc>${canonicalBase}/?view=parts</loc><lastmod>${todayIso}</lastmod><changefreq>daily</changefreq><priority>0.85</priority></url>`,
+         `<url><loc>${canonicalBase}/?view=repair</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`,
+         `<url><loc>${canonicalBase}/?view=uhaul</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`
+@@ -583,6 +585,14 @@ const server = http.createServer(async (req, res) => {
+       return;
+     }
+ 
++    // Server-Rendered Event Search-Landing Page: Rack 'Em for Jade: 3rd Annual Humane Society Fundraiser
++    if (method === 'GET' && (pathname === '/rack-em-for-jade' || pathname === '/rack-em-for-jade/')) {
++      const canonicalBase = resolvePublicAppBaseUrl(getSettings());
++      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=180' });
++      res.end(renderRackEmForJadePage(canonicalBase));
++      return;
++    }
++
+     // Server-Rendered SEO Landing Pages & Compliance Pages (crawlable by Google, AI engines & Twilio without JS)
+     const cleanLandingSlug = pathname.replace(/^\/pages\//, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+     if (
+@@ -1234,7 +1244,7 @@ const server = http.createServer(async (req, res) => {
+         shopify_target: cfg.shopify_domain || 'aldridgesales.myshopify.com',
+         ebay_target: `${cfg.ebay_seller_id || 'AABCAS'} (ebay.com US)`,
+         shop_labor_rate_hourly: Number(cfg.shop_labor_rate || 174.99),
+-        sw_version: 'v36.0',
++        sw_version: 'v36.1',
+         universal_ruleset_version: RULESET_VERSION,
+         inbox_alert_summary: (() => {
+           const s = getBriefingInboxSummary();

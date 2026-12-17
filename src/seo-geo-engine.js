@@ -46,6 +46,7 @@ function renderRobotsTxt(baseUrl) {
     '# Aldridge Auto\'s Service & Repair — Search & AI Crawler Policy',
     'User-agent: *',
     'Allow: /',
+    'Allow: /rack-em-for-jade',
     'Disallow: /api/employee/',
     'Disallow: /api/voice/twilio/',
     '',

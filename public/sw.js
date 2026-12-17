@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aldridge-autos-hub-v36.0';
+const CACHE_NAME = 'aldridge-autos-hub-v36.1';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -43,6 +43,8 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/uploads/') ||
     url.pathname.startsWith('/review-thumbs/') ||
     url.pathname.startsWith('/parts/') ||
+    url.pathname === '/rack-em-for-jade' ||
+    url.pathname === '/rack-em-for-jade/' ||
     url.pathname === '/privacy-policy' ||
     url.pathname === '/terms-and-conditions' ||
     url.pathname === '/llms.txt' ||
