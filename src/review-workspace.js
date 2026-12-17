@@ -31,6 +31,7 @@ const path = require('node:path');
 const {
   RULESET_VERSION,
   UNIVERSAL_RULES_SPEC,
+  computePhotoFingerprints,
   evaluateUniversalRules,
   evaluateIntakeGate,
   runCatalogSweep,
@@ -39,6 +40,7 @@ const {
   syncDescriptionWeightDimsFromFields,
   buildSafeShortTitle
 } = require('./universal-fix-ruleset');
+const { loadPhotoAuditContextFromCache } = require('./photo-audit-engine');
 
 const APPROVED_SAFETY_HOLDS_MANIFEST = (() => {
   try {
@@ -953,6 +955,13 @@ function getReviewWorkspaceQueue(filters = {}, opts = {}) {
     by_rule: rulesetByRule
   };
 
+  const photoAuditCtx = loadPhotoAuditContextFromCache(items);
+  const photoFingerprintsBySku = new Map();
+  for (const it of items) {
+    const k = String(it.sku || '').trim().toUpperCase();
+    photoFingerprintsBySku.set(k, computePhotoFingerprints(it, uploadsDir, photoAuditCtx.photoProbeMap));
+  }
+
   const merged = items.map((item) => {
     const audit = auditMap.get(item.sku) || {
       sku: item.sku,
@@ -968,7 +977,14 @@ function getReviewWorkspaceQueue(filters = {}, opts = {}) {
     };
     counts[audit.review_status] = (counts[audit.review_status] || 0) + 1;
     const readiness = evaluateItemPlatformReadiness(item, settings, platforms);
-    const universalRuleset = evaluateUniversalRules(item, { allItems: items, uploadsDir });
+    const universalRuleset = evaluateUniversalRules(item, {
+      allItems: items,
+      uploadsDir,
+      brokenPhotoUrls: photoAuditCtx.brokenPhotoUrls,
+      photoProbeMap: photoAuditCtx.photoProbeMap,
+      visionAuditBySku: photoAuditCtx.visionAuditBySku,
+      photoFingerprintsBySku
+    });
     if (universalRuleset.passed_all) rulesetSummary.clean++;
     if (universalRuleset.can_approve) rulesetSummary.can_approve++;
     if (universalRuleset.block_count > 0) rulesetSummary.blocked++;
@@ -980,6 +996,10 @@ function getReviewWorkspaceQueue(filters = {}, opts = {}) {
       if (rulesetByRule[f.rule_id]) rulesetByRule[f.rule_id].count++;
     }
     const stockRefUrl = (item.photos || []).find((u) => isStockReferencePhotoUrl(u)) || '';
+    const primaryUrl = (item.photos || []).find((u) => u && !/\.qr\.png(\?|$)/i.test(String(u))) || '';
+    const primaryProbe = primaryUrl ? photoAuditCtx.photoProbeMap.get(primaryUrl) || null : null;
+    const skuKey = String(item.sku || '').trim().toUpperCase();
+    const cachedVision = photoAuditCtx.visionAuditBySku.get(skuKey) || null;
     return {
       ...item,
       review_status: audit.review_status,
@@ -994,7 +1014,16 @@ function getReviewWorkspaceQueue(filters = {}, opts = {}) {
       stock_photo_2_url: stockRefUrl,
       deployment_tier: top200Set.has(item.sku) ? 'top200' : 'overflow',
       platform_readiness: readiness,
-      universal_ruleset: universalRuleset
+      universal_ruleset: universalRuleset,
+      photo_audit: {
+        probed: Boolean(primaryProbe),
+        photo1_ok: primaryProbe ? primaryProbe.ok : null,
+        photo1_http_status: primaryProbe ? primaryProbe.http_status : null,
+        photo1_md5: primaryProbe?.md5_hash || '',
+        photo1_dhash: primaryProbe?.dhash || '',
+        vision_audited: Boolean(cachedVision),
+        vision: cachedVision
+      }
     };
   });
 
@@ -1311,12 +1340,16 @@ async function saveManualItemReview(skuOrId, body = {}, opts = {}) {
   }
   const finalItem = ruleResult.item;
 
-  // Universal Fix Ruleset v1 (R1–R22) HARD APPROVAL GATE:
+  // Universal Fix Ruleset v1.2 (R1–R31) HARD APPROVAL GATE:
   // Cannot Approve while ANY BLOCK or HOLD rule fails. (Needs Fix / Hold / Unreviewed always allowed!)
-  const allForRuleset = db.prepare("SELECT sku, title, category, verified_vin, status FROM inventory_items WHERE status = 'active'").all();
+  const allForRuleset = db.prepare("SELECT sku, title, category, verified_vin, status, photos_json FROM inventory_items WHERE status = 'active'").all();
+  const approvePhotoCtx = loadPhotoAuditContextFromCache([...allForRuleset, finalItem]);
   const universalVerdict = evaluateUniversalRules(finalItem, {
     allItems: allForRuleset,
-    uploadsDir: opts.uploadsDir || ''
+    uploadsDir: opts.uploadsDir || '',
+    brokenPhotoUrls: approvePhotoCtx.brokenPhotoUrls,
+    photoProbeMap: approvePhotoCtx.photoProbeMap,
+    visionAuditBySku: approvePhotoCtx.visionAuditBySku
   });
   if (nextReviewStatus === 'approved' && !universalVerdict.can_approve) {
     const hardFails = universalVerdict.failures.filter((f) => f.severity === 'BLOCK' || f.severity === 'HOLD');
