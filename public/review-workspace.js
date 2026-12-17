@@ -370,6 +370,22 @@
       <span class="badge ${ch.passed ? 'badge-ok' : 'badge-warn'}" style="font-size:0.7rem;${ch.passed ? '' : 'background:#fee2e2;color:#b91c1c;'}">
         ${ch.passed ? '✓' : '✕'} ${esc(ch.label)}
       </span>`).join('');
+    if (rep.review_status === 'deleted') {
+      const delShopifyLabel = rep.shopify_action === 'deleted'
+        ? '✓ PERMANENTLY DELETED FROM SHOPIFY'
+        : rep.shopify_action === 'archived_and_tagged_deleted'
+          ? '✓ ARCHIVED & TAGGED PERMANENTLY DELETED ON SHOPIFY'
+          : esc(rep.shopify_detail?.reason || 'Deleted locally + tombstoned');
+      return `
+        <div style="margin-bottom:0.85rem;padding:0.65rem 0.85rem;border-radius:8px;background:rgba(220,38,38,0.08);border:1px solid rgba(220,38,38,0.35);font-size:0.78rem;">
+          <strong style="color:#b91c1c;">
+            🗑 Permanently Deleted SKU (${esc(rep.sku)}):
+            DB = ✓ REMOVED (inventory_items + item_review_audits) •
+            Shopify = ${delShopifyLabel} •
+            Storefront &amp; Feeds = ✓ REMOVED
+          </strong>
+        </div>`;
+    }
     const shopifyLabel = rep.shopify_synced
       ? (rep.shopify_action === 'archived_hold'
           ? '✓ HELD OFF STOREFRONT & ARCHIVED ON SHOPIFY'
@@ -763,6 +779,7 @@
               </button>
               <button type="button" class="btn btn-dark" style="flex:1;" onclick="window.saveRwCurrentItem('needs_fix', true)">✕ Deny (Needs Fix) → Next</button>
               <button type="button" class="btn btn-outline" style="${ur.requires_safety_hold ? 'border-color:#991b1b;color:#991b1b;font-weight:800;' : ''}" onclick="window.saveRwCurrentItem('hold', true)">🛑 Safety Hold</button>
+              <button type="button" id="btn-rw-delete-sku" class="btn btn-outline" style="border-color:#dc2626;color:#dc2626;font-weight:800;" title="Permanently delete this SKU from DB, Shopify, and all feeds" onclick="window.deleteRwCurrentItem()">🗑 Delete SKU</button>
             </div>
           </form>
         </div>
@@ -1181,6 +1198,77 @@
       await loadReviewWorkspace(advanceNext && nextSku !== item.sku ? nextSku : item.sku);
     } catch (err) {
       toast(`Save failed: ${err.message}`, 'err');
+    }
+  };
+
+  function findNextUnreviewedSkuAfter(currentIdx, excludedSku) {
+    const list = rwState.items || [];
+    const excl = String(excludedSku || '').toUpperCase();
+    const isUnreviewed = (it) =>
+      it &&
+      String(it.sku || '').toUpperCase() !== excl &&
+      String(it.review_status || 'unreviewed').toLowerCase() === 'unreviewed';
+    // 1. Scan forward from currentIdx + 1 for the next unreviewed item
+    for (let i = currentIdx + 1; i < list.length; i++) {
+      if (isUnreviewed(list[i])) return list[i].sku;
+    }
+    // 2. Wrap around from 0 .. currentIdx - 1 for any earlier unreviewed item
+    for (let i = 0; i < currentIdx; i++) {
+      if (isUnreviewed(list[i])) return list[i].sku;
+    }
+    // 3. Fallback: next remaining item in queue (or previous if deleting the last item)
+    for (let i = currentIdx + 1; i < list.length; i++) {
+      if (list[i] && String(list[i].sku || '').toUpperCase() !== excl) return list[i].sku;
+    }
+    for (let i = currentIdx - 1; i >= 0; i--) {
+      if (list[i] && String(list[i].sku || '').toUpperCase() !== excl) return list[i].sku;
+    }
+    return null;
+  }
+
+  window.deleteRwCurrentItem = async function () {
+    const item = rwState.items[rwState.currentIndex];
+    if (!item) return;
+    const priceLabel = Number(item.price_we_pull || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const ok = window.confirm(
+      `PERMANENTLY DELETE SKU?\n\n` +
+      `SKU: ${item.sku}\n` +
+      `Title: ${item.title || '(Untitled)'}\n` +
+      `Price: $${priceLabel}\n\n` +
+      `This will permanently delete the SKU from inventory_items and item_review_audits, remove/archive it on Shopify and all public storefront/marketplace feeds, and persist across Render deploys. This cannot be undone.\n\n` +
+      `Click OK to permanently delete this SKU.`
+    );
+    if (!ok) return;
+
+    const btn = document.getElementById('btn-rw-delete-sku');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Deleting...';
+    }
+
+    const nextUnreviewedSku = findNextUnreviewedSkuAfter(rwState.currentIndex, item.sku);
+    const reasonNote = document.getElementById('rw-notes')?.value?.trim() || 'Permanent Delete SKU from /review';
+
+    try {
+      const res = await apiJson(`/api/review-workspace/item/${encodeURIComponent(item.sku)}`, {
+        method: 'DELETE',
+        body: JSON.stringify({
+          confirm: true,
+          sync_shopify: true,
+          deleted_by: 'Chris Aldridge',
+          reason: reasonNote
+        })
+      });
+      rwState.lastLiveSyncReport = { sku: item.sku, ...(res.live_sync_report || { review_status: 'deleted' }) };
+      const shopifyTag = res.shopify_delete?.shopify_action || 'deleted';
+      toast(`Permanently deleted ${item.sku} (DB + Shopify: ${shopifyTag}) — advancing to next unreviewed item.`, 'ok');
+      await loadReviewWorkspace(nextUnreviewedSku);
+    } catch (err) {
+      toast(`Delete failed: ${err.message}`, 'err');
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '🗑 Delete SKU';
+      }
     }
   };
 

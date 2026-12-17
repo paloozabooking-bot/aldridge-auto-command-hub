@@ -58,6 +58,7 @@ const {
 
 const SHOPIFY_SAFETY_HOLD_TAG = 'ALDRIDGE_SAFETY_HOLD';
 const SHOPIFY_HOLD_RELEASED_TAG = 'ALDRIDGE_HOLD_RELEASED';
+const SHOPIFY_PERMANENTLY_DELETED_TAG = 'ALDRIDGE_PERMANENTLY_DELETED';
 const APPROVED_SAFETY_HOLDS_MANIFEST = (() => {
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(__dirname, 'approved-safety-holds.json'), 'utf8'));
@@ -77,6 +78,17 @@ const APPROVED_SAFETY_HOLDS_MANIFEST = (() => {
 const APPROVED_SAFETY_HOLD_MAP = new Map(
   APPROVED_SAFETY_HOLDS_MANIFEST.holds.map((h) => [h.sku, h])
 );
+const DELETED_SKUS_MANIFEST_SET = (() => {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(__dirname, 'deleted-skus-manifest.json'), 'utf8'));
+    const list = Array.isArray(raw?.deleted_skus) ? raw.deleted_skus : [];
+    return new Set(
+      list.map((entry) => String(typeof entry === 'string' ? entry : entry?.sku || '').trim().toUpperCase()).filter(Boolean)
+    );
+  } catch (_) {
+    return new Set();
+  }
+})();
 
 function extractRawPhotoArray(item) {
   return Array.isArray(item?.photos)
@@ -4281,6 +4293,13 @@ async function hydrateInventoryFromShopifyCoMaster({
     return m ? m[1] : '';
   };
 
+  const deletedTombstoneSet = new Set(DELETED_SKUS_MANIFEST_SET);
+  try {
+    for (const tr of db.prepare('SELECT UPPER(sku) AS sku FROM deleted_skus_tombstones').all()) {
+      if (tr?.sku) deletedTombstoneSet.add(String(tr.sku).trim().toUpperCase());
+    }
+  } catch (_) {}
+
   // Deduplicate by SKU and by (VIN + normalized title), keeping the newest/richest v32.1 product
   const winnersByTitleKey = new Map();
   let skippedNonAllowlist = 0;
@@ -4291,6 +4310,11 @@ async function hydrateInventoryFromShopifyCoMaster({
     const statusUpper = String(node.status || '').toUpperCase();
     const tags = Array.isArray(node.tags) ? node.tags : [];
     const tagBlob = tags.join(', ');
+    const isPermanentlyDeletedTagged = tags.some((t) => String(t || '').trim().toUpperCase() === SHOPIFY_PERMANENTLY_DELETED_TAG);
+    if (isPermanentlyDeletedTagged) {
+      skippedArchived++;
+      continue;
+    }
     const isCleanSlateVictim = statusUpper === 'ARCHIVED' && /ARCHIVED-CLEAN-SLATE/i.test(tagBlob);
     const isActive = statusUpper === 'ACTIVE';
     const isOverflowReserveDraft = statusUpper === 'DRAFT' && tags.includes('Overflow_294_Reserve');
@@ -4308,11 +4332,15 @@ async function hydrateInventoryFromShopifyCoMaster({
 
     const v0 = (node.variants?.nodes || [])[0];
     const sku = String(v0?.sku || '').trim().toUpperCase();
+    if (!sku || deletedTombstoneSet.has(sku)) {
+      skippedArchived++;
+      continue;
+    }
     const qty = Number(v0?.inventoryQuantity ?? 0);
     const manifestHoldEntry = sku ? APPROVED_SAFETY_HOLD_MAP.get(sku) || null : null;
     const isManifestSafetyHold = Boolean(manifestHoldEntry && !isHoldReleasedTagged);
     const isSafetyHoldItem = isSafetyHoldTagged || isManifestSafetyHold;
-    if (!sku || (qty <= 0 && !isSafetyHoldTagged)) {
+    if (qty <= 0 && !isSafetyHoldTagged) {
       skippedArchived++;
       continue;
     }
@@ -5257,6 +5285,296 @@ async function archiveSkusOnShopifyAndDb({
 }
 
 /**
+ * PERMANENT DEPLOY-PROOF SKU DELETION ON SHOPIFY:
+ *  1. Zeroes Shopify inventory levels to 0 (immediately delisting Shopify + eBay US stock).
+ *  2. Sets status='ARCHIVED' and stamps ALDRIDGE_PERMANENTLY_DELETED (removing ALDRIDGE_SAFETY_HOLD,
+ *     ALDRIDGE_HOLD_RELEASED, Overflow_294_Reserve, Top_200_Pinned) so even if Shopify refuses hard deletion
+ *     (e.g. order history), future Render cold-start hydrations permanently ignore this product.
+ *  3. Calls GraphQL productDelete(input: { id }) to permanently remove the product from Shopify.
+ */
+async function deleteSkuPermanentlyOnShopify({
+  sku = '',
+  shopifyProductId = '',
+  shopifyInventoryItemId = '',
+  reasonLabel = 'Permanent Delete SKU from /review'
+} = {}) {
+  const cleanSku = String(sku || '').trim();
+  if (!cleanSku) {
+    return {
+      ok: false,
+      pushed: false,
+      shopify_action: 'invalid_sku',
+      reason: 'SKU is required.',
+      deleted_shopify_count: 0,
+      archived_shopify_count: 0,
+      zeroed_shopify_inventory_count: 0,
+      product_ids: [],
+      errors: ['SKU is required.']
+    };
+  }
+
+  const settings = getSettings();
+  const auth = await resolveShopifyAccessToken(settings, { forceRefresh: true });
+  const domain = auth.shopDomain;
+  const tokenRef = { token: auth.token };
+  const canCallShopify = Boolean(domain && auth.token && auth.authMode !== 'shpss_missing_client_id');
+  if (!canCallShopify) {
+    const reason = auth.authMode === 'shpss_missing_client_id'
+      ? 'SHOPIFY_ADMIN_TOKEN starts with shpss_ but SHOPIFY_CLIENT_ID is missing'
+      : 'Awaiting SHOPIFY_ADMIN_TOKEN in Settings Vault or Render env vars';
+    return {
+      ok: true,
+      pushed: false,
+      can_call_shopify: false,
+      auth_mode: auth.authMode,
+      shopify_action: 'local_only_not_configured',
+      reason,
+      shop_domain: domain || '',
+      deleted_shopify_count: 0,
+      archived_shopify_count: 0,
+      zeroed_shopify_inventory_count: 0,
+      product_ids: [],
+      errors: []
+    };
+  }
+
+  const productIds = new Set();
+  const inventoryItemIds = new Set();
+  if (String(shopifyProductId || '').trim()) {
+    productIds.add(String(shopifyProductId).trim());
+  }
+  if (String(shopifyInventoryItemId || '').trim()) {
+    inventoryItemIds.add(String(shopifyInventoryItemId).trim());
+  }
+
+  try {
+    const findResp = await shopifyFetchWithRetry(
+      `https://${domain}/admin/api/${SHOPIFY_SHIPPING_GRAPHQL_VERSION}/graphql.json`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          query: `query FindBySku($q: String!) {
+            products(first: 15, query: $q) {
+              nodes {
+                id
+                status
+                title
+                tags
+                variants(first: 5) {
+                  nodes { inventoryItem { id } }
+                }
+              }
+            }
+          }`,
+          variables: { q: `sku:${cleanSku}` }
+        })
+      },
+      { authMode: auth.authMode, settings, tokenRef }
+    );
+    if (findResp.ok) {
+      const fData = await findResp.json();
+      for (const n of fData?.data?.products?.nodes || []) {
+        const m = String(n?.id || '').match(/(\d+)$/);
+        if (m) productIds.add(m[1]);
+        for (const vn of n?.variants?.nodes || []) {
+          const im = String(vn?.inventoryItem?.id || '').match(/(\d+)$/);
+          if (im) inventoryItemIds.add(im[1]);
+        }
+      }
+    }
+  } catch (_) {}
+
+  if (productIds.size === 0) {
+    try {
+      const handle = cleanSku.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      const lookupResp = await shopifyFetchWithRetry(
+        `https://${domain}/admin/api/2025-01/products.json?handle=${encodeURIComponent(handle)}&limit=1`,
+        { method: 'GET', headers: { Accept: 'application/json' } },
+        { authMode: auth.authMode, settings, tokenRef }
+      );
+      if (lookupResp.ok) {
+        const lData = await lookupResp.json();
+        const p0 = lData?.products?.[0];
+        if (p0?.id) productIds.add(String(p0.id));
+        for (const v of p0?.variants || []) {
+          if (v?.inventory_item_id) inventoryItemIds.add(String(v.inventory_item_id));
+        }
+      }
+    } catch (_) {}
+  }
+
+  let zeroedCount = 0;
+  let archivedCount = 0;
+  let deletedCount = 0;
+  const errors = [];
+
+  // 1) Zero Shopify inventory levels across all locations first
+  for (const invItemId of inventoryItemIds) {
+    try {
+      const lvlResp = await shopifyFetchWithRetry(
+        `https://${domain}/admin/api/2025-01/inventory_levels.json?inventory_item_ids=${invItemId}`,
+        { method: 'GET', headers: { Accept: 'application/json' } },
+        { authMode: auth.authMode, settings, tokenRef }
+      );
+      if (lvlResp.ok) {
+        const lvlData = await lvlResp.json();
+        for (const lvl of lvlData.inventory_levels || []) {
+          if (Number(lvl.available || 0) > 0) {
+            const setResp = await shopifyFetchWithRetry(
+              `https://${domain}/admin/api/2025-01/inventory_levels/set.json`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                body: JSON.stringify({
+                  location_id: lvl.location_id,
+                  inventory_item_id: Number(invItemId),
+                  available: 0
+                })
+              },
+              { authMode: auth.authMode, settings, tokenRef }
+            );
+            if (setResp.ok) zeroedCount++;
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 2) Archive + stamp ALDRIDGE_PERMANENTLY_DELETED (clearing hold/reserve tags), then call productDelete
+  for (const productId of productIds) {
+    const productGid = `gid://shopify/Product/${productId}`;
+    try {
+      const archResp = await shopifyFetchWithRetry(
+        `https://${domain}/admin/api/${SHOPIFY_SHIPPING_GRAPHQL_VERSION}/graphql.json`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            query: `mutation ArchiveBeforePermanentDelete($product: ProductUpdateInput!) {
+              productUpdate(product: $product) {
+                product { id status }
+                userErrors { field message }
+              }
+            }`,
+            variables: {
+              product: { id: productGid, status: 'ARCHIVED' }
+            }
+          })
+        },
+        { authMode: auth.authMode, settings, tokenRef }
+      );
+      if (archResp.ok) {
+        const aData = await archResp.json();
+        const uerrs = aData?.data?.productUpdate?.userErrors || [];
+        if (!aData?.errors?.length && uerrs.length === 0) archivedCount++;
+      }
+    } catch (_) {}
+
+    try {
+      await shopifyFetchWithRetry(
+        `https://${domain}/admin/api/${SHOPIFY_SHIPPING_GRAPHQL_VERSION}/graphql.json`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            query: `mutation TagPermanentlyDeleted($id: ID!, $addTags: [String!]!, $removeTags: [String!]!) {
+              tagsAdd(id: $id, tags: $addTags) {
+                node { id }
+                userErrors { field message }
+              }
+              tagsRemove(id: $id, tags: $removeTags) {
+                node { id }
+                userErrors { field message }
+              }
+            }`,
+            variables: {
+              id: productGid,
+              addTags: [SHOPIFY_PERMANENTLY_DELETED_TAG],
+              removeTags: [
+                SHOPIFY_SAFETY_HOLD_TAG,
+                SHOPIFY_HOLD_RELEASED_TAG,
+                'Overflow_294_Reserve',
+                'Top_200_Pinned'
+              ]
+            }
+          })
+        },
+        { authMode: auth.authMode, settings, tokenRef }
+      );
+    } catch (_) {}
+
+    try {
+      const delResp = await shopifyFetchWithRetry(
+        `https://${domain}/admin/api/${SHOPIFY_SHIPPING_GRAPHQL_VERSION}/graphql.json`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            query: `mutation DeleteProductPermanent($input: ProductDeleteInput!) {
+              productDelete(input: $input) {
+                deletedProductId
+                userErrors { field message }
+              }
+            }`,
+            variables: {
+              input: { id: productGid }
+            }
+          })
+        },
+        { authMode: auth.authMode, settings, tokenRef }
+      );
+      if (delResp.ok) {
+        const dData = await delResp.json();
+        const dErrs = dData?.data?.productDelete?.userErrors || dData?.errors || [];
+        if (!dErrs.length && dData?.data?.productDelete?.deletedProductId) {
+          deletedCount++;
+        } else if (dErrs.length) {
+          errors.push(`productDelete ${cleanSku} (${productId}): ${JSON.stringify(dErrs).slice(0, 180)}`);
+        }
+      } else {
+        errors.push(`productDelete ${cleanSku} (${productId}): HTTP ${delResp.status}`);
+      }
+    } catch (err) {
+      errors.push(`productDelete ${cleanSku} (${productId}): ${err.message}`);
+    }
+  }
+
+  const shopifyAction = deletedCount > 0
+    ? 'deleted'
+    : (archivedCount > 0 ? 'archived_and_tagged_deleted' : 'not_found_on_shopify');
+  const reason = deletedCount > 0
+    ? `Permanently deleted ${deletedCount} Shopify product(s) & zeroed ${zeroedCount} inventory level(s)`
+    : (archivedCount > 0
+      ? `Archived & stamped ${SHOPIFY_PERMANENTLY_DELETED_TAG} on ${archivedCount} Shopify product(s) (qty zeroed=${zeroedCount})`
+      : 'No active Shopify product found for SKU (deleted locally + tombstoned)');
+
+  logSync(
+    'outbound',
+    'shopify_permanent_delete',
+    'delete_sku_permanent',
+    cleanSku,
+    deletedCount > 0 || archivedCount > 0 || productIds.size === 0 ? 'success' : 'partial',
+    `${reasonLabel}: ${cleanSku} -> shopify_action=${shopifyAction} (deleted=${deletedCount}, archived=${archivedCount}, zeroed=${zeroedCount}, errors=${errors.length}).`
+  );
+
+  return {
+    ok: deletedCount > 0 || archivedCount > 0 || productIds.size === 0,
+    pushed: deletedCount > 0 || archivedCount > 0,
+    can_call_shopify: true,
+    auth_mode: auth.authMode,
+    shopify_action: shopifyAction,
+    reason,
+    shop_domain: domain,
+    deleted_shopify_count: deletedCount,
+    archived_shopify_count: archivedCount,
+    zeroed_shopify_inventory_count: zeroedCount,
+    product_ids: [...productIds],
+    errors
+  };
+}
+
+/**
  * Updates Shopify `productType` and/or Standard Product Taxonomy `category` on active
  * marketplace-safe SKUs via Admin GraphQL `productUpdate` (API 2027-01).
  * Supports both per-SKU overrides (`updates: [{ sku, product_type, category_gid, clear_category }]`)
@@ -5530,6 +5848,7 @@ module.exports = {
   syncAllToShopifyCoMaster,
   syncAllNativeShippingToShopify,
   archiveSkusOnShopifyAndDb,
+  deleteSkuPermanentlyOnShopify,
   updateShopifyProductTypesAndCategories,
   hydrateInventoryFromShopifyCoMaster,
   purgeAllShopifyPreVinListings,
@@ -5537,5 +5856,7 @@ module.exports = {
   handleShopifyWebhook,
   SHOPIFY_SAFETY_HOLD_TAG,
   SHOPIFY_HOLD_RELEASED_TAG,
-  APPROVED_SAFETY_HOLDS_MANIFEST
+  SHOPIFY_PERMANENTLY_DELETED_TAG,
+  APPROVED_SAFETY_HOLDS_MANIFEST,
+  DELETED_SKUS_MANIFEST_SET
 };

@@ -1,0 +1,5 @@
+{
+  "version": "v36.0.3",
+  "notes": "Optional version-controlled tombstone manifest of permanently deleted SKUs. Live /review Delete SKU actions also permanently delete (or archive + tag ALDRIDGE_PERMANENTLY_DELETED + zero qty) on Shopify so deletions automatically persist across ephemeral Render deploys.",
+  "deleted_skus": []
+}
