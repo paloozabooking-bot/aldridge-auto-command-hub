@@ -19,7 +19,7 @@
  *     (original 11 + new 12th) survive the deploy via Shopify ALDRIDGE_SAFETY_HOLD hydration!
  *   - Deploy #3: Chris inspects & releases one of the manifest SKUs (pushing ACTIVE + ALDRIDGE_HOLD_RELEASED),
  *     wipes SQLite completely again, and proves the release persists across deploys (not re-held).
- *   - Guardrail: 2004 4Runner VIN JTEBU14R040057212 is NEVER auto-patched.
+ *   - Guardrail: 2004 4Runner VIN JTEBU14R440045312 is NEVER auto-patched.
  *
  * Uses an isolated temp DATA_DIR — NEVER touches repo data/command_hub.db!
  */
@@ -42,8 +42,8 @@ const HELD_11_SKUS = [
   { sku: 'ALD-10TOY-FRONT-SUBFRAME-E795', vin: '5TFHW5F12AX134337', year: '2010', make: 'Toyota', model: 'Tundra', title: '2010 Toyota Tundra Front Subframe Crossmember OEM' },
   { sku: 'ALD-13TOY-TRANSMISSION-C-98FE', vin: 'JTEBU5JR5D5117391', year: '2013', make: 'Toyota', model: '4Runner', title: '2013 Toyota 4Runner Transmission Crossmember OEM' },
   { sku: 'ALD-13TOY-BODY-WIRING-HA-FEB3', vin: 'JTEBU5JR5D5117391', year: '2013', make: 'Toyota', model: '4Runner', title: '2013 Toyota 4Runner Body Wiring Harness OEM' },
-  { sku: 'ALD-04TOY-REAR-LOWER-CON-915C', vin: 'JTEBU14R040057212', year: '2004', make: 'Toyota', model: '4Runner', title: '2004 Toyota 4Runner Rear Lower Control Arm OEM' },
-  { sku: 'ALD-04TOY-TIRE-D312', vin: 'JTEBU14R040057212', year: '2004', make: 'Toyota', model: '4Runner', title: '2004 Toyota 4Runner Spare Wheel Tire OEM' },
+  { sku: 'ALD-04TOY-REAR-LOWER-CON-915C', vin: 'JTEBU14R440045312', year: '2004', make: 'Toyota', model: '4Runner', title: '2004 Toyota 4Runner Rear Lower Control Arm OEM' },
+  { sku: 'ALD-04TOY-TIRE-D312', vin: 'JTEBU14R440045312', year: '2004', make: 'Toyota', model: '4Runner', title: '2004 Toyota 4Runner Spare Wheel Tire OEM' },
   { sku: 'ALD-06DOD-WINDSHIELD-GLA-8BA0', vin: '1D7HE48K56S679400', year: '2006', make: 'Dodge', model: 'Dakota', title: '2006 Dodge Dakota Windshield Glass OEM' }
 ];
 
@@ -526,10 +526,10 @@ async function run() {
     assert.ok(bootD3.inventory.some((x) => x.sku === releasedSku), 'Deploy #3: released SKU is back on public storefront');
     console.log('  ✓ Deploy #3 passed: explicit hold release (ALDRIDGE_HOLD_RELEASED) persists across wiped container deploys');
 
-    // Guardrail check: 2004 4Runner VIN JTEBU14R040057212 was NOT auto-patched across any deploy
+    // Guardrail check: 2004 4Runner VIN JTEBU14R440045312 was NOT auto-patched across any deploy
     const r04 = db.prepare("SELECT verified_vin FROM inventory_items WHERE sku = 'ALD-04TOY-TIRE-D312'").get();
-    assert.strictEqual(r04.verified_vin, 'JTEBU14R040057212', '2004 4Runner VIN must NOT be auto-patched');
-    console.log('  ✓ Guardrail passed: 2004 4Runner VIN JTEBU14R040057212 untouched (no auto-patch)');
+    assert.strictEqual(r04.verified_vin, 'JTEBU14R440045312', '2004 4Runner VIN must NOT be auto-patched');
+    console.log('  ✓ Guardrail passed: 2004 4Runner VIN JTEBU14R440045312 untouched (no auto-patch)');
 
     console.log('\n✅ ALL DEPLOY-PROOF SAFETY-HOLD PERSISTENCE & SHOPIFY CO-MASTER SYNC CHECKS PASSED 100%!');
   } finally {
