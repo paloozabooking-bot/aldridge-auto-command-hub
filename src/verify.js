@@ -64,8 +64,8 @@ async function runVerification() {
     const validVinJson = await validVinRes.json();
     assert.strictEqual(validVinJson.make, 'Toyota');
 
-    const runnerVinRes = await fetch(`${base}/api/vin-decode/JTEBU14R040057212`);
-    assert.strictEqual(runnerVinRes.status, 200, 'Whitelisted real donor VIN JTEBU14R040057212 decodes cleanly as 2004 Toyota 4Runner');
+    const runnerVinRes = await fetch(`${base}/api/vin-decode/JTEBU14R440045312`);
+    assert.strictEqual(runnerVinRes.status, 200, 'Whitelisted real donor VIN JTEBU14R440045312 decodes cleanly as 2004 Toyota 4Runner');
     const dakotaVinRes = await fetch(`${base}/api/vin-decode/1D7HE48K56S679400`);
     assert.strictEqual(dakotaVinRes.status, 200, 'Whitelisted real donor VIN 1D7HE48K56S679400 decodes cleanly as 2006 Dodge Dakota');
 
