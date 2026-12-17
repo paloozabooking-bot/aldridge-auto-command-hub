@@ -785,16 +785,18 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
         <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
           <a class="btn" href="https://paypal.me/ChrisAldridge883/100">Enter Now &mdash; $100 via PayPal</a>
           <a class="btn btn-outline" href="https://www.facebook.com/events/3533690623471571">Facebook Event Page</a>
+          <a class="btn btn-outline" href="https://paypal.me/ChrisAldridge883/100">Vendor Booth &mdash; $100</a>
         </div>
         <p style="font-size:0.85rem;margin-bottom:0;">*All payouts and figures based on a full field of 48 players.</p>
+        <p style="margin-bottom:0;"><strong>Questions?</strong> Call or text <a href="tel:+12532454206">(253) 245-4206</a> &bull; Tournament line <a href="sms:+12533467093">(253) 346-7093</a> &bull; Email <a href="mailto:paloozabooking@gmail.com">paloozabooking@gmail.com</a></p>
       </div>
 
       <div class="grid-2">
         <div class="card">
           <h2 style="margin-top:0;">How to Enter</h2>
           <ol>
-            <li><strong>Pay the $100 entry</strong> through the official PayPal link: <a href="https://paypal.me/ChrisAldridge883/100">paypal.me/ChrisAldridge883/100</a>. Entry is sold ONLY through this link &mdash; every other listing is information-only.</li>
-            <li><strong>Text your name</strong> to <a href="sms:+12533467093">(253) 346-7093</a> after paying so we can match your payment to your roster spot.</li>
+            <li><strong>Pay the $100 entry</strong> through the official PayPal link: <a href="https://paypal.me/ChrisAldridge883/100">paypal.me/ChrisAldridge883/100</a>. Entry is sold ONLY through this link &mdash; every other listing is information-only. <strong>Put your full name AND your cell number in the PayPal note</strong> so we can match your payment to your roster spot.</li>
+            <li><strong>Text your name and cell number</strong> to <a href="sms:+12533467093">(253) 346-7093</a> after paying so we can match your payment to your roster spot.</li>
             <li><strong>Show up Saturday, January 9</strong> at The Penalty Box &mdash; doors 11:00 AM, players meeting 11:45 AM, first break at noon. Field is capped at 48 players and spots are first-paid, first-in.</li>
           </ol>
           <h3>Day-Of Side Pots (in person only)</h3>
@@ -815,6 +817,16 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
           <p>Call or text <a href="tel:+12532454206">(253) 245-4206</a> &bull; Presented by <strong>Cloneapalooza Events &amp; Entertainment</strong> and <strong>Aldridge Auto's Service &amp; Repair</strong>. Share it: search <strong>"rack em for jade"</strong> on Facebook or Google.</p>
           <p style="font-size:0.85rem;color:#64748b;">#rackemforjade #RackEmForJade #TacomaPool #PNWPool #PoolTournament #9Ball #HumaneSociety #Tacoma #Lakewood #CharityEvent</p>
         </div>
+      </div>
+
+      <div class="card" style="margin-top:1rem;">
+        <h2 style="margin-top:0;">Vendor Booths &mdash; $100</h2>
+        <p><strong>Put your business in front of the crowd.</strong> Vendor booths are a <strong>10x10 space</strong> at The Penalty Box on <strong>Saturday, January 9, 2027</strong>. Doors open at 11:00 AM and you get the full day in front of 48 players plus spectators &mdash; and you can leave whenever you like.</p>
+        <ol>
+          <li><strong>Pay the $100 vendor fee</strong> through the official PayPal link: <a href="https://paypal.me/ChrisAldridge883/100">paypal.me/ChrisAldridge883/100</a>. In the PayPal note, put <strong>&quot;Vendor &mdash; [your business name] + [your cell number]&quot;</strong> so we can match your payment.</li>
+          <li><strong>Text <a href="sms:+12533467093">(253) 346-7093</a></strong> after paying so we can match your payment and confirm your setup needs.</li>
+        </ol>
+        <p style="margin-bottom:0;"><a class="btn" href="https://paypal.me/ChrisAldridge883/100">Vendor Booth &mdash; $100 via PayPal</a></p>
       </div>
     `;
     return renderSsrPageShell({
