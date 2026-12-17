@@ -118,7 +118,7 @@ function resolveVehiclePlatformProfile(item = {}) {
       engine_core_market: 1250
     };
   }
-  if (combined.includes('jtebu14r040057212') || (combined.includes('4runner') && /2004|2003|2005/i.test(combined))) {
+  if (combined.includes('jtebu14r440045312') || (combined.includes('4runner') && /2004|2003|2005/i.test(combined))) {
     const isV8 = /4\.7|2uz|v8/i.test(combined);
     return {
       key: '2004_toyota_4runner',

@@ -1107,7 +1107,7 @@ const PERMANENTLY_BANNED_GHOST_VINS = new Set([
 // PERMANENT 7-VEHICLE ACTIVE DONOR ALLOWLIST FIREWALL (DEFAULT-DENY EVERYTHING ELSE)
 // ALL 7 OF 7 ACTIVE DONORS NOW HAVE NHTSA ErrorCode: 0 VERIFIED 17-CHARACTER VINS
 const ACTIVE_DONOR_ALLOWLIST = [
-  { slot: 1, label: '2004 Toyota 4Runner', years: [2004], make: 'Toyota', model: '4Runner', vin: 'JTEBU14R040057212' },
+  { slot: 1, label: '2004 Toyota 4Runner', years: [2004], make: 'Toyota', model: '4Runner', vin: 'JTEBU14R440045312' },
   { slot: 2, label: '2012/2013 Toyota 4Runner', years: [2012, 2013], make: 'Toyota', model: '4Runner', vin: 'JTEBU5JR5D5117391' },
   { slot: 3, label: '2010 Toyota Tundra', years: [2010], make: 'Toyota', model: 'Tundra', vin: '5TFHW5F12AX134337' },
   { slot: 4, label: '2006 Dodge Dakota', years: [2006], make: 'Dodge', model: 'Dakota', vin: '1D7HE48K56S679400' },
@@ -1167,7 +1167,7 @@ const KNOWN_FAKE_OR_WRONG_VINS = new Set([
 
 // Explicitly whitelisted real Aldridge Auto active donor VINs (ALL 7 of 7 verified NHTSA ErrorCode: 0)
 const VERIFIED_DONOR_VIN_WHITELIST = new Set([
-  'JTEBU14R040057212', // 2004 Toyota 4Runner SR5 4x4 V6
+  'JTEBU14R440045312', // 2004 Toyota 4Runner SR5 4x4 V6
   'JTEBU5JR5D5117391', // 2012/2013 Toyota 4Runner SR5 4x4 4.0L V6 (NHTSA ErrorCode: 0)
   '5TFHW5F12AX134337', // 2010 Toyota Tundra
   '1D7HE48K56S679400', // 2006 Dodge Dakota SLT
@@ -1265,7 +1265,7 @@ function validateVinStrict(rawVin) {
 /**
  * PERMANENT 7-VEHICLE ACTIVE DONOR ALLOWLIST FIREWALL (DEFAULT-DENY)
  * Permits ONLY:
- *  1) 2004 Toyota 4Runner (JTEBU14R040057212)
+ *  1) 2004 Toyota 4Runner (JTEBU14R440045312)
  *  2) 2012/2013 Toyota 4Runner (JTEBU5JR5D5117391)
  *  3) 2010 Toyota Tundra (5TFHW5F12AX134337)
  *  4) 2006 Dodge Dakota (1D7HE48K56S679400)
