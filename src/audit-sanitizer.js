@@ -4,7 +4,7 @@ const { parseCsv } = require('./exporters-csv-utils');
 const AUDIT_DONOR_FLEET = [
   {
     stock_number: 'DV-01-4RUN04',
-    vin: 'JTEBU14R040057212',
+    vin: 'JTEBU14R440045312',
     year: 2004,
     make: 'Toyota',
     model: '4Runner',
@@ -17,7 +17,7 @@ const AUDIT_DONOR_FLEET = [
     mileage: 0,
     yard_row: 'Bldg B • Active Donor #1',
     status: 'active_yard',
-    notes: 'Active Donor #1 — Verified 17-char VIN JTEBU14R040057212.'
+    notes: 'Active Donor #1 — Verified 17-char VIN JTEBU14R440045312.'
   },
   {
     stock_number: 'DV-02-4RUN12',
