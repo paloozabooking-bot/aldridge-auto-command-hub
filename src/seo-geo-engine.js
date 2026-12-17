@@ -812,7 +812,8 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
           <h3>Pet Supply Drive</h3>
           <p>Drop off pet food, supplies, toys, blankets, and potty pads at the donation bins at <strong>The Penalty Box</strong> and at <strong>Aldridge Auto's Service &amp; Repair</strong> (5115 66th St W, Unit B, University Place) starting December 21.</p>
           <h3>Questions?</h3>
-          <p>Call or text <a href="tel:+12532454206">(253) 245-4206</a> &bull; Presented by <strong>Cloneapalooza Events &amp; Entertainment</strong> and <strong>Aldridge Auto's Service &amp; Repair</strong>. Share it: search <strong>"rack em for jade"</strong> on Facebook or Google. #rackemforjade</p>
+          <p>Call or text <a href="tel:+12532454206">(253) 245-4206</a> &bull; Presented by <strong>Cloneapalooza Events &amp; Entertainment</strong> and <strong>Aldridge Auto's Service &amp; Repair</strong>. Share it: search <strong>"rack em for jade"</strong> on Facebook or Google.</p>
+          <p style="font-size:0.85rem;color:#64748b;">#rackemforjade #RackEmForJade #TacomaPool #PNWPool #PoolTournament #9Ball #HumaneSociety #Tacoma #Lakewood #CharityEvent</p>
         </div>
       </div>
     `;
