@@ -745,6 +745,88 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
     });
   }
 
+  if (slug === 'rack-em-for-jade') {
+    const canonicalUrl = `${canonicalBase}/rack-em-for-jade`;
+    const eventNode = {
+      '@type': 'Event',
+      name: "Rack 'Em for Jade: 3rd Annual Humane Society Fundraiser",
+      startDate: '2027-01-09T11:00:00-08:00',
+      endDate: '2027-01-09T23:00:00-08:00',
+      eventStatus: 'https://schema.org/EventScheduled',
+      eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
+      location: {
+        '@type': 'Place',
+        name: 'The Penalty Box',
+        address: {
+          '@type': 'PostalAddress',
+          streetAddress: '2510 84th St S #15',
+          addressLocality: 'Lakewood',
+          addressRegion: 'WA',
+          postalCode: '98499',
+          addressCountry: 'US'
+        }
+      },
+      description: "Cloneapalooza's 750th event: a 48-player double-elimination modified 9-ball tournament (Fargo cap 575) benefiting The Humane Society for Tacoma & Pierce County. $100 entry, over $3,000 in prizes on a full field, charity auction and pet supply drive.",
+      organizer: { '@type': 'Organization', name: 'Cloneapalooza Events & Entertainment' },
+      offers: {
+        '@type': 'Offer',
+        url: 'https://paypal.me/ChrisAldridge883/100',
+        price: '100',
+        priceCurrency: 'USD',
+        availability: 'https://schema.org/InStock',
+        validFrom: '2026-12-16T00:00:00-08:00'
+      }
+    };
+    const bodyHtml = `
+      <div class="hero">
+        <div><span class="pill pill-ok">CLONEAPALOOZA'S 750TH EVENT</span><span class="pill">BENEFITING THE HUMANE SOCIETY FOR TACOMA &amp; PIERCE COUNTY</span></div>
+        <h1>Rack 'Em for Jade: 3rd Annual Humane Society Fundraiser</h1>
+        <p><strong>Saturday, January 9, 2027</strong> at <strong>The Penalty Box, 2510 84th St S #15, Lakewood, WA 98499</strong>. Doors 11:00 AM &bull; Players meeting 11:45 AM &bull; Play starts at noon. A 48-player double-elimination modified 9-ball tournament (Fargo cap 575) played in memory of Jade &mdash; with <strong>over $3,000 in prizes</strong>* and every dollar of auction and raffle money going to the animals.</p>
+        <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
+          <a class="btn" href="https://paypal.me/ChrisAldridge883/100">Enter Now &mdash; $100 via PayPal</a>
+          <a class="btn btn-outline" href="https://www.facebook.com/events/3533690623471571">Facebook Event Page</a>
+        </div>
+        <p style="font-size:0.85rem;margin-bottom:0;">*All payouts and figures based on a full field of 48 players.</p>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2 style="margin-top:0;">How to Enter</h2>
+          <ol>
+            <li><strong>Pay the $100 entry</strong> through the official PayPal link: <a href="https://paypal.me/ChrisAldridge883/100">paypal.me/ChrisAldridge883/100</a>. Entry is sold ONLY through this link &mdash; every other listing is information-only.</li>
+            <li><strong>Text your name</strong> to <a href="sms:+12533467093">(253) 346-7093</a> after paying so we can match your payment to your roster spot.</li>
+            <li><strong>Show up Saturday, January 9</strong> at The Penalty Box &mdash; doors 11:00 AM, players meeting 11:45 AM, first break at noon. Field is capped at 48 players and spots are first-paid, first-in.</li>
+          </ol>
+          <h3>Day-Of Side Pots (in person only)</h3>
+          <ul>
+            <li><strong>Speed Pool</strong> &mdash; Intermission 1 &bull; $50/player &bull; pays $250 / $150</li>
+            <li><strong>Winner-Take-All</strong> &mdash; $20 &bull; pot split three ways: Top Pool / Bottom Pool / Top Female Finisher</li>
+            <li><strong>10-Ball Progressive Raffle</strong> &mdash; Intermission 2 &bull; $5 per ticket or 5 for $20 &bull; winner take all</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h2 style="margin-top:0;">Can't Play? You Can Still Help</h2>
+          <h3>Charity Auction</h3>
+          <p>We're accepting donated items, services, and gift cards for a charity auction &mdash; silent auction during play, live auction at the second intermission &mdash; every dollar goes to The Humane Society for Tacoma &amp; Pierce County. Our first donor: <strong>Hive Provisions + Refillery</strong> of Tacoma ($50 gift card). Message Chris to donate something: text <a href="sms:+12533467093">(253) 346-7093</a>.</p>
+          <h3>Pet Supply Drive</h3>
+          <p>Drop off pet food, supplies, toys, blankets, and potty pads at the donation bins at <strong>The Penalty Box</strong> and at <strong>Aldridge Auto's Service &amp; Repair</strong> (5115 66th St W, Unit B, University Place) starting December 21.</p>
+          <h3>Questions?</h3>
+          <p>Call or text <a href="tel:+12532454206">(253) 245-4206</a> &bull; Presented by <strong>Cloneapalooza Events &amp; Entertainment</strong> and <strong>Aldridge Auto's Service &amp; Repair</strong>. Share it: search <strong>"rack em for jade"</strong> on Facebook or Google. #rackemforjade</p>
+        </div>
+      </div>
+    `;
+    return renderSsrPageShell({
+      title: "Rack 'Em for Jade: 3rd Annual Humane Society Fundraiser | Jan 9, 2027 | The Penalty Box, Lakewood WA",
+      description: "Enter Rack 'Em for Jade — Cloneapalooza's 750th event. Sat Jan 9, 2027 at The Penalty Box, Lakewood WA. $100 entry, 48 players, over $3,000 in prizes, charity auction and supply drive benefiting The Humane Society for Tacoma & Pierce County.",
+      canonicalUrl,
+      jsonLdGraph: [businessNode, eventNode],
+      bodyHtml,
+      settings: s,
+      baseUrl: canonicalBase
+    });
+  }
+
   // Default: used-oem-auto-parts-tacoma-wa
   const canonicalUrl = `${canonicalBase}/used-oem-auto-parts-tacoma-wa`;
   const topParts = activeParts.slice(0, 60);
