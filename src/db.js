@@ -688,6 +688,28 @@ ensureColumnExists('inventory_items', 'verified_vin', "TEXT DEFAULT ''");
 ensureColumnExists('inventory_items', 'intake_session_id', "TEXT DEFAULT ''");
 ensureColumnExists('inventory_items', 'intake_source', "TEXT DEFAULT ''");
 
+// Boot-time VIN re-point migration (Dec 17, 2026 diagnosis): the 164 SKUs from the
+// 2004 Toyota 4Runner donor still carry the garbled VIN JTEBU14R040057212 in live DB
+// rows, while PR #28's allowlist only accepts the verified true VIN JTEBU14R440045312
+// (door-jamb label). Re-point every stored occurrence so the allowlist firewall stops
+// hiding those 164 active SKUs. Idempotent: once rows are corrected the UPDATEs match
+// nothing, so this is a safe no-op on every later boot.
+try {
+  const repointInv = db.prepare(
+    "UPDATE inventory_items SET verified_vin = 'JTEBU14R440045312' WHERE UPPER(verified_vin) = 'JTEBU14R040057212'"
+  ).run();
+  const repointDonor = db.prepare(
+    "UPDATE donor_vehicles SET vin = 'JTEBU14R440045312' WHERE UPPER(vin) = 'JTEBU14R040057212'"
+  ).run();
+  const repointDesc = db.prepare(
+    "UPDATE inventory_items SET description = REPLACE(REPLACE(description, 'JTEBU14R040057212', 'JTEBU14R440045312'), 'jtebu14r040057212', 'JTEBU14R440045312') WHERE description LIKE '%TEBU14R040057212%'"
+  ).run();
+  const repointed = Number(repointInv.changes || 0) + Number(repointDonor.changes || 0) + Number(repointDesc.changes || 0);
+  if (repointed > 0) {
+    console.log(`[vin-repoint] Re-pointed garbled 2004 4Runner VIN JTEBU14R040057212 -> JTEBU14R440045312 (inventory=${repointInv.changes}, donors=${repointDonor.changes}, descriptions=${repointDesc.changes}).`);
+  }
+} catch (_) {}
+
 // Permanent labor rate migration: replace any legacy $135/$125 hourly rows with locked $174.99/hr
 try {
   db.exec(`
@@ -1179,6 +1201,18 @@ const VERIFIED_DONOR_VIN_WHITELIST = new Set([
 // Runtime registry of 17-char VINs that passed live NHTSA vPIC decoding (ErrorCode === "0" + valid check digit + factory model)
 const NHTSA_VERIFIED_CLEAN_VINS = new Set();
 
+// VIN ALIASES — known garbled transcriptions of verified donor VINs, canonicalized
+// before every strict check so a bad transcription can never re-hide live SKUs
+// (e.g. if a future Shopify re-sync re-imports the old VIN tag).
+const VIN_ALIASES = new Map([
+  ['JTEBU14R040057212', 'JTEBU14R440045312'] // garbled 2004 Toyota 4Runner VIN -> verified true VIN (door-jamb label)
+]);
+
+function canonicalizeVin(rawVin) {
+  const cleaned = String(rawVin || '').trim().toUpperCase();
+  return VIN_ALIASES.get(cleaned) || cleaned;
+}
+
 function isVinCheckDigitValid(rawVin) {
   const cleaned = String(rawVin || '').trim().toUpperCase();
   if (cleaned.length !== 17 || !/^[A-HJ-NPR-Z0-9]{17}$/.test(cleaned)) return { valid: false, expectedCheck: '' };
@@ -1204,7 +1238,7 @@ function registerNhtsaVerifiedVin(rawVin) {
 }
 
 function validateVinStrict(rawVin) {
-  const cleaned = String(rawVin || '').trim().toUpperCase();
+  const cleaned = canonicalizeVin(rawVin);
   if (!cleaned) return { valid: true, vin: '', empty: true };
   if (PERMANENTLY_BANNED_GHOST_VINS.has(cleaned)) {
     return {
@@ -1274,7 +1308,7 @@ function validateVinStrict(rawVin) {
  *  7) 2012 Fiat 500 (3C3CFFBR7CT380721)
  */
 function isAllowedActiveDonorVehicle(input = {}) {
-  const vin = String(input.verified_vin || input.donor_vin || input.vin || '').trim().toUpperCase();
+  const vin = canonicalizeVin(input.verified_vin || input.donor_vin || input.vin || '');
   const make = String(input.fitment_make || input.make || '').trim();
   const model = String(input.fitment_model || input.model || '').trim();
   const yearRaw = String(input.fitment_years || input.year || '').trim();
@@ -3414,6 +3448,8 @@ module.exports = {
   VERIFIED_DONOR_VIN_WHITELIST,
   isVinCheckDigitValid,
   registerNhtsaVerifiedVin,
+  VIN_ALIASES,
+  canonicalizeVin,
   validateVinStrict,
   isAllowedActiveDonorVehicle,
   isGhostOrBannedInventoryItem,
