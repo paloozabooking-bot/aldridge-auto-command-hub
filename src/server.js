@@ -5827,6 +5827,25 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // Rack 'Em for Jade — Pool Challenge Games (self-contained page at /jade-games)
+    if ((method === 'GET' || method === 'HEAD') && (pathname === '/jade-games' || pathname === '/jade-games/')) {
+      const gameFilePath = path.join(PUBLIC_DIR, 'jade-games.html');
+      if (fs.existsSync(gameFilePath) && fs.statSync(gameFilePath).isFile()) {
+        const stat = fs.statSync(gameFilePath);
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': stat.size,
+          'Cache-Control': 'no-cache'
+        });
+        if (method === 'HEAD') {
+          res.end();
+        } else {
+          fs.createReadStream(gameFilePath).pipe(res);
+        }
+        return;
+      }
+    }
+
     // Static Files (PWA Frontend)
     let relPath = pathname === '/' ? '/index.html' : pathname;
     const safePath = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
