@@ -429,6 +429,77 @@
   @media (prefers-reduced-motion: reduce){
     .sb-ticker-text{animation:none;padding-left:0;white-space:normal}
   }
+  /* ---------- round 5: pop-out fits the whole window at 100% zoom ----------
+     The table canvas is portrait (500x900), so at its old fixed width
+     it stood over 1,000px tall before the header, scoreboard, HUD,
+     message line and controls were counted — no 100% window could
+     hold the whole game, which is why the browser had to be zoomed
+     to 70%. Now the pop-out is a fixed-height column and the canvas
+     width is DERIVED from the height actually left after everything
+     else (--popfit-chrome reserves that space, including the call
+     banner): canvas height = 100dvh - chrome, width = height x 5/9.
+     Table, scoreboard, HUD, message and controls all land inside
+     the screen at 100% zoom — no zooming, no scrolling to play. */
+  .popout{--popfit-chrome:372px;display:flex;align-items:center;justify-content:center;padding:0}
+  .pop-panel{margin:0;width:100%;max-width:1060px;height:100dvh;max-height:100dvh;
+    display:flex;flex-direction:column;overflow:hidden;border-radius:0;
+    padding:8px 8px max(8px, env(safe-area-inset-bottom))}
+  @media (min-width:761px){
+    .popout{padding:8px}
+    .pop-panel{height:calc(100dvh - 16px);max-height:calc(100dvh - 16px);border-radius:12px}
+  }
+  .pop-head{flex:0 0 auto;margin-bottom:6px;padding:7px 12px}
+  .popout .reg-bar{flex:0 1 auto;overflow-y:auto;margin-bottom:0}
+  .popout .stage{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;
+    overflow-y:auto;overflow-x:hidden;padding:8px 10px}
+  .popout .scoreboard{position:relative;top:auto;flex:0 0 auto;width:100%;margin-bottom:6px}
+  .popout .sb-main{padding:6px 10px 4px}
+  .popout .hud{flex:0 0 auto;width:100%;margin-bottom:6px;gap:6px}
+  .popout .hud .cell{flex:1 1 64px;padding:5px 6px}
+  .popout .call-banner{flex:0 0 auto;width:100%;margin-bottom:6px}
+  .popout .table-wrap{flex:0 0 auto;align-self:center;width:auto;max-width:100%;margin:0}
+  .popout canvas#table{width:min(520px, calc(100vw - 56px), calc((100dvh - var(--popfit-chrome)) * 0.5556));
+    height:auto;margin:0 auto}
+  .popout .msg{flex:0 0 auto;width:100%;margin-top:6px}
+  .popout .controls{flex:0 0 auto;width:100%;margin-top:6px;gap:6px}
+  .popout .result{flex:0 0 auto;width:100%}
+  /* Short windows: drop the ticker (the message line under the table
+     carries the same words) and tighten the chrome reserve. */
+  @media (max-height:720px){
+    .popout{--popfit-chrome:344px}
+    .popout .sb-ticker{display:none}
+    .popout .stage{padding:6px 8px}
+    .popout input[type="range"]{width:110px}
+  }
+  /* Phones: scoreboard wraps taller and the controls take two rows,
+     so the reserve grows; HUD cells shrink to stay on one row. */
+  @media (max-width:760px){
+    .popout{--popfit-chrome:496px}
+    .popout .sb-ticker{display:none}
+    .popout .sb-main{gap:4px 10px;padding:6px 8px 5px}
+    .popout .hud .cell .val{font-size:.82rem}
+    .popout .hud .cell .lab{font-size:.46rem}
+    .popout .msg{font-size:.6rem}
+    /* Compact shooting controls: small buttons and a short power
+       slider let Rack / Strike / Power share one row, with only
+       Clear Call / Pause wrapping under — two rows, not three. */
+    .popout .controls{gap:5px}
+    .popout .controls .btn.small{padding:6px 7px;font-size:.56rem;min-height:40px}
+    .popout .power-box{gap:6px;padding:4px 8px;min-height:40px}
+    .popout .power-box label{font-size:.62rem}
+    .popout input[type="range"]{width:64px;min-height:32px}
+    /* One-row header on phones: the title shrinks and Change Name
+       steps aside (it's on the home page strip) so the header
+       doesn't eat three rows; the message line gets room for its
+       full three wrapped lines and the controls their two rows —
+       all of that is in the 484px reserve above. */
+    .pop-head{flex-wrap:nowrap}
+    .pop-head h2{font-size:.74rem;line-height:1.45;min-width:0}
+    .popout #popChange{display:none}
+  }
+  @media (max-width:760px) and (max-height:700px){
+    .popout{--popfit-chrome:470px}
+  }
 </style>
 </head>
 <body>
@@ -466,6 +537,7 @@
       <button class="btn btn-gold" type="button" onclick="selectGame('g1');openPopout()">▶ Play 9-Ball Frenzy</button>
       <button class="btn btn-gold" type="button" onclick="selectGame('g2');openPopout()">▶ Play Speed Pool</button>
       <button class="btn btn-gold" type="button" onclick="selectGame('g3');openPopout()">▶ Play 10-Ball Progressive</button>
+      <button class="btn btn-ghost" type="button" onclick="selectGame('g4');openPopout()">▶ Play Standard Pool — Just for Fun</button>
     </div>
     <a class="scroll-hint" href="#games-start">▼ Scroll down for details, rules &amp; the live event</a>
     <div class="install-card" id="installCard">
@@ -499,7 +571,7 @@
   <!-- ================= GAME PICKER ================= -->
   <section class="block" style="margin-top:26px">
     <h2>Choose Your Game</h2>
-    <p style="margin:0;color:var(--muted)">Three challenges, one crown. Tap <strong>Details &amp; Rules</strong> for a game's full rundown — how it works, its rules, and its live entry details — or hit <strong>Play</strong> to jump straight to the table. Games 2 and 3 are the actual intermission events played live at The Penalty Box on January 9.</p>
+    <p style="margin:0;color:var(--muted)">Three challenges, one crown — plus Standard Pool, a just-for-fun BCA 8-ball game with an angle trainer. Tap <strong>Details &amp; Rules</strong> for a game's full rundown — how it works, its rules, and its live entry details — or hit <strong>Play</strong> to jump straight to the table. Games 2 and 3 are the actual intermission events played live at The Penalty Box on January 9.</p>
   </section>
   <nav class="picker" aria-label="Choose a challenge game">
     <div class="pick" id="pick-g1" aria-pressed="true">
@@ -530,6 +602,16 @@
       <div class="actions">
         <button class="btn btn-gold small" type="button" onclick="selectGame('g3');openPopout()">▶ Play This Game</button>
         <button class="btn btn-ghost small" type="button" onclick="openGamePage('g3')">📖 Details &amp; Rules</button>
+      </div>
+    </div>
+    <div class="pick" id="pick-g4" aria-pressed="false">
+      <span class="tag">Just for Fun · Not a Competition Game</span>
+      <h3>4 · Standard Pool — BCA 8-Ball</h3>
+      <p>Straight-up <strong>BCA-rules 8-ball</strong>, pass-and-play for two players on one device: open table, suits by the first legal pocket, <strong>every shot called</strong>, BCA break rules enforced. Doubles as an <strong>angle trainer</strong> — full object-ball and cue-ball tangent guides while you aim.</p>
+      <div class="metric">Just for fun — no scores post, no leaderboard, no clock</div>
+      <div class="actions">
+        <button class="btn btn-gold small" type="button" onclick="selectGame('g4');openPopout()">▶ Play This Game</button>
+        <button class="btn btn-ghost small" type="button" onclick="openGamePage('g4')">📖 Details &amp; Rules</button>
       </div>
     </div>
   </nav>
@@ -601,7 +683,7 @@
       <button class="btn btn-ghost small" id="btnSound" onclick="toggleSound()" aria-pressed="true">🔊 Sound On</button>
       <button class="btn btn-ghost small" id="btnVoiceCount" onclick="startVoiceCountdown()">🗣 5·4·3·2·1 Countdown</button>
     </div>
-    <p class="howto"><strong>Placing the cue ball:</strong> on the break — and after any scratch — you get ball in hand. The cue ball floats with your finger or cursor; tap any legal spot to set it down, then aim. Breaks are placed <strong>behind the head string</strong> only; after a scratch, anywhere on the table goes. <strong>Calling a shot (10-Ball every shot, Speed Pool on the 8 only — never on the break, never in the Frenzy):</strong> the ball you must call <strong>flashes — tap it</strong>, then tap the next ball for a combo/carom or tap the pocket it is going in; the chain must end at a pocket, then you shoot. On the break there is <strong>no call — anything that drops counts, any ball, any pocket</strong>. <strong>How to shoot:</strong> press and drag back from the cue ball (on a phone, drag anywhere on the table), aim with the guide line, and release to fire. Longer drag = more power. You can only shoot once every ball has stopped — just like the real thing. Jade's watching from the cloth. 🐾</p>
+    <p class="howto"><strong>Placing the cue ball:</strong> on the break — and after any scratch — you get ball in hand. The cue ball floats with your finger or cursor; tap any legal spot to set it down, then aim. Breaks are placed <strong>behind the head string</strong> only; after a scratch, anywhere on the table goes. <strong>Calling a shot (10-Ball and Standard Pool every shot, Speed Pool on the 8 only — never on the break, never in the Frenzy):</strong> the ball you must call <strong>flashes — tap it</strong>, then tap the next ball for a combo/carom or tap the pocket it is going in; the chain must end at a pocket, then you shoot. <strong>Changed your mind before shooting?</strong> Tap the called pocket again to un-call just the pocket, or tap the called ball again to clear the whole call — nothing is locked in until the shot is struck. On the break there is <strong>no call — anything that drops counts, any ball, any pocket</strong>. <strong>How to shoot:</strong> press and drag back from the cue ball (on a phone, drag anywhere on the table), aim with the guide line, and release to fire. Longer drag = more power. You can only shoot once every ball has stopped — just like the real thing. Jade's watching from the cloth. 🐾</p>
 
     <div class="result" id="resultBox">
       <h3 id="resultTitle">Time!</h3>
@@ -792,7 +874,7 @@
     <div class="gp-head">
       <span class="tag">Intermission 2 · Live Jan 9</span>
       <h2>3 · 10-Ball Progressive Break &amp; Run</h2>
-      <p class="gp-sub">Break a 10-ball rack and run the whole table in order — 1, then 2, then 3, all the way to the 10 last. One miss, or one ball out of order, and the run is over. This is the actual Intermission 2 event, played live at The Penalty Box on January 9.</p>
+      <p class="gp-sub">Break a 10-ball rack and run the whole table in order — 1, then 2, then 3, all the way to the 10 last. One miss, or one ball out of order, and the run is over. <strong>And there is NO timer on this game</strong> — no countdown, no shot clock, no time limit, no running clock on screen. Take as long as you take; a miss ends the run, the clock never does. This is the actual Intermission 2 event, played live at The Penalty Box on January 9.</p>
       <div class="gp-price"><b>Live Jan 9 — Intermission 2:</b> $5 for one entry · $20 for five entries · 100% payout to the winner · day-of sign-up at The Penalty Box</div>
       <div class="gp-price" style="margin-top:8px">💰 <b>BREAK POT: <span id="potSize">0 points</span></b> — a special side pot, <b>points only, no money</b>. Every failed 10-Ball run adds <b>+10 points</b>. Whoever finishes the Break &amp; Run claims the whole pot, recorded under their name toward the finale standings (scores lock Jan 8, 2027).</div>
       <p class="note gp-plays" id="plays-g3" style="margin-top:8px">Played 0 times on this device</p>
@@ -816,6 +898,39 @@
     </div>
     <div class="gp-foot">
       <button class="btn btn-gold" type="button" onclick="selectGame('g3');openPopout()">▶ Play the 10-Ball Progressive</button>
+      <button class="btn btn-ghost" type="button" onclick="showView('home')">← All Games &amp; Overview</button>
+    </div>
+  </div>
+
+  <!-- ================= GAME PAGE: STANDARD POOL ================= -->
+  <div class="view" id="view-g4" hidden>
+    <button class="btn btn-ghost small back-btn" type="button" onclick="showView('home')">← All Games &amp; Overview</button>
+    <div class="gp-head">
+      <span class="tag">Just for Fun · Not a Competition Game</span>
+      <h2>4 · Standard Pool — BCA 8-Ball</h2>
+      <p class="gp-sub">Straight-up BCA-rules 8-ball for two players passing one device back and forth: open table until the first legal pocket sets the suits, every shot called by tapping, BCA break rules enforced, and the 8 called last. It doubles as an <strong>angle trainer</strong> — while you aim, the GOLD line shows the object ball's predicted path and the BLUE line shows the cue ball's tangent line after contact. <strong>No clock, no timer, no scores posted</strong> — just pool.</p>
+      <div class="gp-price"><b>Free</b> to play, just for fun · not part of the Jan 9 competition, the Online Challenge, or any standings</div>
+      <p class="note gp-plays" id="plays-g4" style="margin-top:8px">Played 0 times on this device</p>
+      <div class="cta-row">
+        <button class="btn btn-gold" type="button" onclick="selectGame('g4');openPopout()">▶ Play This Game</button>
+        <button class="btn btn-ghost" type="button" onclick="showView('home')">← Back to All Games</button>
+      </div>
+    </div>
+    <div class="cols gp-cols">
+      <div class="card">
+        <h3>House Rules</h3>
+        <div class="gp-rules"></div>
+        <div class="live-facts gp-live"></div>
+        <p class="note">Standard Pool follows BCA 8-ball rules as written in the panel above. The three competition games keep their own house rules — and their own, shorter aim aids; the full trainer guides belong to Standard Pool only.</p>
+      </div>
+      <div class="card">
+        <h3>Watch Real Runs</h3>
+        <div class="gp-videos"></div>
+        <p class="note">Tap a video to load the player. Study the cue ball's path after contact — then find that same BLUE tangent line in the trainer here.</p>
+      </div>
+    </div>
+    <div class="gp-foot">
+      <button class="btn btn-gold" type="button" onclick="selectGame('g4');openPopout()">▶ Play Standard Pool</button>
       <button class="btn btn-ghost" type="button" onclick="showView('home')">← All Games &amp; Overview</button>
     </div>
   </div>
@@ -850,7 +965,8 @@ var GAMES = {
       "<li><strong>BCA 9-ball — lowest ball first.</strong> On every shot the cue ball's first contact has to be the <strong>lowest-numbered ball left on the table</strong>. Hit any other ball first — or nothing at all — and it's a <strong>foul</strong>. After that first contact, balls can drop in any order.</li>" +
       "<li><strong>No called pockets. None.</strong> The 9 counts <strong>whenever it drops</strong> on a legal shot — sink it early and the run ends right there; that time is your score. (On a foul shot, the 9 spots back up.)</li>" +
       "<li><strong>Fouls = ball in hand, every time</strong> — scratch, wrong ball first, a complete whiff, or no rail after contact: the cue ball floats with your finger or cursor, and you tap any spot on the table to set it down. <strong>Every clock stops while you place it</strong> — placement never costs you time. Fouls also break ties.</li>" +
-      "<li><strong>The break — NO CALL, anything in is good:</strong> no call is ever required on the break, in any game. Any ball that drops on the break counts — any ball, any pocket. <strong>No 4-ball rail rule here</strong> — a break that makes contact and doesn't scratch is good, whether or not a ball drops. Only a foul on the break (scratch, or hitting nothing at all) is a <strong>re-rack</strong>.</li></ul>",
+      "<li><strong>The break — NO CALL, anything in is good:</strong> no call is ever required on the break, in any game. Any ball that drops on the break counts — any ball, any pocket. <strong>No 4-ball rail rule here</strong> — a break that makes contact and doesn't scratch is good, whether or not a ball drops. Only a foul on the break (scratch, or hitting nothing at all) is a <strong>re-rack</strong>.</li>" +
+      "<li><strong>The break — the 1 must be struck FIRST:</strong> the cue ball's first contact on the break has to be the <strong>1 ball</strong>. First contact with any other ball is a <strong>break foul</strong>, handled like every other break foul here — a <strong>re-rack</strong>. (First contact only — there is still no rail or pocket requirement on the break.)</li></ul>",
     live: "<b>On January 9:</b> this is the warm-up challenge style — pure pace. The live intermission money events are Speed Pool (Intermission 1) and the 10-Ball Progressive (Intermission 2).",
     videos: [
       { id: "cU6Q4vVLzZU", title: "Can a 9-Ball Rack Be Broken and Run in 44 Seconds?", sub: "A flawless 9-ball break and run, done in 44 seconds flat",
@@ -869,11 +985,12 @@ var GAMES = {
     rules: "<ul>" +
       "<li>Speed Pool is <strong>\"the Great Equalizer of Talent\"</strong> — Chris's own format from his Cloneapalooza Speed Pool events at The Penalty Box. <strong>BCA 8-ball rules run underneath</strong>, with Chris's alterations below.</li>" +
       "<li><strong>The shot clock:</strong> the moment the last ball stops moving, you have <strong>5 seconds to shoot</strong>. Chris's voice counts it down — <strong>5 · 4 · 3 · 2 · 1 · FOUL!</strong> — the FOUL! lands as the final beat, in place of zero. Let it expire and it's a <strong>ball-in-hand foul</strong>. The clock <strong>never runs during ball in hand</strong> — it starts only once the cue ball is placed and the balls are still.</li>" +
-      "<li><strong>Open table, then solids &amp; stripes.</strong> The table is OPEN until a ball is legally pocketed <em>after</em> the break — that ball's group is yours, and turns pass by group from then on. Every shot must strike <strong>your group first</strong>; hitting the other group first is a foul.</li>" +
+      "<li><strong>Solids &amp; stripes — turns pass side to side.</strong> The sides are set from the start: <strong>SOLIDS break and shoot first</strong>. Every shot must strike <strong>the side at the table's group first</strong> — hitting the other side's ball first is a foul, on every turn. Pocket one of your side's balls and that side <strong>shoots again</strong>; <strong>miss or foul and the turn passes to the other side</strong>, whose balls flash as it comes to the table. The banner and scoreboard always name the side to shoot.</li>" +
       "<li><strong>The 8 is LAST — and never hit first.</strong> Striking the 8 first before your group is cleared is a foul. Pocketing the 8 early, or in the wrong pocket, loses the run on the spot.</li>" +
       "<li><strong>Only the 8 is called — by tapping.</strong> No calls on any other Speed Pool ball: they count in any pocket. When your group is clear, the <strong>8 flashes</strong> — <strong>tap the 8, then tap the pocket</strong> it's going in, then shoot. The 8 only counts in that tapped pocket.</li>" +
       "<li><strong>Fouls = ball in hand, every time</strong> — scratch, whiff, wrong ball first, no rail after contact, clock expiry: the cue ball floats, you tap a spot to set it down, and <strong>every clock stops while you place it</strong>.</li>" +
       "<li><strong>The break — NO CALL, anything in is good:</strong> no call is ever required on the break. Any ball that drops on the break counts — any ball, any pocket. <strong>No 4-ball rail rule here</strong> — a break that makes contact and doesn't scratch is good, whether or not a ball drops. Only a foul on the break (scratch, or hitting nothing at all) is a <strong>re-rack</strong>. The 8 on the break spots back up — it is not a win or a loss.</li>" +
+      "<li><strong>The break — first contact, front two rows ONLY:</strong> the cue ball's <strong>first contact</strong> on the break must be a ball in the <strong>first two rows of the rack as racked</strong> — row 1 is the head ball, row 2 is the two balls directly behind it. First contact with any deeper ball is an <strong>illegal break — a foul</strong>: the turn passes and the incoming side gets <strong>ball in hand</strong>. This is a first-contact-position rule only — there is still <strong>no rail requirement</strong> on the break.</li>" +
       "<li>Clear your group, call the 8, sink it in the called pocket — your score is your total time, and fouls break ties. At Chris's live events the format is a <strong>race to 2, double elimination</strong>.</li></ul>",
     live: "<b>Live on January 9 — Intermission 1:</b> 8 players, <b>$50 per player</b>, pays <b>$250 / $150</b>. Day-of sign-up at The Penalty Box.",
     videos: [
@@ -887,15 +1004,18 @@ var GAMES = {
   g3: {
     name: "10-Ball Progressive Break & Run",
     fullName: "10-Ball Progressive Break & Run — Intermission 2",
-    clockLab: "Time", scoreLab: "Balls Run", penLab: "Penalties",
+    clockLab: "No Timer", scoreLab: "Balls Run", penLab: "Penalties",
     rulesTitle: "How It Plays — 10-Ball Progressive Break & Run",
     lbTitle: "10-Ball Progressive Break & Run — Fastest In-Order Run",
     rules: "<ul>" +
+      "<li><strong>NO TIMER — this run is UNTIMED.</strong> There is no countdown, no shot clock, and no time limit on the 10-Ball Progressive — and no running timer on screen pressuring you. Take as long as you take: line it up, walk around it, breathe. <strong>A miss ends the run — the clock never does.</strong> (The 5-second shot clock belongs to Speed Pool and the 5-minute cap belongs to the Frenzy — neither exists here.) Your finish time is only noted after the run is complete, for the board.</li>" +
       "<li><strong>ONE MISS AND THE RUN IS OVER.</strong> Every single shot has to drop — including the break. That's the hard rule of Chris's 10-Ball Progressive, and it's what makes the pot grow. BCA rules run underneath, with Chris's alterations below.</li>" +
       "<li>Break a <strong>10-ball rack</strong> — the <strong>1 on the apex</strong>, the <strong>10 in the middle</strong>, and the <strong>2 and 3 on the back corners</strong> — and run the whole table in one visit. <strong>No 4-ball rail rule here</strong> — but a foul on the break (scratch, or hitting nothing at all) is a <strong>re-rack</strong>.</li>" +
       "<li><strong>Strict order — no exceptions:</strong> the 1 first, then the 2, then the 3, the 4, the 5, the 6, the 7, the 8, the 9, and the 10 last. The banner above the table always shows your next ball. Hit a different ball first, or drop a ball out of turn, and that's a miss — <strong>run over</strong>.</li>" +
       "<li><strong>Every shot is called — by tapping, never from your aim.</strong> Before each shot (except the break) the <strong>lowest ball on the table flashes — tap it</strong>. Then <strong>all available options flash</strong>: tap the <strong>next ball</strong> you want to hit for a combo or carom, or tap the <strong>pocket</strong> you want it to go in. Each tap leaves fewer options, and the chain must <strong>end at a pocket</strong> to complete the call — then you shoot. A solo ball is called straight into a pocket; combos, caroms and kick shots (rail first, then the lowest ball first) are all called through the same chain. The called ball only counts in the called pocket — drop a called ball anywhere else and that's a miss: run over. A legal called pot — the right ball, in the called pocket — is never a foul.</li>" +
       "<li><strong>The break — NO CALL, anything in is good:</strong> the break is exempt from calling in every game. Any ball that drops on the break counts — any ball, any pocket — and is a <strong>good pot, never a foul and never a run-ending miss</strong> for landing in an uncalled pocket. There is <strong>no 4-ball rail rule</strong> on the break — only a foul on the break (scratch, or hitting nothing at all) makes it a re-rack.</li>" +
+      "<li><strong>The break — the 1 must be struck FIRST:</strong> the cue ball's first contact on the break has to be the <strong>1 ball</strong> — the lowest ball on the table. First contact with any other ball on the break is a <strong>break foul</strong> (re-rack). First contact only — there is still no rail or pocket requirement on the break.</li>" +
+      "<li><strong>NO EARLY 10s:</strong> the 10 ball only counts as the <strong>final ball, in strict order</strong>. If the 10 drops early — on the break or mid-run, called or not — it does <strong>NOT</strong> end or win the run: it <strong>spots back up</strong> and the run continues. The run is only complete when the 10 drops last, after the 1 through the 9 are gone.</li>" +
       "<li><strong>Scratch while the right ball drops</strong> is a foul: +5 seconds added to your run time and ball in hand anywhere on the table — and <strong>every clock stops while you place it</strong>. A scratch — or any shot — that drops nothing is a miss, and the run is over.</li>" +
       "<li>Your score is the time from break to the 10-ball dropping last, in order. A run that doesn't finish doesn't post — re-rack and go again.</li></ul>",
     live: "<b>Live on January 9 — Intermission 2:</b> the 10-Ball Progressive is a day-of side pot — buy in at the event, <b>$5 for one entry or $20 for five entries</b>. Entries are pulled by random numbers based on the total entries received — the order of pull is completely random. Each player breaks and runs in order, 1 through 10, for the progressive pot — one miss ends the run. <b>100% payout to the winner — winner take all.</b>",
@@ -906,6 +1026,29 @@ var GAMES = {
         cap: "Ten balls, one visit, no safety net. Study the patterns — in this game they fall in order, 1 through 10, and the 10 goes last." }
     ],
     shareResult: function(r){ return "I ran a 10-ball break & run in order (1 through 10) in " + fmtTime(r.time) + " in the 10-Ball Progressive challenge"; }
+  },
+  g4: {
+    name: "Standard Pool",
+    fullName: "Standard Pool — BCA 8-Ball",
+    clockLab: "No Timer", scoreLab: "Balls Down", penLab: "At the Table",
+    rulesTitle: "How It Plays — Standard Pool (BCA 8-Ball)",
+    lbTitle: "Standard Pool — just for fun, no board",
+    rules: "<ul>" +
+      "<li><strong>Just for fun — NOT part of the competition.</strong> Standard Pool is a pass-and-play BCA 8-ball game for two players on one device. <strong>No score posts, no leaderboard, no Break Pot, no standings</strong> — and <strong>no clock and no timer of any kind</strong>. It doubles as an <strong>angle trainer</strong>: while you aim, the <strong>GOLD line</strong> shows the object ball's predicted path and the <strong>BLUE line</strong> shows the cue ball's tangent/deflection line after contact, so you can learn how angles play.</li>" +
+      "<li><strong>Turns pass side to side.</strong> Player 1 breaks. Pocket your called ball in its called pocket and you shoot again; <strong>miss or foul and the turn passes</strong> to the other player. Fouls give the incoming player <strong>ball in hand</strong>.</li>" +
+      "<li><strong>Open table, then suits.</strong> After the break the table is OPEN until a ball is <strong>legally pocketed</strong> — the called ball in the called pocket. That ball's group (solids or stripes) becomes the shooter's; the other player takes the other group.</li>" +
+      "<li><strong>EVERY shot is called — by tapping.</strong> Tap the ball you're calling, then tap the pocket it's going in (combos and caroms chain through more balls, ending at a pocket). A shot only counts if the <strong>called ball drops in the called pocket</strong>. A ball pocketed uncalled, or in the wrong pocket, <strong>stays down but the turn passes</strong> — no foul. Changed your mind before shooting? <strong>Tap the called pocket or the called ball again to un-call it</strong> and call something else — nothing is locked in until the shot is struck.</li>" +
+      "<li><strong>BCA break — enforced here.</strong> A legal break needs <strong>first contact with the rack</strong> AND either a <strong>pocketed ball</strong> or at least <strong>4 object balls driven to a rail</strong>. Anything less is an <strong>illegal break — a foul</strong>: the turn passes and the incoming player gets ball in hand. The <strong>8 on the break spots back up</strong> — it is not a win or a loss.</li>" +
+      "<li><strong>Standard BCA fouls:</strong> a scratch, no contact at all, striking the wrong group first (or the 8 first before your group is cleared), or no ball pocketed and no ball to a rail after contact — all are fouls, all give ball in hand to the other player.</li>" +
+      "<li><strong>The 8 is LAST, and called.</strong> Once your group is cleared, call the 8 and sink it in the called pocket to <strong>win</strong>. Pocket the 8 early, sink it in the wrong pocket, or <strong>scratch while shooting the 8</strong>, and you <strong>lose</strong> on the spot.</li></ul>",
+    live: "<b>Just for fun:</b> Standard Pool is not played for money on January 9 and is not part of the Online Challenge — it's the practice table and angle trainer. The competition games are the Frenzy, Speed Pool, and the 10-Ball Progressive.",
+    videos: [
+      { id: "EG7DmOFMFtg", title: "Ultimate Pool Speed Pool Challenge — Chris Melling", sub: "Two-time world champion at the table",
+        cap: "Watch the cue ball, not the object ball: where it finishes is the tangent line doing its work. In Standard Pool here, that line is drawn for you in BLUE while you aim — learn to see it before you shoot." },
+      { id: "gF5ZWuRXimI", title: "10-Ball Speed Pool Challenge — Who Can Clear the Table Fastest?", sub: "Beyond Billiards · players racing the clock head-to-head",
+        cap: "Patterns and position play: the pros plan two balls ahead. Use the trainer guides in Standard Pool — GOLD for the object ball's path, BLUE for the cue ball's — until reading the angles becomes second nature." }
+    ],
+    shareResult: function(r){ return "I played a pass-and-play game of Standard Pool (BCA 8-Ball)"; }
   }
 };
 
@@ -1152,14 +1295,14 @@ var lastResult = null;
    whoever finishes the Break & Run; points only, claims recorded
    under the player's registered name toward the Jan 8 finale). */
 var board = { g1: [], g2: [], g3: [] };
-var playsCount = { g1: 0, g2: 0, g3: 0 };
+var playsCount = { g1: 0, g2: 0, g3: 0, g4: 0 };
 var breakPot = 0;
 var potClaims = [];
 try {
   var savedBoard = JSON.parse(window.localStorage.getItem("rej_top10_v1") || "null");
   if (savedBoard) ["g1", "g2", "g3"].forEach(function(k){ if (Array.isArray(savedBoard[k])) board[k] = savedBoard[k].slice(0, 10); });
   var savedPlays = JSON.parse(window.localStorage.getItem("rej_plays_v1") || "null");
-  if (savedPlays) ["g1", "g2", "g3"].forEach(function(k){ playsCount[k] = savedPlays[k] | 0; });
+  if (savedPlays) ["g1", "g2", "g3", "g4"].forEach(function(k){ playsCount[k] = savedPlays[k] | 0; });
   breakPot = parseInt(window.localStorage.getItem("rej_breakpot") || "0", 10) || 0;
   var savedClaims = JSON.parse(window.localStorage.getItem("rej_breakpot_claims") || "null");
   if (Array.isArray(savedClaims)) potClaims = savedClaims;
@@ -1168,8 +1311,14 @@ function saveBoards(){ try { window.localStorage.setItem("rej_top10_v1", JSON.st
 function savePlays(){ try { window.localStorage.setItem("rej_plays_v1", JSON.stringify(playsCount)); } catch(e){} }
 function savePot(){ try { window.localStorage.setItem("rej_breakpot", String(breakPot)); window.localStorage.setItem("rej_breakpot_claims", JSON.stringify(potClaims)); } catch(e){} }
 var finishedRun = false;
-var spGroup = null;      // Speed Pool group: null = open table | "solid" | "stripe"
-var groupFlashUntil = 0; // possession flash: the player's set pulses until this timestamp
+var spGroup = "solid";   // Speed Pool SIDE AT THE TABLE: "solid" | "stripe" — solids break and shoot first; the turn passes to the other side after every miss or foul, and stays only when the side at the table pockets one of its own balls
+var spBreakFrontIds = [1, 9, 2]; // Speed Pool ONLY: ball ids in the first two rows of the rack AS RACKED (row 1 = head ball 1; row 2 = 9 and 2 behind it) — the only legal first contacts on the break
+/* Standard Pool (g4, just for fun): pass-and-play BCA 8-ball.
+   stdPlayer = the player at the table (1 or 2); stdAssign maps each
+   player to their group once the open table closes (null = open). */
+var stdPlayer = 1;
+var stdAssign = { 1: null, 2: null };
+var groupFlashUntil = 0; // possession flash: the side at the table has its whole set pulsing until this timestamp — refreshed at the start of EVERY turn, not just the first
 /* Tap-to-call state (replaces the old auto-call-from-aim entirely):
    callPhase: "none" (no call needed / break / Frenzy) | "needFirst"
    (lowest / the 8 is flashing, waiting for its tap) | "needNext"
@@ -1208,9 +1357,14 @@ function rackBalls(){
     for (var i = 0; i < offs.length; i++){
       balls.push(makeBall(nums[i], footX + offs[i][0] * dx, cy + offs[i][1] * (d / 2)));
     }
-  } else if (mode === "g2") {
-    // full 8-ball rack for Speed Pool — 8 in the middle
+  } else if (mode === "g2" || mode === "g4") {
+    // full 8-ball rack for Speed Pool and Standard Pool — 8 in the middle
     tri([[1],[9,2],[10,8,3],[11,7,14,4],[5,13,15,6,12]]);
+    /* The break's legal first contacts, from the rack as racked:
+       row 1 = [1] (the head ball), row 2 = [9, 2] (the two balls
+       directly behind it). First contact with any deeper ball on
+       the break is an illegal break in Speed Pool. */
+    if (mode === "g2") spBreakFrontIds = [1, 9, 2];
   } else {
     // 10-ball rack for the Progressive — 1 on the spot, 10 in the middle of the third row
     tri([[1],[9,4],[5,10,8],[2,7,6,3]]);
@@ -1220,7 +1374,8 @@ function rackBalls(){
 function resetGame(){
   elapsed = 0; remaining = 300; penalties = 0; fouls = 0; pocketedTotal = 0; racksCleared = 0; hits = 0;
   shotClock = null; lastTickSec = -1; ballInHand = false; shot = null; aiming = false;
-  spGroup = null; callChain = []; callPocket = -1; callPhase = "none";
+  spGroup = "solid"; groupFlashUntil = performance.now() + 2400; callChain = []; callPocket = -1; callPhase = "none";
+  stdPlayer = 1; stdAssign = { 1: null, 2: null };
   state = "ready"; finishedRun = false; particles = [];
   if (typeof bgmSetAction === "function") bgmSetAction(false); // back to low background music
   hostStartPlayed = false;
@@ -1229,7 +1384,8 @@ function resetGame(){
   resetCallBanner();
   document.getElementById("resultBox").classList.remove("show");
   setMsg("Ball in hand for the break: move the floating cue ball anywhere behind the head string, tap to set it down — then pull back and break." +
-    (mode === "g2" ? " After the break, the 5-second shot clock runs every shot." : ""), "");
+    (mode === "g2" ? " After the break, the 5-second shot clock runs every shot." :
+     mode === "g4" ? " Standard Pool: Player 1 breaks. BCA break rules apply — and after the break, every shot is called. Just for fun: no clock, no score posting." : ""), "");
   updateHUD();
 }
 function activeObjects(){ return balls.filter(function(b){ return b.active; }); }
@@ -1483,6 +1639,18 @@ function ballGroup(id){ return id === 8 ? "eight" : (id < 8 ? "solid" : "stripe"
 function groupRemaining(g){
   return balls.filter(function(b){ return b.active && ballGroup(b.id) === g; }).length;
 }
+function otherGroup(g){ return g === "solid" ? "stripe" : "solid"; }
+function groupLabel(g){ return g === "solid" ? "SOLIDS (1-7)" : "STRIPES (9-15)"; }
+/* Speed Pool turn passing: the side at the table is ALWAYS spGroup.
+   After a miss or a foul the turn passes to the other side; the new
+   side's balls flash so the shooter can see at a glance whose turn
+   it is and which balls are theirs. Pocketing one of your own balls
+   keeps the table (flash refreshes for the continuing side too). */
+function spFlashTurn(){ groupFlashUntil = performance.now() + 2400; }
+function spPassTurn(){
+  spGroup = otherGroup(spGroup);
+  spFlashTurn();
+}
 /* ================= TAP-TO-CALL SYSTEM =================
    Replaces auto-call-from-aim ENTIRELY. Where a call applies
    (10-Ball: every non-break shot; Speed Pool: the 8 only), the
@@ -1505,7 +1673,18 @@ function shotNeedsCall(){
   if (state !== "playing" || ballInHand || shot || paused) return false;
   if (mode === "g3") return nextBallId() !== null;
   if (mode === "g2") return speedPoolOnEight();
+  if (mode === "g4") return nextBallId() !== null; // Standard Pool: EVERY shot is called
   return false;
+}
+/* Standard Pool legal call targets for the player at the table:
+   open table — any ball except the 8; assigned — that player's own
+   group; group cleared — the 8 only. */
+function stdLegalTargets(){
+  if (mode !== "g4") return [];
+  var g = stdAssign[stdPlayer];
+  if (!g) return balls.filter(function(b){ return b.active && b.id !== 8; });
+  if (groupRemaining(g) === 0) return balls.filter(function(b){ return b.active && b.id === 8; });
+  return balls.filter(function(b){ return b.active && ballGroup(b.id) === g; });
 }
 function beginCallIfNeeded(){
   if (callPhase === "done" || callPhase === "needFirst" || callPhase === "needNext"){ updateCallBanner(); return; }
@@ -1519,14 +1698,16 @@ function clearCall(){
   callPhase = "none";
   if (shotNeedsCall()) callPhase = "needFirst";
   updateCallBanner();
-  if (needsCallInput()) setMsg("Call cleared — tap the flashing " + callTargetId() + " ball to start your call again.", "");
+  if (needsCallInput()) setMsg(mode === "g4"
+    ? "Call cleared — tap the ball you want to call (your legal balls are flashing), then tap its pocket."
+    : "Call cleared — tap the flashing " + callTargetId() + " ball to start your call again.", "");
   else setMsg("Call cleared — no call is needed on this shot. Shoot when ready.", "");
 }
 function callChainText(){
   return callChain.length ? callChain.map(function(id){ return "the " + id; }).join(" \u2192 ") : "";
 }
 function availableCallBalls(){
-  if (callPhase !== "needNext" || mode !== "g3") return [];
+  if (callPhase !== "needNext" || (mode !== "g3" && mode !== "g4")) return [];
   return balls.filter(function(b){ return b.active && callChain.indexOf(b.id) < 0; });
 }
 function ballAtPoint(p, onlyId){
@@ -1549,6 +1730,27 @@ function pocketAtPoint(p){
 }
 function handleCallTap(p){
   if (!needsCallInput()) return false;
+  /* Standard Pool: there is no single fixed target — the player at
+     the table calls ANY of their legal balls. Tap one to start. */
+  if (mode === "g4" && callPhase === "needFirst"){
+    var hitS = ballAtPoint(p, null);
+    if (hitS){
+      var legal = stdLegalTargets().some(function(b){ return b.id === hitS.id; });
+      if (legal){
+        callChain = [hitS.id]; callPhase = "needNext";
+        tone(720, 0.08, "sine", 0.12);
+        updateCallBanner();
+        setMsg("Calling the " + hitS.id + " — now tap the pocket it is going in (or tap another ball for a combo/carom first). Tap the " + hitS.id + " again later to change your mind — nothing is locked in until you shoot.", "good");
+        return true;
+      }
+      setMsg(stdAssign[stdPlayer]
+        ? "Player " + stdPlayer + " can only call their own group — " + groupLabel(stdAssign[stdPlayer]) + (groupRemaining(stdAssign[stdPlayer]) === 0 ? " are clear, so the 8 is the call" : "") + ". Your legal balls are flashing."
+        : "On an open table you can call any ball EXCEPT the 8. Your legal balls are flashing.", "bad");
+      return true;
+    }
+    setMsg("Tap one of your flashing legal balls to call it, Player " + stdPlayer + ".", "bad");
+    return true;
+  }
   var target = callTargetId();
   if (target == null) return true;
   if (callPhase === "needFirst"){
@@ -1579,7 +1781,7 @@ function handleCallTap(p){
     updateHUD();
     return true;
   }
-  if (mode === "g3"){
+  if (mode === "g3" || mode === "g4"){
     var hitB = ballAtPoint(p, null);
     if (hitB && callChain.indexOf(hitB.id) < 0){
       callChain.push(hitB.id);
@@ -1596,6 +1798,37 @@ function handleCallTap(p){
   }
   setMsg("Tap a flashing ball for a combo/carom, or tap a flashing pocket to finish the call.", "bad");
   return true;
+}
+/* CALLED-POCKET UNDO: while a completed call is still just an aim
+   (callPhase "done", shot not yet struck), the player can change
+   their mind. Tapping the CALLED POCKET again un-calls just the
+   pocket — the chain stays, a different pocket can be tapped.
+   Tapping the CALLED BALL (any ball in the chain) again clears the
+   whole call back to the start. Either way the on-screen call
+   visibly clears (banner drops its "live" state, the steady rings
+   come off) and the player calls again. Once the shot is struck,
+   the call stands — this only runs while no shot is in flight. */
+function handleCallUndoTap(p){
+  if (callPhase !== "done" || shot || ballInHand || paused || state === "done") return false;
+  var pkHit = pocketAtPoint(p);
+  if (pkHit >= 0 && pkHit === callPocket){
+    callPocket = -1; callPhase = "needNext";
+    tone(520, 0.08, "sine", 0.1);
+    if (mode === "g2") shotClock = null; // the 5-second clock restarts when the 8 is re-called
+    updateCallBanner();
+    setMsg("Pocket un-called — the call is open again. Tap a different pocket to finish the call, or tap the called ball to start the call over. Nothing is locked in until you shoot.", "");
+    return true;
+  }
+  var hitB = ballAtPoint(p, null);
+  if (hitB && callChain.indexOf(hitB.id) >= 0){
+    callChain = []; callPocket = -1; callPhase = "needFirst";
+    tone(520, 0.08, "sine", 0.1);
+    if (mode === "g2") shotClock = null;
+    updateCallBanner();
+    setMsg("Call cleared — start the call over: tap the ball you want to call, then tap its pocket. Nothing is locked in until you shoot.", "");
+    return true;
+  }
+  return false;
 }
 function updateCallBanner(){
   var cb = document.getElementById("callBanner");
@@ -1619,10 +1852,38 @@ function updateCallBanner(){
       cb.textContent = "\u{1F3AF} Calling: " + callChainText() + " \u2014 tap another flashing ball to extend the combo/carom (options shrink each tap), or tap a FLASHING POCKET to finish the call.";
     } else if (callPhase === "done"){
       cb.classList.add("live");
-      cb.textContent = "\u{1F3AF} Called: " + callChainText() + " \u2192 " + POCKET_NAMES[callPocket] + " — shoot! It only counts if it drops there.";
+      cb.textContent = "\u{1F3AF} Called: " + callChainText() + " \u2192 " + POCKET_NAMES[callPocket] + " — shoot! It only counts if it drops there. Changed your mind? Tap the called pocket or the called ball again to un-call it — nothing is locked in until you shoot.";
     } else {
       cb.classList.remove("live");
       cb.textContent = "\u{1F3AF} In order — next ball: the " + n + ". Run them 1 \u2192 2 \u2192 3 \u2192 4 \u2192 5 \u2192 6 \u2192 7 \u2192 8 \u2192 9 \u2192 10.";
+    }
+    return;
+  }
+  if (mode === "g4"){
+    /* Standard Pool banner: whose turn, open table or groups, and
+       the state of the current call. Every shot is called here. */
+    cb.classList.toggle("live", callPhase === "done");
+    var myG = stdAssign[stdPlayer], oppP = 3 - stdPlayer;
+    var who = "PLAYER " + stdPlayer + (myG ? " · " + groupLabel(myG) : " · OPEN TABLE");
+    if (state === "ready"){
+      cb.classList.remove("live");
+      cb.textContent = "\u{1F3B1} STANDARD POOL — PLAYER 1 BREAKS. BCA break rules: first contact with the rack, plus a ball pocketed OR at least 4 object balls to a rail — anything less is an illegal-break foul (turn passes, ball in hand). No call on the break.";
+    } else if (ballInHand){
+      cb.classList.remove("live");
+      cb.textContent = "\u{1F3B1} " + who + " — ball in hand. Place the cue ball, then CALL EVERY SHOT: tap the ball you're calling, then tap its pocket.";
+    } else if (callPhase === "needFirst"){
+      cb.classList.remove("live");
+      cb.textContent = (myG && groupRemaining(myG) === 0)
+        ? "\u{1F3B1} " + who + " — YOUR GROUP IS CLEAR: the 8 is your only call. The 8 is FLASHING — tap it, then tap its pocket."
+        : "\u{1F3B1} " + who + " — CALL YOUR SHOT: your legal balls are FLASHING. Tap the ball you're calling, then tap its pocket. (Player " + oppP + (stdAssign[oppP] ? " is " + groupLabel(stdAssign[oppP]) : " waits") + ".)";
+    } else if (callPhase === "needNext"){
+      cb.classList.remove("live");
+      cb.textContent = "\u{1F3B1} Calling: " + callChainText() + " \u2014 tap another flashing ball to extend a combo/carom, or tap a FLASHING POCKET to finish the call.";
+    } else if (callPhase === "done"){
+      cb.textContent = "\u{1F3B1} Called: " + callChainText() + " \u2192 " + POCKET_NAMES[callPocket] + " — shoot! It only counts there. Changed your mind? Tap the called pocket or the called ball again to un-call it — nothing is locked in until you shoot.";
+    } else {
+      cb.classList.remove("live");
+      cb.textContent = "\u{1F3B1} " + who + " to shoot — every shot is called in Standard Pool. Just for fun: no clock, no score posting.";
     }
     return;
   }
@@ -1630,19 +1891,17 @@ function updateCallBanner(){
   cb.classList.toggle("live", callPhase === "done");
   if (state === "ready"){
     cb.classList.remove("live");
-    cb.textContent = "\u{1F3B1} BREAK — NO CALL on the break. Anything that drops on the break counts: any ball, any pocket.";
+    cb.textContent = "\u{1F3B1} BREAK — SOLIDS break first. NO CALL on the break. Anything that drops on the break counts: any ball, any pocket. First contact must be a FRONT-TWO-ROWS ball (the head ball or one of the two behind it) — deeper first contact is an illegal break, a foul. A dry break is a miss — the turn passes to STRIPES.";
   } else if (speedPoolOnEight() || (callChain.indexOf(8) >= 0 && callPhase !== "none")){
-    if (callPhase === "needFirst") cb.textContent = "\u{1F3B1} CALL THE 8 — the 8 is FLASHING. Tap the 8 ball on the table to start your call.";
+    if (callPhase === "needFirst") cb.textContent = "\u{1F3B1} " + groupLabel(spGroup) + " TO SHOOT — CALL THE 8: the 8 is FLASHING. Tap the 8 ball on the table to start your call.";
     else if (callPhase === "needNext") cb.textContent = "\u{1F3B1} CALL THE 8 — tap the FLASHING POCKET the 8 is going in, then shoot.";
-    else if (callPhase === "done") cb.textContent = "\u{1F3B1} Called: the 8 \u2192 " + POCKET_NAMES[callPocket] + " — shoot! It only counts there.";
-    else cb.textContent = "\u{1F3B1} Your group is CLEAR — the 8 is live! Place the cue ball, then tap the flashing 8 and tap its pocket to call it.";
-  } else if (!spGroup){
-    cb.textContent = "\u{1F3B1} OPEN TABLE — no calls on the break, and no calls on any ball except the 8. The first ball legally pocketed after the break sets your group.";
+    else if (callPhase === "done") cb.textContent = "\u{1F3B1} Called: the 8 \u2192 " + POCKET_NAMES[callPocket] + " — shoot! It only counts there. Changed your mind? Tap the called pocket or the 8 again to un-call it — nothing is locked in until you shoot.";
+    else cb.textContent = "\u{1F3B1} " + groupLabel(spGroup) + " are CLEAR — the 8 is live for this side! Place the cue ball, then tap the flashing 8 and tap its pocket to call it.";
   } else {
     var left = groupRemaining(spGroup);
     cb.textContent = left > 0
-      ? "\u{1F3B1} You are " + (spGroup === "solid" ? "SOLIDS (1-7)" : "STRIPES (9-15)") + " — " + left + " left, then the 8. No calls until the 8 — balls count in any pocket."
-      : "\u{1F3B1} Your group is CLEAR — the 8 is live! Tap the flashing 8, then tap its pocket to call it.";
+      ? "\u{1F3B1} " + groupLabel(spGroup) + " TO SHOOT — " + left + " of this side's balls left, then the 8. Hit this side's balls FIRST — the other side's ball first is a foul. Pocket one of this side's balls to shoot again; miss or foul and the turn passes to " + groupLabel(otherGroup(spGroup)) + ". No calls until the 8 — balls count in any pocket."
+      : "\u{1F3B1} " + groupLabel(spGroup) + " are CLEAR — the 8 is live for this side! Tap the flashing 8, then tap its pocket to call it.";
   }
 }
 function updateTargetBanner(){ updateCallBanner(); }
@@ -1749,6 +2008,23 @@ function respotBall(id){
   }
 }
 
+/* NO EARLY 10s (10-Ball only): the 10 counts ONLY as the final
+   ball, in strict order. If it drops at any other time — on the
+   break, mid-run, called or not — it does NOT end or win the run:
+   it spots back up and the run continues. Returns true when it
+   respotted the 10 out of this shot's pocketed list. The one
+   exception is when the 10 was the ONLY ball on the table at the
+   start of the shot — then it is the final ball and it counts. */
+function respotEarlyTen(s){
+  if (!s || s.pocketed.indexOf(10) < 0) return false;
+  var atStart = activeObjects().length + s.pocketed.length;
+  if (atStart <= 1) return false;
+  respotBall(10);
+  s.pocketed = s.pocketed.filter(function(id){ return id !== 10; });
+  pocketedTotal--;
+  return true;
+}
+
 /* ---------------- shot resolution ---------------- */
 /* Break rule (all games, Chris's house rule): there is NO 4-ball rail
    requirement on the break — a break that makes contact and doesn't
@@ -1777,9 +2053,34 @@ function resolveShot(){
      break where few balls reach a rail plays on — only an actual
      foul on the break (scratch or no contact at all) re-racks. */
   if (s.isBreak){
-    var breakFoul = s.scratch || s.firstContact === null;
+    /* SPEED POOL ONLY — the front-two-rows break rule: the cue
+       ball's FIRST contact on the break must be a ball in the first
+       two rows of the rack as racked. First contact with a deeper
+       ball is an ILLEGAL BREAK — a foul, but NOT a re-rack: it is
+       flagged here and handled by Speed Pool's normal foul handling
+       below (turn passes, ball in hand to the incoming side). This
+       is a first-contact-position rule only — no rail requirement
+       is re-added. Scratch / no-contact breaks still re-rack. */
+    if (mode === "g2" && !s.scratch && s.firstContact !== null && spBreakFrontIds.indexOf(s.firstContact) < 0){
+      s.illegalBreak = true;
+    }
+    /* 9-BALL FRENZY + 10-BALL — the 1 must be struck FIRST on the
+       break: the cue ball's first contact on the break has to be
+       the 1 ball (the lowest ball on the table). First contact with
+       any other ball is a BREAK FOUL, handled exactly like these
+       games' other break fouls — a re-rack. This is a first-contact
+       requirement ONLY: the dropped break rail/pocket requirement
+       stays dropped. */
+    var oneFirstBreakFoul = (mode === "g1" || mode === "g3") && !s.scratch &&
+      s.firstContact !== null && s.firstContact !== 1;
+    /* Standard Pool (g4) never re-racks here: its BCA illegal-break
+       foul is judged inside resolveStandardPool, where the penalty
+       is possession passing with ball in hand. */
+    var breakFoul = mode !== "g4" && (s.scratch || s.firstContact === null || oneFirstBreakFoul);
     if (breakFoul){
-      rerackBreak("Foul on the break — RE-RACK! A foul break is never legal: fresh rack, place the break ball behind the head string and go again.");
+      rerackBreak(oneFirstBreakFoul
+        ? "BREAK FOUL — the cue ball struck the " + s.firstContact + " first. On the break, the 1 ball must be struck first. RE-RACK: fresh rack, place the break ball behind the head string and go again."
+        : "Foul on the break — RE-RACK! A foul break is never legal: fresh rack, place the break ball behind the head string and go again.");
       return;
     }
   }
@@ -1823,9 +2124,15 @@ function resolveShot(){
       beginCallIfNeeded();
       if (needsCallInput()){
         shotClock = null; // the 5-second clock waits until the 8 is called
-        setMsg("Your group is clear — CALL THE 8: tap the flashing 8, then tap the pocket it is going in, then shoot.", "good");
+        setMsg(groupLabel(spGroup) + " are clear — CALL THE 8: tap the flashing 8, then tap the pocket it is going in, then shoot.", "good");
       } else shotClock = 5;
     }
+    updateGroupBanner();
+  }
+  else if (mode === "g4"){
+    resolveStandardPool(s, whiff, noRail);
+    if (state !== "playing"){ updateHUD(); return; }
+    if (!ballInHand) beginCallIfNeeded(); // every Standard Pool shot is called
     updateGroupBanner();
   }
   else if (mode === "g3"){
@@ -1835,9 +2142,19 @@ function resolveShot(){
        in any pocket, whatever its number — the run simply continues
        from the lowest ball left. Only a DRY break is a miss. */
     if (s.isBreak){
+      /* No early 10s, break included: a 10 that drops on the break
+         spots back up and the run continues — it never ends or wins
+         the run from the break. */
+      var brkTen = respotEarlyTen(s);
+      if (s.pocketed.length === 0 && brkTen){
+        setMsg("The 10 dropped on the break — too early! The 10 only counts as the FINAL ball, in order, so it's spotted back up and the run continues. Next: tap-to-call the " + nextBallId() + " — tap the flashing ball first.", "good");
+        beginCallIfNeeded();
+        updateHUD();
+        return;
+      }
       if (s.pocketed.length === 0){ runOver(s.scratch); return; }
       if (activeObjects().length === 0){ finishGame(); return; }
-      setMsg("Good break! " + s.pocketed.length + (s.pocketed.length === 1 ? " ball" : " balls") + " down on the break — anything in on the break counts, no call needed. Next: tap-to-call the " + nextBallId() + " — tap the flashing ball first.", "good");
+      setMsg("Good break! " + s.pocketed.length + (s.pocketed.length === 1 ? " ball" : " balls") + " down on the break — anything in on the break counts, no call needed." + (brkTen ? " The 10 dropped too — too early, so it's spotted back up; it only counts last." : "") + " Next: tap-to-call the " + nextBallId() + " — tap the flashing ball first.", "good");
       beginCallIfNeeded();
       updateHUD();
       return;
@@ -1852,7 +2169,25 @@ function resolveShot(){
       runOver(false, "order-first");
       return;
     }
+    /* No early 10s, mid-run: if the 10 dropped while other balls
+       were still up, it spots back and play continues — it never
+       ends or wins the run early, called or not. tenMadeCall covers
+       the case where the 10 WAS the called ball and dropped in the
+       called pocket: the shot was made, the ball just doesn't
+       count yet, so the run goes on. */
+    var earlyTen = respotEarlyTen(s);
+    var tenMadeCall = earlyTen && !!s.callRequired &&
+      (((s.calledChain || []).indexOf(10) >= 0) || s.calledBall === 10) &&
+      s.pocketOf[10] === s.calledPocket;
     if (s.pocketed.length === 0){
+      if (tenMadeCall && !s.scratch){
+        var nbE = nextBallId();
+        setMsg("The 10 dropped early — it only counts as the FINAL ball, in order, so it's spotted back up and the run continues. Next ball: the " + nbE + " — tap the flashing " + nbE + " to call the next shot.", "good");
+        beginCallIfNeeded();
+        updateTargetBanner();
+        updateHUD();
+        return;
+      }
       // Chris's hard rule: one miss and the run is over
       runOver(s.scratch);
       return;
@@ -1873,7 +2208,7 @@ function resolveShot(){
       }
     });
     if (s.callRequired && chain.length){
-      if (!chainInCalledPocket){
+      if (!chainInCalledPocket && !tenMadeCall){
         s.pocketed.forEach(function(id){ respotBall(id); });
         runOver(false, chainInWrongPocket ? "call" : "order");
         return;
@@ -1904,29 +2239,39 @@ function resolveShot(){
       giveBallInHand("anywhere");
     } else {
       var nb = nextBallId();
-      setMsg(nb === null ? "Run complete!" : "Called pot — good! Next ball: the " + nb + " — " + activeObjects().length + (activeObjects().length === 1 ? " ball" : " balls") + " to go. Tap the flashing " + nb + " to call the next shot.", "good");
+      setMsg(nb === null ? "Run complete!" : (earlyTen ? "The 10 dropped early — spotted back up; it only counts as the final ball. " : "") + "Called pot — good! Next ball: the " + nb + " — " + activeObjects().length + (activeObjects().length === 1 ? " ball" : " balls") + " to go. Tap the flashing " + nb + " to call the next shot.", "good");
       beginCallIfNeeded();
     }
     updateTargetBanner();
   }
   updateHUD();
 }
-/* Speed Pool groups (BCA 8-ball under Chris's house rules): the table
-   is OPEN until a ball is legally pocketed after the break; that ball's
-   group becomes the shooter's, and turns pass by group from then on.
-   The 8 is LAST and never a legal first contact until the group is
-   cleared. NO ball is called except the 8 — and the 8 is called only
-   by the tap system (tap the flashing 8, tap its pocket). Every other
-   ball counts in ANY pocket. On the break there is no call at all:
-   anything in is good, and the 8 on the break spots back up. */
+/* Speed Pool turns (BCA 8-ball under Chris's house rules): the two
+   sides are set from the start — SOLIDS break and shoot first, then
+   the turn passes side to side. The side at the table (spGroup) must
+   strike ITS OWN group first: hitting the other side's ball first is
+   a foul, on every turn, from the first turn on. Pocket one of your
+   own side's balls and you shoot again; MISS (no ball of your side
+   down) or FOUL and the turn passes to the other side — whose balls
+   flash as the turn changes. The 8 is LAST for each side and never a
+   legal first contact until that side's group is cleared. NO ball is
+   called except the 8 — and the 8 is called only by the tap system
+   (tap the flashing 8, tap its pocket). Every other ball counts in
+   ANY pocket. On the break there is no call at all: anything in is
+   good, and the 8 on the break spots back up — but the break's
+   FIRST contact must be a front-two-rows ball (head ball, or one
+   of the two directly behind it); deeper first contact is an
+   illegal break, a foul handled like any Speed Pool foul (turn
+   passes, ball in hand). No rail requirement is involved. */
 function resolveSpeedPool(s, whiff, noRail){
   var fc = s.firstContact;
   var foulReason = null;
   if (s.scratch) foulReason = "Scratch — the cue ball went down!";
   else if (whiff) foulReason = "Whiff — the cue ball hit nothing at all!";
+  else if (s.illegalBreak) foulReason = "ILLEGAL BREAK — the cue ball's first contact was the " + fc + ", deep in the rack. On the break, first contact must be a ball in the first two rows (the head ball, or one of the two balls directly behind it)!";
   else if (fc === 8 && !s.groupClearedAtStart) foulReason = "You struck the 8 FIRST — the 8 is always last, never first!";
   else if (s.groupAtStart && fc !== null && fc !== 8 && ballGroup(fc) !== s.groupAtStart)
-    foulReason = "Wrong group first — you are " + (s.groupAtStart === "solid" ? "SOLIDS" : "STRIPES") + "!";
+    foulReason = "Wrong side first — it's " + groupLabel(s.groupAtStart) + " to shoot, and the cue ball struck the other side's ball first!";
   else if (noRail) foulReason = "Nothing pocketed and no ball reached a rail after contact!";
 
   var eightDown = s.pocketed.indexOf(8) >= 0;
@@ -1962,29 +2307,159 @@ function resolveSpeedPool(s, whiff, noRail){
      in ANY pocket (this also makes the break fully good). */
   var counted = s.pocketed.length, respotted = 0;
 
-  // Groups: the first legally pocketed ball AFTER the break sets them
-  if (!spGroup && !s.isBreak && !foulReason && counted > 0){
-    for (var gi = 0; gi < s.pocketed.length; gi++){
-      var pid = s.pocketed[gi];
-      if (pid !== 8){
-        spGroup = ballGroup(pid);
-        groupFlashUntil = performance.now() + 2400; // possession set — the player's balls flash
-        break;
-      }
-    }
-  }
+  /* Turn passing: the side at the table keeps shooting ONLY by
+     pocketing one of its OWN balls on a legal shot. A foul, or a
+     shot with none of its own balls down (a miss — including only
+     sinking the other side's ball), passes the turn to the other
+     side. On the break, anything in is good and SOLIDS shoot again;
+     a dry break is a miss and passes the turn like any other miss. */
+  var turnSide = s.groupAtStart || "solid";
+  var ownDown = 0;
+  s.pocketed.forEach(function(pid){ if (pid !== 8 && ballGroup(pid) === turnSide) ownDown++; });
+  var keepsTurn = !foulReason && (s.isBreak ? counted > 0 : ownDown > 0);
 
   if (foulReason){
     fouls++; sndFoul();
-    setMsg("FOUL — " + foulReason + " Ball in hand: the cue ball floats, tap any spot to set it down. Every clock is stopped while you place it.", "bad");
+    spPassTurn(); // foul: the other side comes to the table, ball in hand
+    setMsg("FOUL — " + foulReason + " Turn passes to " + groupLabel(spGroup) + " — ball in hand: the cue ball floats, tap any spot to set it down. Every clock is stopped while you place it.", "bad");
     giveBallInHand("anywhere");
-  } else if (counted > 0){
-    setMsg(spGroup
-      ? "Down! You're on " + (spGroup === "solid" ? "SOLIDS" : "STRIPES") + " — " + groupRemaining(spGroup) + " left" + (groupRemaining(spGroup) === 0 ? ", and the 8 is live — call it!" : "") + " 5 seconds — shoot!"
-      : "Down! 5 seconds — shoot!", "good");
+  } else if (keepsTurn){
+    spFlashTurn(); // same side shoots again — flash its balls for the new turn
+    setMsg("Down! " + groupLabel(spGroup) + " shoot again — " + groupRemaining(spGroup) + " left" + (groupRemaining(spGroup) === 0 ? ", and the 8 is live for this side — call it!" : "") + " 5 seconds — shoot!", "good");
   } else {
-    setMsg("No pot — 5 seconds, shoot! You're " + (spGroup ? (spGroup === "solid" ? "on SOLIDS" : "on STRIPES") : "on an OPEN table") + ".", "");
+    spPassTurn(); // miss: the other side comes to the table
+    setMsg("No pot for " + groupLabel(turnSide) + " — turn passes to " + groupLabel(spGroup) + ": " + groupRemaining(spGroup) + " of this side's balls left" + (groupRemaining(spGroup) === 0 ? ", and the 8 is live for this side — call it!" : "") + ". 5 seconds — shoot!", "");
   }
+}
+/* ================= STANDARD POOL (g4) — BCA 8-BALL, JUST FOR FUN =================
+   Pass-and-play on one device: Player 1 and Player 2 share the
+   table. NO clock and no timer of any kind, NO score posting, NO
+   leaderboard, NO Break Pot — it is not part of the competition.
+   Turns pass on a miss or a foul; fouls give ball in hand to the
+   incoming player. The table is OPEN after the break until a ball
+   is legally pocketed (called ball, called pocket) — that pocket
+   assigns the suits. EVERY shot is called by tap (ball, then
+   pocket; the undo applies). A shot only counts when the called
+   ball drops in the called pocket; a ball pocketed uncalled or in
+   the wrong pocket stays down but the turn passes — no foul.
+   BCA BREAK: a legal break needs first contact with the rack AND
+   (a ball pocketed OR at least 4 object balls driven to a rail);
+   an illegal break is a foul — turn passes, ball in hand. The 8 on
+   the break spots back up. The 8 is called, and only once the
+   shooter's group is cleared; an early 8, or a scratch while
+   shooting the 8, loses the game. */
+function resolveStandardPool(s, whiff, noRail){
+  var cur = stdPlayer, opp = 3 - cur;
+  var myGroup = stdAssign[cur];
+  var clearedAtStart = !!myGroup && groupRemaining(myGroup) === 0;
+  var fc = s.firstContact;
+
+  var eightDown = s.pocketed.indexOf(8) >= 0;
+  if (eightDown && s.isBreak){
+    /* 8 on the break spots back up — not a win, not a loss. */
+    respotBall(8);
+    pocketedTotal--;
+    s.pocketed = s.pocketed.filter(function(id){ return id !== 8; });
+    eightDown = false;
+  }
+
+  if (s.isBreak){
+    var railCount = Object.keys(s.railsAny).filter(function(id){ return id !== "0"; }).length;
+    var madeBall = s.pocketed.length > 0;
+    var legalBreak = !s.scratch && fc !== null && (madeBall || railCount >= 4);
+    if (!legalBreak){
+      fouls++; sndFoul();
+      stdPlayer = opp;
+      setMsg("ILLEGAL BREAK — FOUL: " + (s.scratch ? "a scratch on the break" : fc === null ? "the cue ball never made first contact with the rack" : "a legal BCA break needs a pocketed ball or at least 4 object balls driven to a rail — only " + railCount + " reached a rail and nothing dropped") + ". Turn passes to Player " + opp + ", ball in hand.", "bad");
+      giveBallInHand("anywhere");
+      return;
+    }
+    if (madeBall){
+      setMsg("Legal break — ball down, Player " + cur + " shoots again. The table is OPEN until a called ball drops in its called pocket. Call every shot: tap the ball, then its pocket. (Angle trainer: GOLD line = the object ball's path, BLUE line = the cue ball's tangent line after contact.)", "good");
+    } else {
+      stdPlayer = opp;
+      setMsg("Legal break — " + railCount + " balls to a rail, but nothing dropped. Turn passes to Player " + opp + ". The table is OPEN — call every shot: tap the ball, then its pocket.", "");
+    }
+    return;
+  }
+
+  /* The 8-ball outcomes come first — they end the game. */
+  if (eightDown){
+    if (!clearedAtStart){
+      stdGameOver(opp, "Player " + cur + " pocketed the 8 before clearing their group — the 8 is always LAST. Player " + opp + " wins.");
+      return;
+    }
+    if (s.scratch){
+      stdGameOver(opp, "Player " + cur + " scratched on the 8-ball shot — that's a loss. Player " + opp + " wins.");
+      return;
+    }
+    if (s.callRequired && s.calledBall === 8 && s.pocketOf[8] === s.calledPocket){
+      stdGameOver(cur, "Player " + cur + " called the 8 and sank it in the called pocket — a clean BCA win!");
+      return;
+    }
+    stdGameOver(opp, "Player " + cur + " sank the 8 in the wrong pocket — the call was the " + (s.calledPocket >= 0 ? POCKET_NAMES[s.calledPocket] : "—") + ". That's a loss — Player " + opp + " wins.");
+    return;
+  }
+  if (s.scratch && clearedAtStart && s.callRequired && s.calledBall === 8){
+    stdGameOver(opp, "Player " + cur + " scratched while shooting the 8 — that's a loss. Player " + opp + " wins.");
+    return;
+  }
+
+  /* Standard BCA fouls. */
+  var foulReason = null;
+  if (s.scratch) foulReason = "Scratch — the cue ball went down!";
+  else if (whiff) foulReason = "Whiff — the cue ball hit nothing at all!";
+  else if (fc === 8 && !clearedAtStart) foulReason = "Struck the 8 first — the 8 is only live once your group is cleared" + (myGroup ? "" : " (and never on an open table)") + "!";
+  else if (myGroup && fc !== null && fc !== 8 && ballGroup(fc) !== myGroup)
+    foulReason = "Wrong group first — Player " + cur + " is " + groupLabel(myGroup) + "!";
+  else if (noRail) foulReason = "No ball pocketed and no ball reached a rail after contact!";
+
+  if (foulReason){
+    fouls++; sndFoul();
+    stdPlayer = opp;
+    setMsg("FOUL — " + foulReason + " Turn passes to Player " + opp + ", ball in hand: the cue ball floats, tap any spot to set it down.", "bad");
+    giveBallInHand("anywhere");
+    return;
+  }
+
+  /* Called-shot evaluation: the shot counts only if a ball from
+     the tap-call chain dropped in the called pocket. */
+  var chain = (s.calledChain && s.calledChain.length) ? s.calledChain : (s.calledBall != null ? [s.calledBall] : []);
+  var madeBallId = null;
+  chain.forEach(function(cid){
+    if (madeBallId === null && s.pocketed.indexOf(cid) >= 0 && s.pocketOf[cid] === s.calledPocket) madeBallId = cid;
+  });
+  if (madeBallId !== null){
+    if (!myGroup){
+      /* First legally pocketed ball after the break assigns suits. */
+      stdAssign[cur] = ballGroup(madeBallId);
+      stdAssign[opp] = otherGroup(stdAssign[cur]);
+      setMsg("Called it and made it — the table is set! Player " + cur + " is " + groupLabel(stdAssign[cur]) + ", Player " + opp + " is " + groupLabel(stdAssign[opp]) + ". Player " + cur + " shoots again — call the next one.", "good");
+    } else {
+      setMsg("Called pot — good! Player " + cur + " (" + groupLabel(myGroup) + ") shoots again — " + groupRemaining(myGroup) + " of the group left" + (groupRemaining(myGroup) === 0 ? ", and the 8 is live — call it!" : "") + ".", "good");
+    }
+    return; // pocketing the called ball in the called pocket keeps the turn
+  }
+
+  /* Not the called ball in the called pocket: anything that dropped
+     STAYS DOWN, but the turn passes. No foul for an uncalled ball. */
+  stdPlayer = opp;
+  if (s.pocketed.length > 0)
+    setMsg("A ball dropped, but it wasn't the called ball in the called pocket — it stays down, and the turn passes to Player " + opp + ". No foul. Player " + opp + ": call your shot.", "");
+  else
+    setMsg("No pot — turn passes to Player " + opp + ". Player " + opp + ": call your shot — tap your ball, then its pocket.", "");
+}
+function stdGameOver(winner, why){
+  state = "done"; finishedRun = false; shotClock = null; ballInHand = false;
+  if (typeof bgmSetAction === "function") bgmSetAction(false);
+  lastResult = null; // just for fun — nothing posts, no board, no pot
+  sndWin(); confetti();
+  document.getElementById("resultTitle").textContent = "\u{1F3C6} Player " + winner + " Wins — Standard Pool";
+  document.getElementById("resultText").textContent = why + " Standard Pool is just for fun — no scores post, no leaderboard, no standings. Rack 'em and play again.";
+  document.getElementById("resultBox").classList.add("show");
+  setMsg(why, "good");
+  hostEndLine();
+  updateHUD();
 }
 function speedPoolLoss(why){
   state = "done"; finishedRun = false; shotClock = null; ballInHand = false;
@@ -2135,8 +2610,15 @@ function updateShotClock(dt){
   if (shotClock <= 0){
     shotClock = null; lastTickSec = -1;
     fouls++; sndFoul(); // the wrapped sndFoul fires the FOUL! cue — the 6th beat, in place of zero
+    /* Clock expiry is a foul, and a Speed Pool foul passes the turn:
+       the other side comes to the table with ball in hand, and its
+       balls flash so the new side is unmistakable. */
+    if (mode === "g2" && typeof spPassTurn === "function") spPassTurn();
     giveBallInHand("anywhere");
-    setMsg("\u23F1 FOUL! The count ran 5 \u00B7 4 \u00B7 3 \u00B7 2 \u00B7 1 \u00B7 FOUL — ball in hand: move the floating cue ball and tap a spot to set it down. Every clock is stopped while you place it.", "bad");
+    setMsg(mode === "g2"
+      ? "\u23F1 FOUL! The count ran 5 \u00B7 4 \u00B7 3 \u00B7 2 \u00B7 1 \u00B7 FOUL — turn passes to " + groupLabel(spGroup) + ", ball in hand: move the floating cue ball and tap a spot to set it down. Every clock is stopped while you place it."
+      : "\u23F1 FOUL! The count ran 5 \u00B7 4 \u00B7 3 \u00B7 2 \u00B7 1 \u00B7 FOUL — ball in hand: move the floating cue ball and tap a spot to set it down. Every clock is stopped while you place it.", "bad");
+    if (typeof updateCallBanner === "function") updateCallBanner();
     updateHUD();
   }
 }
@@ -2190,9 +2672,14 @@ function drawCallFlashes(){
     ctx.beginPath(); ctx.arc(pk.x, pk.y, pk.r + extra, 0, Math.PI * 2); ctx.stroke();
   }
   if (callPhase === "needFirst"){
-    var tid = callTargetId();
-    var tb = balls.filter(function(b){ return b.id === tid; })[0];
-    if (tb && tb.active) ringBall(tb, "rgba(255,217,122," + (0.55 + 0.45 * pulse) + ")", 3 + 3 * pulse, 7 + 5 * pulse);
+    if (mode === "g4"){
+      /* Standard Pool: EVERY legal ball for the player at the table flashes */
+      stdLegalTargets().forEach(function(b){ ringBall(b, "rgba(255,217,122," + (0.55 + 0.45 * pulse) + ")", 3 + 3 * pulse, 7 + 5 * pulse); });
+    } else {
+      var tid = callTargetId();
+      var tb = balls.filter(function(b){ return b.id === tid; })[0];
+      if (tb && tb.active) ringBall(tb, "rgba(255,217,122," + (0.55 + 0.45 * pulse) + ")", 3 + 3 * pulse, 7 + 5 * pulse);
+    }
   } else if (callPhase === "needNext"){
     POCKETS.forEach(function(pk){ ringPocket(pk, "rgba(255,217,122," + (0.5 + 0.5 * pulse) + ")", 3 + 2 * pulse, 3 + 4 * pulse); });
     availableCallBalls().forEach(function(b){ ringBall(b, "rgba(120,255,170," + (0.45 + 0.45 * pulse) + ")", 3 + 2 * pulse, 5 + 4 * pulse); });
@@ -2263,9 +2750,10 @@ function draw(){
   // balls
   balls.forEach(function(b){ if (b.active) drawBall(b); });
   if (cue && cue.active) drawBall(cue);
-  /* Possession flash (Speed Pool): on a change of possession and on
-     ball in hand, the current player's whole set — solids or stripes —
-     pulses gold so they can pick their balls out at a glance. */
+  /* Possession flash (Speed Pool): at the start of EVERY turn —
+     kept, passed on a miss, or passed on a foul — the side at the
+     table has its whole set, solids or stripes, pulsing gold so the
+     shooter can pick their balls out at a glance. */
   if (mode === "g2" && spGroup && performance.now() < groupFlashUntil){
     var gpulse = 0.5 + 0.5 * Math.sin(performance.now() / 120);
     balls.forEach(function(b){
@@ -2433,6 +2921,43 @@ function drawAim(){
     ctx.strokeStyle = "rgba(255,217,122,0.55)";
     ctx.beginPath(); ctx.moveTo(hit.x, hit.y);
     ctx.lineTo(hit.x + ox / ol * 52, hit.y + oy / ol * 52); ctx.stroke();
+    /* ANGLE TRAINER — STANDARD POOL ONLY (g4): the full teaching
+       guides. The GOLD line runs the object ball's predicted path
+       all the way to the cushion, and the BLUE line is the cue
+       ball's TANGENT LINE — the path the cue ball takes after
+       contact, perpendicular to the object ball's path at the
+       ghost-ball point. The three competition games keep the short
+       standard projection above, exactly as they are. */
+    if (mode === "g4"){
+      var onx = ox / ol, ony = oy / ol;
+      // object ball's full predicted path (to the rail or a pocket)
+      var tObj = 1400;
+      if (onx > 0.001) tObj = Math.min(tObj, (W - RAIL - BR - hit.x) / onx);
+      else if (onx < -0.001) tObj = Math.min(tObj, (RAIL + BR - hit.x) / onx);
+      if (ony > 0.001) tObj = Math.min(tObj, (H - RAIL - BR - hit.y) / ony);
+      else if (ony < -0.001) tObj = Math.min(tObj, (RAIL + BR - hit.y) / ony);
+      ctx.strokeStyle = "rgba(255,190,40,0.95)"; ctx.lineWidth = 3;
+      ctx.setLineDash([12, 6]);
+      ctx.beginPath(); ctx.moveTo(hit.x, hit.y);
+      ctx.lineTo(hit.x + onx * tObj, hit.y + ony * tObj); ctx.stroke();
+      // cue ball tangent/deflection line after contact
+      var dot = dx * onx + dy * ony;
+      var tx = dx - dot * onx, ty = dy - dot * ony;
+      var tl = Math.hypot(tx, ty);
+      if (tl > 0.05){
+        tx /= tl; ty /= tl;
+        var tTan = 320;
+        if (tx > 0.001) tTan = Math.min(tTan, (W - RAIL - BR - gx) / tx);
+        else if (tx < -0.001) tTan = Math.min(tTan, (RAIL + BR - gx) / tx);
+        if (ty > 0.001) tTan = Math.min(tTan, (H - RAIL - BR - gy) / ty);
+        else if (ty < -0.001) tTan = Math.min(tTan, (RAIL + BR - gy) / ty);
+        ctx.strokeStyle = "rgba(70,170,255,0.95)"; ctx.lineWidth = 3;
+        ctx.setLineDash([4, 6]);
+        ctx.beginPath(); ctx.moveTo(gx, gy);
+        ctx.lineTo(gx + tx * tTan, gy + ty * tTan); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
   }
   // No aim-derived call any more — calls are made ONLY by tapping
   // balls and pockets before the shot (see the tap-to-call system).
@@ -2492,6 +3017,11 @@ canvas.addEventListener("pointerdown", function(e){
      tap on the table is a call tap (ball or pocket), never an aim. */
   if (needsCallInput() && !paused && !shot){
     handleCallTap(p);
+    return;
+  }
+  /* With a call complete, a tap on the called pocket or the called
+     ball is an UNDO, not an aim — it un-calls before the shot. */
+  if (callPhase === "done" && !paused && !shot && handleCallUndoTap(p)){
     return;
   }
   if (ballInHand && !paused && (state === "playing" || state === "ready")){
@@ -2669,8 +3199,17 @@ function updateHUD(){
     clockEl.textContent = shotClock !== null ? shotClock.toFixed(1) : (state === "ready" ? "5.0" : "—");
     clockEl.className = "val" + (shotClock !== null && shotClock < 2 ? " danger" : "");
     document.getElementById("hudPen").textContent = fmtTime(elapsed);
+  } else if (mode === "g4") {
+    /* Standard Pool: no clock and no timer of any kind. The
+       penalties cell instead names the player at the table. */
+    clockEl.textContent = "UNTIMED";
+    clockEl.className = "val";
+    document.getElementById("hudPen").textContent = "PLAYER " + stdPlayer;
   } else {
-    clockEl.textContent = fmtTime(elapsed + penalties);
+    /* 10-Ball is UNTIMED: no running timer is ever shown during a
+       run — no countdown, no shot clock, no ticking clock. The
+       finish time is only noted once the run is complete. */
+    clockEl.textContent = "UNTIMED";
     clockEl.className = "val";
     document.getElementById("hudPen").textContent = "+" + penalties + "s";
   }
@@ -2696,21 +3235,22 @@ function updateScoreboard(){
   set("sbPlays", String(playsCount[mode]));
   if (mode === "g1") set("sbClock", fmtClock(remaining));
   else if (mode === "g2") set("sbClock", shotClock !== null ? shotClock.toFixed(1) : "5.0");
-  else set("sbClock", fmtTime(elapsed + penalties));
+  else set("sbClock", "UNTIMED"); // 10-Ball: no running timer is ever displayed during a run
   var potRow = document.getElementById("sbPotRow");
   if (potRow) potRow.style.display = (mode === "g3") ? "" : "none";
   set("sbPot", potDisplay() + " PTS");
-  /* Possession note — switches per POSSESSION, not per shot: Speed
-     Pool shows the player's set (SOLIDS / STRIPES / OPEN TABLE);
+  /* Possession note — Speed Pool shows the SIDE AT THE TABLE
+     (SOLIDS / STRIPES), which passes after every miss or foul;
      9-Ball and 10-Ball show the NEXT BALL TO BE HIT. */
-  if (mode === "g2") set("sbPoss", spGroup ? ("YOU: " + (spGroup === "solid" ? "SOLIDS" : "STRIPES")) : "OPEN TABLE");
+  if (mode === "g2") set("sbPoss", "TURN: " + (spGroup === "solid" ? "SOLIDS" : "STRIPES"));
+  else if (mode === "g4") set("sbPoss", "PLAYER " + stdPlayer + (stdAssign[stdPlayer] ? ": " + (stdAssign[stdPlayer] === "solid" ? "SOLIDS" : "STRIPES") : " · OPEN TABLE"));
   else {
     var nb = (state === "done") ? null : nextBallId();
     set("sbPoss", nb !== null && nb !== undefined ? ("NEXT BALL: " + nb) : "—");
   }
 }
 function updatePlayCounts(){
-  ["g1", "g2", "g3"].forEach(function(k){
+  ["g1", "g2", "g3", "g4"].forEach(function(k){
     var el = document.getElementById("plays-" + k);
     if (el) el.textContent = "Played " + playsCount[k] + " time" + (playsCount[k] === 1 ? "" : "s") + " on this device";
   });
@@ -2881,7 +3421,7 @@ function claimBreakPotLocal(name, r){
 function selectGame(m){
   mode = m;
   if (typeof bgmNextTrack === "function") bgmNextTrack(); // a fresh music version loads with each game
-  ["g1", "g2", "g3"].forEach(function(k){
+  ["g1", "g2", "g3", "g4"].forEach(function(k){
     var p = document.getElementById("pick-" + k);
     if (p) p.setAttribute("aria-pressed", k === m ? "true" : "false");
   });
@@ -2895,7 +3435,7 @@ function selectGame(m){
 /* Each game has its own page (view); fill its rules, live facts and
    videos from the GAMES data once at load. */
 function fillGamePages(){
-  ["g1", "g2", "g3"].forEach(function(k){
+  ["g1", "g2", "g3", "g4"].forEach(function(k){
     var page = document.getElementById("view-" + k);
     if (!page) return;
     var g = GAMES[k];
@@ -2922,7 +3462,7 @@ function fillGamePages(){
 }
 /* ---------------- views: landing + one page per game ---------------- */
 function showView(v){
-  ["home", "g1", "g2", "g3"].forEach(function(k){
+  ["home", "g1", "g2", "g3", "g4"].forEach(function(k){
     var el = document.getElementById("view-" + k);
     if (el) el.hidden = (k !== v);
   });
@@ -3034,7 +3574,7 @@ fillGamePages();
 selectGame("g1");
 (function(){
   var h = (location.hash || "").replace("#game-", "");
-  if (["g1", "g2", "g3"].indexOf(h) >= 0){ selectGame(h); showView(h); }
+  if (["g1", "g2", "g3", "g4"].indexOf(h) >= 0){ selectGame(h); showView(h); }
 })();
 /* Shared scorekeeper: load the shared boards and the shared Break
    Pot up front; any failure silently leaves the local data in place. */
@@ -3303,7 +3843,7 @@ function runCountdownOverlay(doneLabel, onDone, keepTable){
       setTimeout(step, 820);
     } else {
       big.textContent = "BREAK!";
-      small.textContent = doneLabel || (mode === "g1" ? "Shoot! — fastest clear inside 5 minutes wins!" : mode === "g3" ? "Shoot! — run them in order, 1 through 10!" : "Shoot! — the 5-second clock is live!");
+      small.textContent = doneLabel || (mode === "g1" ? "Shoot! — fastest clear inside 5 minutes wins!" : mode === "g3" ? "Shoot! — run them in order, 1 through 10!" : mode === "g4" ? "Shoot! — Standard Pool: Player 1 breaks, call every shot, no clock!" : "Shoot! — the 5-second clock is live!");
       playCue("go", "Break!");
       tone(880, 0.25, "triangle", 0.14);
       setTimeout(function(){
@@ -3311,6 +3851,7 @@ function runCountdownOverlay(doneLabel, onDone, keepTable){
         countingDown = false;
         setMsg(mode === "g1" ? "Countdown done — break! Clear the whole table as fast as you can — 5-minute limit, fastest clear wins." :
           mode === "g3" ? "Countdown done — break! Run them in order: 1, 2, 3, 4, 5, 6, 7, 8, 9, then the 10 last. One miss ends it." :
+          mode === "g4" ? "Countdown done — break! Standard Pool, BCA rules: Player 1 breaks, every shot is called, and there is no clock — take your time and learn the angles." :
           "Countdown done — break! In Speed Pool you have 5 seconds once the balls stop.", "good");
         if (onDone) onDone();
       }, 750);
