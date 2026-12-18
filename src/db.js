@@ -705,10 +705,13 @@ try {
     "UPDATE inventory_items SET description = REPLACE(REPLACE(description, 'JTEBU14R040057212', 'JTEBU14R440045312'), 'jtebu14r040057212', 'JTEBU14R440045312') WHERE description LIKE '%TEBU14R040057212%'"
   ).run();
   const repointed = Number(repointInv.changes || 0) + Number(repointDonor.changes || 0) + Number(repointDesc.changes || 0);
-  if (repointed > 0) {
-    console.log(`[vin-repoint] Re-pointed garbled 2004 4Runner VIN JTEBU14R040057212 -> JTEBU14R440045312 (inventory=${repointInv.changes}, donors=${repointDonor.changes}, descriptions=${repointDesc.changes}).`);
-  }
-} catch (_) {}
+  // Always log the outcome: a silent 0-change boot is indistinguishable from
+  // a swallowed failure, which is exactly how the Dec 18 deploy went
+  // unverified. Errors must surface in the boot log, not vanish.
+  console.log(`[vin-repoint] Boot VIN scan complete: inventory=${repointInv.changes}, donors=${repointDonor.changes}, descriptions=${repointDesc.changes} (total=${repointed}) re-pointed JTEBU14R040057212 -> JTEBU14R440045312.`);
+} catch (repointErr) {
+  console.error('[vin-repoint] Boot VIN re-point migration FAILED:', repointErr && repointErr.message ? repointErr.message : repointErr);
+}
 
 // Permanent labor rate migration: replace any legacy $135/$125 hourly rows with locked $174.99/hr
 try {
