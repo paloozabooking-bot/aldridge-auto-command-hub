@@ -6,6 +6,32 @@ const { getValidPhotos, resolveExportPhotoUrl } = require('./exporters');
 const { isQrCardUrl, resolvePublicAppBaseUrl } = require('./qr-card');
 const { stripDriveUrlsFromPublicText } = require('./catalog-enrichment');
 
+// Sponsor banner config — single source of truth: public/banners.json (also fetched
+// by the homepage). To swap a house ad for a paid sponsor, edit that file only:
+// set label/text/link, sponsor name, and "paid": true (paid banners auto-show a
+// small "Sponsor" label; house ads have paid:false and show no label).
+let SPONSOR_BANNER_CFG = { rotationSeconds: 20, banners: [] };
+try {
+  SPONSOR_BANNER_CFG = require('../public/banners.json');
+} catch {
+  SPONSOR_BANNER_CFG = { rotationSeconds: 20, banners: [] };
+}
+
+function renderBannerSlot(slot, canonicalBase) {
+  const banners = Array.isArray(SPONSOR_BANNER_CFG.banners) ? SPONSOR_BANNER_CFG.banners : [];
+  const list = banners.filter((b) => b && b.link && Array.isArray(b.slots) && b.slots.includes(slot));
+  if (!list.length) return '';
+  const rotMs = Math.max(5, Number(SPONSOR_BANNER_CFG.rotationSeconds || 20)) * 1000;
+  const b = list[Math.floor(Date.now() / rotMs) % list.length];
+  const href = /^https?:\/\//i.test(b.link) ? b.link : `${canonicalBase}${b.link.startsWith('/') ? '' : '/'}${b.link}`;
+  const tag = b.paid ? '<span class="banner-tag">Sponsor</span>' : '';
+  const inner = b.image
+    ? `<img src="${escHtml(b.image)}" alt="${escHtml(b.label || b.sponsor || 'Sponsor banner')}" style="max-width:100%;height:auto;border-radius:6px;" />`
+    : `<span class="banner-text"><strong>${escHtml(b.label || '')}</strong>${b.text ? ` &mdash; ${escHtml(b.text)}` : ''}</span>`;
+  return `
+    <div class="banner-slot">${tag}<a class="banner-ad" href="${escHtml(href)}">${inner}</a></div>`;
+}
+
 function escHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -244,6 +270,12 @@ function renderSsrPageShell({ title, description, canonicalUrl, jsonLdGraph, bod
     .input, .select, textarea { width:100%; padding:0.6rem 0.75rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.95rem; font-family:inherit; }
     .fg { margin-bottom:0.8rem; }
     .fg label { display:block; font-size:0.82rem; font-weight:700; margin-bottom:0.25rem; color:#334155; }
+    .banner-slot { position:relative; background:linear-gradient(135deg,#1e293b 0%,#0f172a 100%); border:1px solid var(--amber); border-radius:10px; padding:0.9rem 1.1rem; margin-bottom:1.25rem; }
+    .banner-ad { color:#fff; text-decoration:none; display:block; }
+    .banner-ad:hover { text-decoration:underline; }
+    .banner-text { font-size:0.95rem; color:#e2e8f0; }
+    .banner-text strong { color:#fbbf24; }
+    .banner-tag { position:absolute; top:-0.55rem; right:0.75rem; background:var(--amber); color:#fff; font-size:0.65rem; font-weight:700; letter-spacing:0.04em; text-transform:uppercase; padding:0.12rem 0.5rem; border-radius:999px; }
     footer { background:var(--navy); color:#94a3b8; padding:1.5rem 1.25rem; font-size:0.84rem; text-align:center; }
     footer a { color:#fbbf24; text-decoration:none; }
   </style>
@@ -754,6 +786,7 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
         <p><strong>Pay for Services &amp; Invoices</strong> &mdash; pay your vehicle inspection or any open Aldridge Auto invoice online in about a minute. Choose an option below, complete your payment through PayPal, and we will match it to your vehicle or invoice.</p>
         <p style="margin-bottom:0;"><strong>After paying, text your name and what you paid for to <a href="sms:+12532454206">(253) 245-4206</a> so we can match your payment.</strong></p>
       </div>
+      ${renderBannerSlot('pay', canonicalBase)}
 
       <div class="grid-2">
         <div class="card">
@@ -772,6 +805,12 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
           </ol>
           <p style="margin-bottom:0;"><a class="btn" href="https://paypal.me/ChrisAldridge883">Pay an Invoice via PayPal</a></p>
         </div>
+      </div>
+
+      <div class="card" style="margin-top:1rem;">
+        <h2 style="margin-top:0;">Advertise Here — Website Sponsor, $25/month</h2>
+        <p>Put your business in the banner at the top of our pages — the homepage, the Rack 'Em for Jade tournament page, and this page — for <strong>$25/month</strong>. Pay below, and in the PayPal note put <strong>&quot;Banner — [your business name] + [your cell number]&quot;</strong> so we can set up your banner.</p>
+        <p style="margin-bottom:0;"><a class="btn" href="https://paypal.me/ChrisAldridge883/25">Website Sponsor — $25/month</a></p>
       </div>
 
       <div class="card" style="margin-top:1rem;">
@@ -835,6 +874,7 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
         <p style="font-size:0.85rem;margin-bottom:0;">*All payouts and figures based on a full field of 48 players.</p>
         <p style="margin-bottom:0;"><strong>Questions?</strong> Call or text <a href="tel:+12532454206">(253) 245-4206</a> &bull; Tournament line <a href="sms:+12533467093">(253) 346-7093</a> &bull; Email <a href="mailto:paloozabooking@gmail.com">paloozabooking@gmail.com</a></p>
       </div>
+      ${renderBannerSlot('jade', canonicalBase)}
 
       <div class="grid-2">
         <div class="card">
