@@ -3221,7 +3221,9 @@ const server = http.createServer(async (req, res) => {
     // Live Multi-Platform Feeds & Bulk Exporters (all support ?tier=top200 | ?tier=all | default auto)
     if (method === 'GET' && (pathname === '/api/feeds/google-merchant.xml' || pathname === '/api/exports/google-merchant.xml')) {
       const cfg = getSettings();
-      const tier = String(urlObj.searchParams.get('tier') || 'auto').toLowerCase();
+      // Merchant Center fetches this URL bare: default to the FULL catalog ('all').
+      // The Top-200 cut stays available explicitly via ?tier=top200 (or ?tier=auto).
+      const tier = String(urlObj.searchParams.get('tier') || 'all').toLowerCase();
       const items = filterItemsByDeploymentTier(db.prepare('SELECT * FROM inventory_items').all(), cfg, tier);
       res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
       res.end(generateGoogleMerchantXml(items, cfg, baseUrl));
