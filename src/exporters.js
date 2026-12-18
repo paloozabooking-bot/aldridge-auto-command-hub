@@ -14,6 +14,7 @@ const {
   ALLOWED_ACTIVE_DONOR_VINS,
   DISPOSED_VEHICLE_TEXT_REGEX,
   validateVinStrict,
+  canonicalizeVin,
   isAllowedActiveDonorVehicle,
   isGhostOrBannedInventoryItem,
   purgeGhostAndBlockedInventory,
@@ -4350,10 +4351,17 @@ async function hydrateInventoryFromShopifyCoMaster({
       meta[`${mf.namespace}.${mf.key}`] = String(mf.value || '').trim();
     }
 
-    let vin = String(meta['custom.donor_vin'] || '').trim().toUpperCase();
+    // Canonicalize BEFORE the allowlist check: known garbled transcriptions of
+    // verified donor VINs (VIN_ALIASES, e.g. the 2004 4Runner's
+    // JTEBU14R040057212) must not be filtered out as non-allowlist. The raw
+    // Set check below previously bypassed the alias, permanently excluding
+    // those SKUs from every Shopify rebuild. Downstream (donor row, intake
+    // session, inventory insert, VIN: tag write-back) all use this value, so
+    // canonicalizing here re-points the whole chain to the true VIN.
+    let vin = canonicalizeVin(meta['custom.donor_vin'] || '');
     if (!vin) {
       const vinTag = tags.find((t) => /^VIN:[A-HJ-NPR-Z0-9]{17}$/i.test(String(t || '').trim()));
-      if (vinTag) vin = String(vinTag).split(':')[1].trim().toUpperCase();
+      if (vinTag) vin = canonicalizeVin(String(vinTag).split(':')[1]);
     }
     if (!vin || !ALLOWED_ACTIVE_DONOR_VINS.has(vin)) {
       skippedNonAllowlist++;
