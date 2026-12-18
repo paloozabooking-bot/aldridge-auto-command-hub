@@ -745,6 +745,51 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
     });
   }
 
+  if (slug === 'pay') {
+    const canonicalUrl = `${canonicalBase}/pay`;
+    const bodyHtml = `
+      <div class="hero">
+        <div><span class="pill pill-ok">SECURE PAYMENT VIA PAYPAL</span><span class="pill">NO ACCOUNT NEEDED TO SEND</span></div>
+        <h1>Pay Aldridge Auto</h1>
+        <p><strong>Pay for Services &amp; Invoices</strong> &mdash; pay your vehicle inspection or any open Aldridge Auto invoice online in about a minute. Choose an option below, complete your payment through PayPal, and we will match it to your vehicle or invoice.</p>
+        <p style="margin-bottom:0;"><strong>After paying, text your name and what you paid for to <a href="sms:+12532454206">(253) 245-4206</a> so we can match your payment.</strong></p>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2 style="margin-top:0;">Vehicle Inspection &mdash; $110</h2>
+          <p>Our full vehicle inspection. The online/card price is <strong>$110 with tax</strong> &mdash; or pay <strong>$99.99 cash in the shop</strong>. Use the button below to pay online and we will have your inspection on the books.</p>
+          <p style="margin-bottom:0;"><a class="btn" href="https://paypal.me/ChrisAldridge883/110">Vehicle Inspection &mdash; $110 (online price; $99.99 cash in shop)</a></p>
+        </div>
+
+        <div class="card">
+          <h2 style="margin-top:0;">Pay an Invoice &mdash; Any Amount</h2>
+          <p>Got an invoice from us for repair work, parts, or service? Pay it here:</p>
+          <ol>
+            <li>Tap the button below to open our PayPal page.</li>
+            <li><strong>Enter your invoice amount</strong> exactly as shown on your invoice.</li>
+            <li><strong>Put your invoice number in the PayPal note</strong> so we can match your payment.</li>
+          </ol>
+          <p style="margin-bottom:0;"><a class="btn" href="https://paypal.me/ChrisAldridge883">Pay an Invoice via PayPal</a></p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:1rem;">
+        <h2 style="margin-top:0;">Questions About a Payment?</h2>
+        <p style="margin-bottom:0;">Call or text <a href="tel:+12532454206"><strong>(253) 245-4206</strong></a> &bull; <strong>Aldridge Auto's Service &amp; Repair</strong>, 5115 66th St W, Unit B, University Place, WA 98467 &bull; Hours: Mon&ndash;Fri 12:00 PM &ndash; 6:00 PM &bull; Sat&ndash;Sun 2:00 PM &ndash; 5:00 PM</p>
+      </div>
+    `;
+    return renderSsrPageShell({
+      title: "Pay for Services & Invoices | Aldridge Auto's Service & Repair, University Place WA",
+      description: "Pay Aldridge Auto online: vehicle inspection $110 online ($99.99 cash in shop) or pay any invoice by amount with your invoice number — secure payment via PayPal. University Place / Tacoma, WA.",
+      canonicalUrl,
+      jsonLdGraph: [businessNode],
+      bodyHtml,
+      settings: s,
+      baseUrl: canonicalBase
+    });
+  }
+
   if (slug === 'rack-em-for-jade') {
     const canonicalUrl = `${canonicalBase}/rack-em-for-jade`;
     const eventNode = {

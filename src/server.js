@@ -576,6 +576,7 @@ const server = http.createServer(async (req, res) => {
         `<url><loc>${canonicalBase}/auto-repair-university-place-wa</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
         `<url><loc>${canonicalBase}/uhaul-university-place-wa</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
         `<url><loc>${canonicalBase}/rack-em-for-jade</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
+        `<url><loc>${canonicalBase}/pay</loc><lastmod>${todayIso}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>`,
         `<url><loc>${canonicalBase}/privacy-policy</loc><lastmod>${todayIso}</lastmod><changefreq>monthly</changefreq><priority>0.6</priority></url>`,
         `<url><loc>${canonicalBase}/terms-and-conditions</loc><lastmod>${todayIso}</lastmod><changefreq>monthly</changefreq><priority>0.6</priority></url>`,
         `<url><loc>${canonicalBase}/?view=parts</loc><lastmod>${todayIso}</lastmod><changefreq>daily</changefreq><priority>0.85</priority></url>`,
@@ -598,7 +599,7 @@ const server = http.createServer(async (req, res) => {
     const cleanLandingSlug = pathname.replace(/^\/pages\//, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
     if (
       method === 'GET' &&
-      ['used-oem-auto-parts-tacoma-wa', 'b2b-wholesale-auto-parts', 'auto-repair-university-place-wa', 'uhaul-university-place-wa', 'privacy-policy', 'terms-and-conditions', 'rack-em-for-jade'].includes(cleanLandingSlug)
+      ['used-oem-auto-parts-tacoma-wa', 'b2b-wholesale-auto-parts', 'auto-repair-university-place-wa', 'uhaul-university-place-wa', 'privacy-policy', 'terms-and-conditions', 'rack-em-for-jade', 'pay'].includes(cleanLandingSlug)
     ) {
       const cfg = getSettings();
       const canonicalBase = resolvePublicAppBaseUrl(cfg);
