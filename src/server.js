@@ -43,6 +43,7 @@ const {
   isNonDescriptiveAutoFilename,
   autoRemoveNonDescriptivePendingPhotos
 } = require('./db');
+const { handleJadeApi } = require('./jade-scores');
 const { generateAllPolicies } = require('./policies');
 const {
   getValidPhotos,
@@ -518,6 +519,12 @@ const server = http.createServer(async (req, res) => {
         res.end();
         return;
       }
+    }
+
+    // Rack 'Em for Jade — shared pool-game scorekeeper API (/api/jade/*)
+    if (pathname.startsWith('/api/jade/')) {
+      const handled = await handleJadeApi({ req, res, method, pathname, urlObj, sendJson, readRawBody });
+      if (handled) return;
     }
 
     // Preserve canonical custom domain (never overwrite configured custom domain with onrender.com)
