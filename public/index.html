@@ -274,6 +274,9 @@
         <div id="member-club-banner"></div>
       </section>
 
+      <!-- Sponsor Banner Slot (config: /banners.json — edit that file to swap house ads for paid sponsors) -->
+      <div id="sponsor-banner-slot" aria-label="Sponsor banner"></div>
+
       <!-- Live VIN/Plate/YMM Aggregator Search Results Container -->
       <div id="hero-vin-agg-results"></div>
 
@@ -2146,5 +2149,45 @@
   <script src="/vin-aggregator-ui.js?v=30.0"></script>
   <script src="/dvi-portal.js?v=30.0"></script>
   <script src="/wave1-studio.js?v=30.0"></script>
+  <script>
+    // Sponsor banner slot — driven by /banners.json (same config as the server-rendered pages).
+    (function () {
+      var slotEl = document.getElementById('sponsor-banner-slot');
+      if (!slotEl) return;
+      fetch('/banners.json')
+        .then(function (r) { return r.json(); })
+        .then(function (cfg) {
+          var list = (cfg.banners || []).filter(function (b) { return b && b.link && (b.slots || []).indexOf('home') !== -1; });
+          if (!list.length) return;
+          var rotMs = Math.max(5, Number(cfg.rotationSeconds || 20)) * 1000;
+          var b = list[Math.floor(Date.now() / rotMs) % list.length];
+          slotEl.style.cssText = 'position:relative;max-width:1180px;margin:0.9rem auto 0;padding:0 1rem;';
+          var a = document.createElement('a');
+          a.href = b.link;
+          a.style.cssText = 'display:block;background:linear-gradient(135deg,#1e293b 0%,#0f172a 100%);border:1px solid #d97706;border-radius:10px;padding:0.9rem 1.1rem;color:#e2e8f0;text-decoration:none;font-size:0.95rem;';
+          if (b.image) {
+            var img = document.createElement('img');
+            img.src = b.image;
+            img.alt = b.label || b.sponsor || 'Sponsor banner';
+            img.style.cssText = 'max-width:100%;height:auto;border-radius:6px;';
+            a.appendChild(img);
+          } else {
+            var strong = document.createElement('strong');
+            strong.textContent = b.label || '';
+            strong.style.color = '#fbbf24';
+            a.appendChild(strong);
+            if (b.text) a.appendChild(document.createTextNode(' — ' + b.text));
+          }
+          slotEl.appendChild(a);
+          if (b.paid) {
+            var tag = document.createElement('span');
+            tag.textContent = 'Sponsor';
+            tag.style.cssText = 'position:absolute;top:0.35rem;right:1.6rem;background:#d97706;color:#fff;font-size:0.65rem;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;padding:0.12rem 0.5rem;border-radius:999px;';
+            slotEl.appendChild(tag);
+          }
+        })
+        .catch(function () {});
+    })();
+  </script>
 </body>
 </html>
