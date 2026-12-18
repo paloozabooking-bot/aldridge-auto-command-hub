@@ -2151,42 +2151,58 @@
   <script src="/wave1-studio.js?v=30.0"></script>
   <script>
     // Sponsor banner slot — driven by /banners.json (same config as the server-rendered pages).
+    // Renders immediately from the embedded house-ad fallback below, then swaps in
+    // the live /banners.json config when the fetch succeeds — so the slot is never
+    // left blank by a failed, slow, or non-JSON fetch (the Dec 17, 2026 live
+    // failure: the old script's only path was the fetch, with a silent catch).
     (function () {
       var slotEl = document.getElementById('sponsor-banner-slot');
       if (!slotEl) return;
+      var FALLBACK_CFG = {
+        rotationSeconds: 20,
+        banners: [
+          { id: 'house-jade-2027', image: null, label: "Rack 'Em for Jade — Saturday, Jan 9", link: '/rack-em-for-jade', paid: false, slots: ['home', 'jade', 'pay'], sponsor: null, text: '3rd Annual Humane Society Fundraiser at The Penalty Box, Lakewood. 48 players, $100 entry, over $3,000 in prizes. Enter now!' },
+          { id: 'house-inspection', image: null, label: 'Vehicle Inspection — $99.99 cash / $110 online', link: '/pay', paid: false, slots: ['home', 'jade', 'pay'], sponsor: null, text: "Full vehicle inspection at Aldridge Auto's Service & Repair, University Place. Pay online in a minute or bring cash and save." },
+          { id: 'house-uhaul', image: null, label: 'U-Haul Rentals at Aldridge Auto', link: '/uhaul-university-place-wa', paid: false, slots: ['home', 'jade', 'pay'], sponsor: null, text: 'Trucks, trailers and tow dollies — U-Haul Neighborhood Dealer #046117 in University Place, WA. Reserve yours today.' }
+        ]
+      };
+      function render(cfg) {
+        if (!cfg) return;
+        var list = (cfg.banners || []).filter(function (b) { return b && b.link && (b.slots || []).indexOf('home') !== -1; });
+        if (!list.length) return;
+        var rotMs = Math.max(5, Number(cfg.rotationSeconds || 20)) * 1000;
+        var b = list[Math.floor(Date.now() / rotMs) % list.length];
+        slotEl.innerHTML = '';
+        slotEl.style.cssText = 'position:relative;max-width:1180px;margin:0.9rem auto 0;padding:0 1rem;';
+        var a = document.createElement('a');
+        a.href = b.link;
+        a.style.cssText = 'display:block;background:linear-gradient(135deg,#1e293b 0%,#0f172a 100%);border:1px solid #d97706;border-radius:10px;padding:0.9rem 1.1rem;color:#e2e8f0;text-decoration:none;font-size:0.95rem;';
+        if (b.image) {
+          var img = document.createElement('img');
+          img.src = b.image;
+          img.alt = b.label || b.sponsor || 'Sponsor banner';
+          img.style.cssText = 'max-width:100%;height:auto;border-radius:6px;';
+          a.appendChild(img);
+        } else {
+          var strong = document.createElement('strong');
+          strong.textContent = b.label || '';
+          strong.style.color = '#fbbf24';
+          a.appendChild(strong);
+          if (b.text) a.appendChild(document.createTextNode(' — ' + b.text));
+        }
+        slotEl.appendChild(a);
+        if (b.paid) {
+          var tag = document.createElement('span');
+          tag.textContent = 'Sponsor';
+          tag.style.cssText = 'position:absolute;top:0.35rem;right:1.6rem;background:#d97706;color:#fff;font-size:0.65rem;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;padding:0.12rem 0.5rem;border-radius:999px;';
+          slotEl.appendChild(tag);
+        }
+      }
+      render(FALLBACK_CFG);
       fetch('/banners.json')
         .then(function (r) { return r.json(); })
-        .then(function (cfg) {
-          var list = (cfg.banners || []).filter(function (b) { return b && b.link && (b.slots || []).indexOf('home') !== -1; });
-          if (!list.length) return;
-          var rotMs = Math.max(5, Number(cfg.rotationSeconds || 20)) * 1000;
-          var b = list[Math.floor(Date.now() / rotMs) % list.length];
-          slotEl.style.cssText = 'position:relative;max-width:1180px;margin:0.9rem auto 0;padding:0 1rem;';
-          var a = document.createElement('a');
-          a.href = b.link;
-          a.style.cssText = 'display:block;background:linear-gradient(135deg,#1e293b 0%,#0f172a 100%);border:1px solid #d97706;border-radius:10px;padding:0.9rem 1.1rem;color:#e2e8f0;text-decoration:none;font-size:0.95rem;';
-          if (b.image) {
-            var img = document.createElement('img');
-            img.src = b.image;
-            img.alt = b.label || b.sponsor || 'Sponsor banner';
-            img.style.cssText = 'max-width:100%;height:auto;border-radius:6px;';
-            a.appendChild(img);
-          } else {
-            var strong = document.createElement('strong');
-            strong.textContent = b.label || '';
-            strong.style.color = '#fbbf24';
-            a.appendChild(strong);
-            if (b.text) a.appendChild(document.createTextNode(' — ' + b.text));
-          }
-          slotEl.appendChild(a);
-          if (b.paid) {
-            var tag = document.createElement('span');
-            tag.textContent = 'Sponsor';
-            tag.style.cssText = 'position:absolute;top:0.35rem;right:1.6rem;background:#d97706;color:#fff;font-size:0.65rem;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;padding:0.12rem 0.5rem;border-radius:999px;';
-            slotEl.appendChild(tag);
-          }
-        })
-        .catch(function () {});
+        .then(render)
+        .catch(function () { /* fallback banner already rendered */ });
     })();
   </script>
 </body>
