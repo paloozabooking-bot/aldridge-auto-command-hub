@@ -6,16 +6,54 @@ const { getValidPhotos, resolveExportPhotoUrl } = require('./exporters');
 const { isQrCardUrl, resolvePublicAppBaseUrl } = require('./qr-card');
 const { stripDriveUrlsFromPublicText } = require('./catalog-enrichment');
 
+const fs = require('fs');
+const path = require('path');
+
 // Sponsor banner config — single source of truth: public/banners.json (also fetched
 // by the homepage). To swap a house ad for a paid sponsor, edit that file only:
 // set label/text/link, sponsor name, and "paid": true (paid banners auto-show a
 // small "Sponsor" label; house ads have paid:false and show no label).
-let SPONSOR_BANNER_CFG = { rotationSeconds: 20, banners: [] };
-try {
-  SPONSOR_BANNER_CFG = require('../public/banners.json');
-} catch {
-  SPONSOR_BANNER_CFG = { rotationSeconds: 20, banners: [] };
+//
+// The config is loaded defensively — require() first, then a direct fs read of
+// the same file, then the built-in house-ad fallback below. A banner slot must
+// never render empty just because the JSON file could not be read in the server
+// runtime: that silent failure is what left the live SSR slots empty on
+// Dec 17, 2026 (the old catch block swallowed the error and used an empty list).
+const FALLBACK_BANNER_CFG = {
+  rotationSeconds: 20,
+  banners: [
+    {
+      id: 'house-jade-2027', image: null, label: "Rack 'Em for Jade — Saturday, Jan 9",
+      link: '/rack-em-for-jade', paid: false, slots: ['home', 'jade', 'pay'], sponsor: null,
+      text: '3rd Annual Humane Society Fundraiser at The Penalty Box, Lakewood. 48 players, $100 entry, over $3,000 in prizes. Enter now!'
+    },
+    {
+      id: 'house-inspection', image: null, label: 'Vehicle Inspection — $99.99 cash / $110 online',
+      link: '/pay', paid: false, slots: ['home', 'jade', 'pay'], sponsor: null,
+      text: "Full vehicle inspection at Aldridge Auto's Service & Repair, University Place. Pay online in a minute or bring cash and save."
+    },
+    {
+      id: 'house-uhaul', image: null, label: 'U-Haul Rentals at Aldridge Auto',
+      link: '/uhaul-university-place-wa', paid: false, slots: ['home', 'jade', 'pay'], sponsor: null,
+      text: 'Trucks, trailers and tow dollies — U-Haul Neighborhood Dealer #046117 in University Place, WA. Reserve yours today.'
+    }
+  ]
+};
+
+function loadSponsorBannerCfg() {
+  const candidates = [];
+  try { candidates.push(require('../public/banners.json')); } catch { /* try fs next */ }
+  try {
+    candidates.push(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'public', 'banners.json'), 'utf8')));
+  } catch { /* fall through to built-in fallback */ }
+  for (const cfg of candidates) {
+    if (cfg && Array.isArray(cfg.banners) && cfg.banners.length) return cfg;
+  }
+  console.error('[banners] public/banners.json could not be loaded — using built-in house-ad fallback');
+  return FALLBACK_BANNER_CFG;
 }
+
+const SPONSOR_BANNER_CFG = loadSponsorBannerCfg();
 
 function renderBannerSlot(slot, canonicalBase) {
   const banners = Array.isArray(SPONSOR_BANNER_CFG.banners) ? SPONSOR_BANNER_CFG.banners : [];
