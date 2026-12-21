@@ -713,6 +713,46 @@ try {
   console.error('[vin-repoint] Boot VIN re-point migration FAILED:', repointErr && repointErr.message ? repointErr.message : repointErr);
 }
 
+// Boot-time spec weight/dims sync (Dec 21, 2026 directive — Chris): each listing's
+// own description spec line ("Packed Weight & Dimensions") is the single source of
+// truth for weight and dimensions. Parse it from every stored inventory row and
+// align weight_lbs / length_in / width_in / height_in to it. Idempotent: rows that
+// already match their spec line are skipped, so later boots are no-ops. Rows whose
+// description carries no parseable spec line are left untouched.
+try {
+  const specRows = db.prepare(
+    "SELECT id, description, weight_lbs, length_in, width_in, height_in FROM inventory_items"
+  ).all();
+  const specUpd = db.prepare(
+    "UPDATE inventory_items SET weight_lbs = ?, length_in = ?, width_in = ?, height_in = ?, updated_at = ? WHERE id = ?"
+  );
+  let specSynced = 0;
+  for (const row of specRows) {
+    const plain = String(row.description || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&nbsp;/gi, ' ');
+    const m = plain.match(
+      /Packed Weight & Dimensions\s*([\d.]+)\s*lbs\s*[\u2022\u00b7]\s*([\d.]+)\s*x\s*([\d.]+)\s*x\s*([\d.]+)\s*in/i
+    );
+    if (!m) continue;
+    const sw = Number(m[1]);
+    const sd = [Number(m[2]), Number(m[3]), Number(m[4])];
+    if (!(sw > 0) || sd.some((d) => !(d > 0))) continue;
+    if (
+      Number(row.weight_lbs) === sw &&
+      Number(row.length_in) === sd[0] &&
+      Number(row.width_in) === sd[1] &&
+      Number(row.height_in) === sd[2]
+    ) continue;
+    specUpd.run(sw, sd[0], sd[1], sd[2], new Date().toISOString(), row.id);
+    specSynced++;
+  }
+  console.log(`[spec-dims-sync] Boot spec scan complete: ${specSynced} inventory rows aligned to their description spec lines.`);
+} catch (specErr) {
+  console.error('[spec-dims-sync] Boot spec weight/dims sync FAILED:', specErr && specErr.message ? specErr.message : specErr);
+}
+
 // Permanent labor rate migration: replace any legacy $135/$125 hourly rows with locked $174.99/hr
 try {
   db.exec(`

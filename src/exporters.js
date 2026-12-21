@@ -225,6 +225,21 @@ function resolveExportDims(item = {}) {
   const l = Number(item.length_in || 0);
   const wi = Number(item.width_in || 0);
   const h = Number(item.height_in || 0);
+  // Dec 21, 2026 (Chris's directive): the listing's own spec values are the single
+  // source of truth. Stored weight/dims are synced FROM the description spec table
+  // ("Packed Weight & Dimensions") — when a row carries stored values, export them
+  // verbatim. The deterministic class rules below remain only as a fallback for
+  // rows with no stored values (e.g. frame/shell rows at 0).
+  if (w > 0 && l > 0 && wi > 0 && h > 0) {
+    return {
+      weight_lbs: Number(w.toFixed(1)),
+      length_in: Math.round(l),
+      width_in: Math.round(wi),
+      height_in: Math.round(h),
+      labor_hours: Number(item.install_labor_hours || det.labor_hours),
+      local_pickup_only: Boolean(item.shipping_class === 'local_pickup_only' || det.local_pickup_only)
+    };
+  }
   const isStaleOverweightSmallPart = !det.local_pickup_only && det.weight_lbs < 35 && w > det.weight_lbs * 3;
   const isLegacyDefault =
     w <= 0 || w === 2 || w === 4.5 || w === 6 || w === 8.5 ||
