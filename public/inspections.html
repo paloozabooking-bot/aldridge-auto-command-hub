@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Inspection Tiers &amp; Specials — Coupons | Aldridge Auto's Service &amp; Repair, University Place WA</title>
+<meta name="description" content="Vehicle Wellness Inspection $99.99 + tax, Inspection Plus $199.99 + tax with any 2 add-ons, seven $59.99 à la carte add-on inspections, and the $249 brake special at Aldridge Auto's Service & Repair, University Place / Tacoma, WA. Book and pay online." />
+<link rel="canonical" href="https://aldridgeautosupply.com/inspections" />
+<style>
+  :root{
+    --bg-page:#F8FAFC; --bg-surface:#FFFFFF; --bg-subtle:#F1F5F9;
+    --bg-header:#0F172A; --bg-header-elevated:#1E293B;
+    --text-primary:#0F172A; --text-secondary:#475569; --text-muted:#64748B; --text-on-dark:#F8FAFC;
+    --brand-amber:#D97706; --brand-amber-hover:#B45309;
+    --border:#E2E8F0; --ok:#15803D;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg-page);color:var(--text-primary);line-height:1.5}
+  a{color:var(--brand-amber-hover)}
+  .topbar{background:var(--bg-header);color:var(--text-on-dark);padding:.8rem 1rem}
+  .topbar-in{max-width:1100px;margin:0 auto;display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;justify-content:space-between}
+  .topbar .brand{font-weight:800;font-size:1.02rem;color:var(--text-on-dark);text-decoration:none}
+  .topbar nav a{color:var(--text-on-dark);text-decoration:none;font-weight:600;font-size:.9rem;margin-left:1rem}
+  .topbar nav a:hover{text-decoration:underline}
+  .wrap{max-width:1100px;margin:0 auto;padding:0 1rem 3rem}
+  .hero{padding:2rem 0 1rem}
+  .hero h1{margin:.2rem 0 .4rem;font-size:2rem;line-height:1.15}
+  .hero p{color:var(--text-secondary);max-width:46rem;margin:.3rem 0}
+  .pill{display:inline-block;background:var(--bg-subtle);border:1px solid var(--border);border-radius:999px;padding:.12rem .6rem;font-size:.72rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-secondary)}
+  .pill-ok{background:#DCFCE7;border-color:#BBF7D0;color:var(--ok)}
+  /* ---------- Rotating specials carousel ---------- */
+  .carousel{position:relative;margin:1.2rem 0 2rem;border-radius:16px;overflow:hidden;background:var(--bg-header);color:var(--text-on-dark);box-shadow:0 10px 30px rgba(15,23,42,.25)}
+  .carousel-track{display:flex;transition:transform .55s ease}
+  .slide{min-width:100%;padding:2rem 2.2rem 2.6rem;display:flex;gap:1.4rem;align-items:center}
+  .slide .ic{flex:0 0 auto;width:84px;height:84px;border-radius:20px;background:var(--bg-header-elevated);display:flex;align-items:center;justify-content:center;color:var(--brand-amber)}
+  .slide .ic svg{width:48px;height:48px}
+  .slide h2{margin:.1rem 0 .3rem;font-size:1.55rem;line-height:1.2}
+  .slide p{margin:.2rem 0;color:#CBD5E1;max-width:38rem}
+  .slide .price{font-size:1.3rem;font-weight:800;color:#FBBF24}
+  .slide .fineprint{font-size:.75rem;color:#94A3B8}
+  .carousel-btn{position:absolute;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.12);color:#fff;border:0;width:38px;height:38px;border-radius:50%;font-size:1.2rem;cursor:pointer}
+  .carousel-btn:hover{background:rgba(255,255,255,.25)}
+  .carousel-btn.prev{left:.6rem}.carousel-btn.next{right:.6rem}
+  .carousel-dots{position:absolute;bottom:.7rem;left:0;right:0;display:flex;gap:.4rem;justify-content:center}
+  .carousel-dots button{width:9px;height:9px;border-radius:50%;border:0;background:rgba(255,255,255,.35);cursor:pointer;padding:0}
+  .carousel-dots button.active{background:#FBBF24}
+  @media (max-width:640px){.slide{flex-direction:column;align-items:flex-start;padding:1.4rem 1.2rem 2.4rem}.slide .ic{width:60px;height:60px}.slide .ic svg{width:34px;height:34px}}
+  /* ---------- Coupon cards ---------- */
+  h2.section-title{margin:2rem 0 .3rem;font-size:1.45rem}
+  p.section-sub{color:var(--text-secondary);margin:.1rem 0 1rem;max-width:48rem}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:1.1rem}
+  .grid-2col{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:1.1rem}
+  @media (max-width:520px){.grid-2col{grid-template-columns:1fr}}
+  .coupon{background:var(--bg-surface);border:2px dashed #94A3B8;border-radius:14px;padding:1.1rem 1.1rem 1rem;position:relative;display:flex;flex-direction:column}
+  .coupon::before,.coupon::after{content:"";position:absolute;top:50%;width:22px;height:22px;background:var(--bg-page);border:2px dashed #94A3B8;border-radius:50%}
+  .coupon::before{left:-13px}.coupon::after{right:-13px}
+  .coupon-top{display:flex;justify-content:space-between;align-items:flex-start;gap:.8rem}
+  .coupon .ic{width:52px;height:52px;border-radius:14px;background:var(--bg-subtle);display:flex;align-items:center;justify-content:center;color:var(--brand-amber);flex:0 0 auto}
+  .coupon .ic svg{width:30px;height:30px}
+  .coupon .price{font-size:1.5rem;font-weight:800;color:var(--text-primary);text-align:right;line-height:1.1}
+  .coupon .duration{font-size:.75rem;color:var(--text-muted);text-align:right;font-weight:600}
+  .coupon h3{margin:.55rem 0 .25rem;font-size:1.12rem;line-height:1.25}
+  .coupon .badge{font-size:.68rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--brand-amber-hover)}
+  .coupon .summary{color:var(--text-secondary);font-size:.9rem;margin:.25rem 0 .5rem}
+  .coupon ul{margin:.3rem 0 .6rem;padding-left:1.1rem;color:var(--text-secondary);font-size:.88rem}
+  .coupon ul li{margin:.18rem 0}
+  .coupon .disclaimer{font-size:.74rem;color:var(--text-muted);border-top:1px solid var(--border);padding-top:.55rem;margin-top:auto}
+  .coupon .terms{font-size:.7rem;color:var(--text-muted);margin-top:.45rem}
+  .coupon .code{display:inline-block;background:var(--bg-subtle);border:1px solid var(--border);border-radius:6px;padding:.05rem .45rem;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.72rem;font-weight:700;color:var(--text-secondary)}
+  .coupon .actions{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.7rem}
+  .btn{display:inline-block;background:var(--brand-amber);color:#fff;border:0;border-radius:9px;padding:.55rem 1rem;font-weight:700;font-size:.88rem;text-decoration:none;cursor:pointer}
+  .btn:hover{background:var(--brand-amber-hover)}
+  .btn-outline{background:transparent;color:var(--brand-amber-hover);border:2px solid var(--brand-amber);padding:.45rem .95rem}
+  .btn-outline:hover{background:#FEF3C7}
+  .free-strip{background:#F0FDF4;border:1px solid #BBF7D0;border-radius:14px;padding:1rem 1.1rem;display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:center;justify-content:space-between;margin:1rem 0}
+  .free-strip strong{color:var(--ok)}
+  .note-box{background:#FFFBEB;border:1px solid #FDE68A;border-radius:14px;padding:1rem 1.1rem;margin:1rem 0;color:#92400E;font-size:.9rem}
+  .fineprint-block{font-size:.74rem;color:var(--text-muted);margin-top:2.2rem;border-top:1px solid var(--border);padding-top:1rem}
+  footer{background:var(--bg-header);color:#CBD5E1;padding:1.6rem 1rem;margin-top:2rem}
+  footer .in{max-width:1100px;margin:0 auto;font-size:.88rem}
+  footer a{color:#FBBF24}
+  /* ---------- Booking dialog ---------- */
+  .modal-backdrop{position:fixed;inset:0;background:rgba(15,23,42,.6);display:none;align-items:flex-start;justify-content:center;padding:1rem;z-index:50;overflow:auto}
+  .modal-backdrop.open{display:flex}
+  .modal{background:#fff;border-radius:16px;max-width:560px;width:100%;padding:1.3rem;margin:auto}
+  .modal h2{margin:.1rem 0 .3rem;font-size:1.25rem}
+  .modal .sub{color:var(--text-secondary);font-weight:700;font-size:.9rem;margin:0 0 .9rem}
+  .form-group{margin-bottom:.65rem}
+  .form-group label{display:block;font-size:.8rem;font-weight:700;margin-bottom:.22rem}
+  .input,.select{width:100%;padding:.5rem .6rem;border:1px solid var(--border);border-radius:8px;font-size:.92rem;background:#fff}
+  .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:.65rem}
+  @media (max-width:520px){.grid-2{grid-template-columns:1fr}}
+  .modal .close-x{float:right;background:none;border:0;font-size:1.3rem;cursor:pointer;color:var(--text-muted)}
+  .result-ok{background:#F0FDF4;border:1px solid #BBF7D0;border-radius:12px;padding:.9rem;margin:.75rem 0}
+  .result-err{color:#B91C1C;font-weight:700;margin:.75rem 0}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-in">
+    <a class="brand" href="/">Aldridge Auto's Service &amp; Repair</a>
+    <nav>
+      <a href="/">Home</a>
+      <a href="/inspections">Inspections &amp; Specials</a>
+      <a href="/pay">Pay Online</a>
+      <a href="tel:+12532454206">(253) 245-4206</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="hero">
+    <span class="pill pill-ok">Coupons — book &amp; pay online</span>
+    <span class="pill">University Place / Tacoma, WA</span>
+    <h1>Inspection Tiers &amp; Specials</h1>
+    <p>Two inspection tiers, seven deep-check add-ons, and the $249 brake special. Every offer below is a coupon: the description, the disclaimer, and the terms are all on the card — no surprises at the counter. Book online here, or pay on our <a href="/pay">/pay page</a>.</p>
+  </div>
+
+  <!-- Rotating specials carousel (self-contained; the homepage banner rotation
+       in public/banners.json also carries these offers) -->
+  <div class="carousel" id="specials-carousel" aria-label="Current specials">
+    <div class="carousel-track" id="carousel-track">
+      <div class="slide">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v2h18V7L12 2z"/><path d="M5 9v10M19 9v10M9 9v10M15 9v10M3 19h18"/></svg></div>
+        <div>
+          <div class="price">$199.99 + tax</div>
+          <h2>Inspection Plus (Tier 2) — Any 2 Add-Ons Included</h2>
+          <p>The full Vehicle Wellness Inspection plus your choice of ANY TWO add-on inspections — $119.98 of add-ons bundled into one tier price.</p>
+          <a class="btn" href="#coupon-svc-inspection-plus">See the Coupon</a>
+        </div>
+      </div>
+      <div class="slide">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="6.4" r="1" fill="currentColor"/><circle cx="12" cy="17.6" r="1" fill="currentColor"/><circle cx="6.4" cy="12" r="1" fill="currentColor"/><circle cx="17.6" cy="12" r="1" fill="currentColor"/></svg></div>
+        <div>
+          <div class="price">$249*</div>
+          <h2>$249 Brake Special — Pads &amp; Rotors, One Axle</h2>
+          <p>New pads AND rotors on one axle, parts and labor, for compact cars.* Other vehicle classes priced by class and confirmed before work begins.</p>
+          <a class="btn" href="#coupon-svc-brake-special-249">See the Coupon</a>
+          <div class="fineprint">*See coupon for vehicle-class pricing and full terms.</div>
+        </div>
+      </div>
+      <div class="slide">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4a2 2 0 0 1 6 0"/><path d="m9 13 2 2 4-4"/></svg></div>
+        <div>
+          <div class="price">$99.99 + tax</div>
+          <h2>Vehicle Wellness Inspection (Tier 1)</h2>
+          <p>30–45 minutes of basic visual checks — tires, lights, fluids, belts, brakes, steering &amp; suspension. Wheels stay on, nothing comes apart. Or $110 online/card, tax included.</p>
+          <a class="btn" href="#coupon-svc-dvi-wellness">See the Coupon</a>
+        </div>
+      </div>
+      <div class="slide">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 2v3M14 2v3M10 19v3M14 19v3M2 10h3M2 14h3M19 10h3M19 14h3"/><path d="m10.5 12.5 1.2 1.2 2.3-2.4"/></svg></div>
+        <div>
+          <div class="price">$59.99 + tax</div>
+          <h2>Deep-Dive Computer Scan</h2>
+          <p>Not the free light read. Our check-engine-light code read stays FREE — this paid add-on scans every system and module, with a printed report.</p>
+          <a class="btn" href="#coupon-svc-addon-deep-scan">See the Coupon</a>
+        </div>
+      </div>
+      <div class="slide">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg></div>
+        <div>
+          <div class="price">$59.99 each + tax</div>
+          <h2>À La Carte Add-Ons — 7 Deep Checks</h2>
+          <p>Wheels-off suspension, A/C, cooling, brake lines &amp; leaks, battery &amp; charging, deep-dive scan, underbody &amp; exhaust. Add any of them to your inspection — or get two included with Tier 2.</p>
+          <a class="btn" href="#addons">See the Add-Ons</a>
+        </div>
+      </div>
+    </div>
+    <button class="carousel-btn prev" id="carousel-prev" aria-label="Previous special">‹</button>
+    <button class="carousel-btn next" id="carousel-next" aria-label="Next special">›</button>
+    <div class="carousel-dots" id="carousel-dots"></div>
+  </div>
+
+  <div class="free-strip">
+    <div><strong>FREE Check Engine Light Code Read — always free.</strong> We pull the code behind your warning light and explain it in plain English, no obligation. (The paid Deep-Dive Computer Scan below is the separate, in-depth all-module service.)</div>
+    <button type="button" class="btn" data-book="svc-free-cel-scan">Book the Free Read</button>
+  </div>
+
+  <h2 class="section-title">Inspection Tiers</h2>
+  <p class="section-sub">Start with Tier 1, or take Tier 2 and bundle any two add-ons. Prices are + Washington sales tax unless a card says otherwise; Tier 1 is $110 online/card with tax included.</p>
+  <div class="grid-2col" id="tiers-grid"><p style="color:var(--text-secondary)">Loading coupons…</p></div>
+
+  <h2 class="section-title" id="addons">À La Carte Add-Ons — $59.99 Each</h2>
+  <p class="section-sub">Add-ons are performed with a Tier 1 or Tier 2 inspection visit. Pick any two and they are included in Tier 2 — or add them one at a time to Tier 1.</p>
+  <div class="grid" id="addons-grid"><p style="color:var(--text-secondary)">Loading coupons…</p></div>
+
+  <h2 class="section-title">Specials</h2>
+  <p class="section-sub">Classified pricing, asterisks and all — the fine print is on the coupon, before you book.</p>
+  <div class="grid-2col" id="specials-grid"><p style="color:var(--text-secondary)">Loading coupons…</p></div>
+
+  <div class="note-box"><strong>How booking &amp; payment work:</strong> tap “Book &amp; Pay Online” on any coupon and reserve your bay slot — if online card payment is available for that service you will be sent to secure checkout; otherwise your booking is confirmed and you can pay ahead on our <a href="/pay">/pay page</a> (each offer there has its own PayPal button and offer code) or pay in the shop. After paying on /pay, text your name and what you paid for to <a href="sms:+12532454206">(253) 245-4206</a> so we can match your payment.</div>
+
+  <div class="fineprint-block" id="fineprint-block"></div>
+</div>
+
+<footer>
+  <div class="in">
+    <strong style="color:#fff">Aldridge Auto's Service &amp; Repair</strong> • 5115 66th St W, Unit B, University Place, WA 98467<br />
+    Phone / Text: <a href="tel:+12532454206">(253) 245-4206</a> • Hours: Mon–Fri 12:00 PM – 6:00 PM • Sat–Sun 2:00 PM – 5:00 PM<br />
+    <a href="/pay">Pay Online</a> • <a href="/">Homepage</a> • <a href="/privacy-policy">Privacy Policy</a> • <a href="/terms-and-conditions">Terms &amp; Conditions</a>
+  </div>
+</footer>
+
+<!-- Booking dialog (mirrors the shop-services booking flow in
+     public/sourcing-storefront.js: POST /api/services/book, redirect to
+     stripe_checkout_url when one is returned) -->
+<div class="modal-backdrop" id="booking-backdrop" role="dialog" aria-modal="true" aria-labelledby="booking-title">
+  <div class="modal">
+    <button class="close-x" id="booking-close" aria-label="Close">×</button>
+    <div style="font-size:.7rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--brand-amber-hover)">Instant Bay Reservation • 5115 66th St W, Bldg B • 98467</div>
+    <h2 id="booking-title">Book</h2>
+    <p class="sub" id="booking-sub"></p>
+    <form id="booking-form">
+      <div class="form-group" id="addon-picks-group" style="display:none">
+        <label>Your 2 Included Add-On Picks (or decide at check-in)</label>
+        <input class="input" name="addon_picks" placeholder="e.g. Wheels-off suspension + Deep-dive scan" />
+      </div>
+      <div class="grid-2">
+        <div class="form-group"><label>Full Name *</label><input class="input" name="customer_name" required placeholder="Alex Rivera" /></div>
+        <div class="form-group"><label>Mobile Phone (SMS Confirmation) *</label><input class="input" name="phone" required placeholder="(253) 555-0148" /></div>
+      </div>
+      <div class="grid-2">
+        <div class="form-group"><label>Email</label><input class="input" type="email" name="email" placeholder="alex@email.com" /></div>
+        <div class="form-group"><label>Vehicle (Year Make Model)</label><input class="input" name="vehicle_ymm" placeholder="2012 Toyota 4Runner" /></div>
+      </div>
+      <div class="grid-2">
+        <div class="form-group"><label>Preferred Date</label><input class="input" type="date" name="preferred_date" id="booking-date" /></div>
+        <div class="form-group"><label>Preferred Time</label>
+          <select class="select" name="preferred_time">
+            <option>12:00 PM</option><option selected>01:00 PM</option><option>02:30 PM</option>
+            <option>04:00 PM</option><option>05:00 PM</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group"><label>Notes (Optional)</label><input class="input" name="notes" placeholder="Any noises, codes, or concerns..." /></div>
+      <div id="booking-result"></div>
+      <button type="submit" class="btn" style="width:100%">Confirm Instant Reservation</button>
+      <p style="font-size:.74rem;color:var(--text-muted);margin:.6rem 0 0">Shop hours: Mon–Fri 12:00 PM – 6:00 PM • Sat–Sun 2:00 PM – 5:00 PM. We confirm by text. Prices + WA tax unless stated; pay ahead on <a href="/pay">/pay</a> or in the shop.</p>
+    </form>
+  </div>
+</div>
+
+<script>
+(function () {
+  var ICONS = {
+    tier: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4a2 2 0 0 1 6 0"/><path d="m9 13 2 2 4-4"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v2h18V7L12 2z"/><path d="M5 9v10M19 9v10M9 9v10M15 9v10M3 19h18"/></svg>',
+    brake: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="6.4" r="1" fill="currentColor"/><circle cx="12" cy="17.6" r="1" fill="currentColor"/><circle cx="6.4" cy="12" r="1" fill="currentColor"/><circle cx="17.6" cy="12" r="1" fill="currentColor"/></svg>',
+    suspension: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.4"/><path d="M12 3.5v6M12 14.5v6M3.5 12h6M14.5 12h6"/></svg>',
+    ac: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M4 6l16 12M20 6L4 18M12 2l-2 3M12 2l2 3M12 22l-2-3M12 22l2-3"/></svg>',
+    cooling: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4a2 2 0 1 1 4 0v9.3a4.5 4.5 0 1 1-4 0V4z"/><circle cx="12" cy="17.5" r="1.6" fill="currentColor"/></svg>',
+    leak: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3s6 6.6 6 11a6 6 0 1 1-12 0c0-4.4 6-11 6-11z"/><path d="M9.5 14a2.5 2.5 0 0 0 2.5 2.5"/></svg>',
+    battery: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="8" width="19" height="11" rx="2"/><path d="M6 8V5.5h4V8M14 5.5h4V8"/><path d="M12.6 10.5 10.4 14h2l-1 3 3.4-4h-2.1l1-2.5z" fill="currentColor" stroke="none"/></svg>',
+    scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 2v3M14 2v3M10 19v3M14 19v3M2 10h3M2 14h3M19 10h3M19 14h3"/><path d="m10.5 12.5 1.2 1.2 2.3-2.4"/></svg>',
+    underbody: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15l1.8-5.2A2 2 0 0 1 6.7 8.5h10.6a2 2 0 0 1 1.9 1.3L21 15"/><path d="M3 15h18M3 15v3M21 15v3M6 18h12"/><circle cx="7.5" cy="18" r="1.4"/><circle cx="16.5" cy="18" r="1.4"/></svg>',
+    free: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a8 8 0 1 1 16 0"/><path d="M12 14l4-4"/><path d="M2.5 18h19"/></svg>'
+  };
+  var ICON_BY_ID = {
+    'svc-dvi-wellness': 'tier',
+    'svc-inspection-plus': 'plus',
+    'svc-brake-special-249': 'brake',
+    'svc-addon-wheels-off-suspension': 'suspension',
+    'svc-addon-ac-check': 'ac',
+    'svc-addon-cooling-check': 'cooling',
+    'svc-addon-brake-lines-leak': 'leak',
+    'svc-addon-battery-charging': 'battery',
+    'svc-addon-deep-scan': 'scan',
+    'svc-addon-underbody-exhaust': 'underbody',
+    'svc-free-cel-scan': 'free'
+  };
+  var offersById = {};
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function couponCard(svc) {
+    offersById[svc.id] = svc;
+    var includes = (svc.includes || []).map(function (i) { return '<li>' + esc(i) + '</li>'; }).join('');
+    return '' +
+      '<article class="coupon" id="coupon-' + esc(svc.id) + '">' +
+        '<div class="coupon-top">' +
+          '<div class="ic">' + (ICONS[ICON_BY_ID[svc.id]] || ICONS.tier) + '</div>' +
+          '<div><div class="price">' + esc(svc.price_label) + '</div><div class="duration">' + esc(svc.duration_label || '') + '</div></div>' +
+        '</div>' +
+        '<div class="badge">' + esc(svc.badge || 'COUPON') + '</div>' +
+        '<h3>' + esc(svc.name) + '</h3>' +
+        '<p class="summary">' + esc(svc.summary || '') + '</p>' +
+        (includes ? '<ul>' + includes + '</ul>' : '') +
+        (svc.disclaimer ? '<div class="disclaimer">' + esc(svc.disclaimer) + '</div>' : '') +
+        '<div class="terms"><strong>Coupon terms:</strong> ' + esc(svc.coupon_terms || '') + ' ' + esc(svc.coupon_boilerplate || '') + '</div>' +
+        '<div class="actions">' +
+          '<button type="button" class="btn" data-book="' + esc(svc.id) + '">Book &amp; Pay Online</button>' +
+          '<a class="btn btn-outline" href="/pay">Pay on /pay</a>' +
+          '<span class="code" title="Put this code in your PayPal note on /pay">' + esc(svc.code || '') + '</span>' +
+        '</div>' +
+      '</article>';
+  }
+
+  function renderOffers(d) {
+    document.getElementById('tiers-grid').innerHTML = (d.tiers || []).map(couponCard).join('');
+    document.getElementById('addons-grid').innerHTML = (d.addons || []).map(couponCard).join('');
+    document.getElementById('specials-grid').innerHTML = d.brake_special ? couponCard(d.brake_special) : '';
+    if (d.free_cel_scan) offersById[d.free_cel_scan.id] = d.free_cel_scan;
+    document.getElementById('fineprint-block').innerHTML =
+      '<strong>Coupon terms (all offers):</strong> ' + esc(d.coupon_terms || '') + ' ' + esc(d.coupon_boilerplate || '');
+    wireBookButtons();
+  }
+
+  function loadError() {
+    var msg = '<p style="color:#B91C1C;font-weight:700">Coupons could not load — please call or text us at <a href="tel:+12532454206">(253) 245-4206</a> and we will book you in.</p>';
+    document.getElementById('tiers-grid').innerHTML = msg;
+    document.getElementById('addons-grid').innerHTML = '';
+    document.getElementById('specials-grid').innerHTML = '';
+  }
+
+  fetch('/api/inspections/offers')
+    .then(function (r) { return r.json(); })
+    .then(function (d) { if (d && d.ok) renderOffers(d); else loadError(); })
+    .catch(loadError);
+
+  /* ---------- Booking dialog ---------- */
+  var backdrop = document.getElementById('booking-backdrop');
+  var form = document.getElementById('booking-form');
+  var currentSvc = null;
+
+  function openBooking(serviceId) {
+    var svc = offersById[serviceId];
+    if (!svc) return;
+    currentSvc = svc;
+    document.getElementById('booking-title').textContent = svc.name;
+    document.getElementById('booking-sub').textContent = svc.price_label + ' • ' + (svc.duration_label || '');
+    document.getElementById('addon-picks-group').style.display = svc.id === 'svc-inspection-plus' ? 'block' : 'none';
+    document.getElementById('booking-result').innerHTML = '';
+    var dateEl = document.getElementById('booking-date');
+    if (dateEl && !dateEl.value) dateEl.value = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    backdrop.classList.add('open');
+  }
+  function closeBooking() { backdrop.classList.remove('open'); }
+  document.getElementById('booking-close').addEventListener('click', closeBooking);
+  backdrop.addEventListener('click', function (e) { if (e.target === backdrop) closeBooking(); });
+
+  function wireBookButtons() {
+    document.querySelectorAll('[data-book]').forEach(function (btn) {
+      if (btn.dataset.wired) return;
+      btn.dataset.wired = '1';
+      btn.addEventListener('click', function () { openBooking(btn.getAttribute('data-book')); });
+    });
+  }
+  wireBookButtons();
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (!currentSvc) return;
+    var body = {};
+    new FormData(form).forEach(function (v, k) { body[k] = v; });
+    body.service_id = currentSvc.id;
+    if (body.addon_picks) {
+      body.notes = ('Tier 2 add-on picks: ' + body.addon_picks + (body.notes ? ' | ' + body.notes : '')).trim();
+      delete body.addon_picks;
+    }
+    var out = document.getElementById('booking-result');
+    out.innerHTML = '<p style="color:#475569;font-weight:700">Confirming your bay reservation…</p>';
+    fetch('/api/services/book', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        if (!res.ok || !res.d.ok) throw new Error(res.d.error || 'Could not confirm booking');
+        var d = res.d;
+        if (d.stripe_checkout_url) { window.location.href = d.stripe_checkout_url; return; }
+        out.innerHTML =
+          '<div class="result-ok">' +
+            '<div style="font-size:.73rem;font-weight:700;color:#15803D;text-transform:uppercase">Confirmed • Booking Code ' + esc(d.booking_code) + '</div>' +
+            '<h4 style="margin:.2rem 0 .35rem">' + esc(d.service.name) + ' — ' + esc(d.service.price_label) + '</h4>' +
+            '<p style="margin:0;font-size:.84rem;color:#475569">Scheduled for <strong>' + esc(d.appointment.preferred_date) + ' at ' + esc(d.appointment.preferred_time) + '</strong><br/>' + esc(d.appointment.location) + '<br/>Pay ahead on <a href="/pay">/pay</a> (offer code <strong>' + esc(currentSvc.code || '') + '</strong>) or pay in the shop.</p>' +
+          '</div>';
+      })
+      .catch(function (err) { out.innerHTML = '<div class="result-err">' + esc(err.message) + '</div>'; });
+  });
+
+  /* ---------- Carousel ---------- */
+  var track = document.getElementById('carousel-track');
+  var slides = track.children.length;
+  var dotsHost = document.getElementById('carousel-dots');
+  var idx = 0, timer = null;
+  for (var i = 0; i < slides; i++) {
+    var b = document.createElement('button');
+    b.setAttribute('aria-label', 'Go to special ' + (i + 1));
+    (function (n) { b.addEventListener('click', function () { go(n); restart(); }); })(i);
+    dotsHost.appendChild(b);
+  }
+  function go(n) {
+    idx = (n + slides) % slides;
+    track.style.transform = 'translateX(-' + idx * 100 + '%)';
+    Array.prototype.forEach.call(dotsHost.children, function (d, j) { d.classList.toggle('active', j === idx); });
+  }
+  function restart() { clearInterval(timer); timer = setInterval(function () { go(idx + 1); }, 6000); }
+  document.getElementById('carousel-prev').addEventListener('click', function () { go(idx - 1); restart(); });
+  document.getElementById('carousel-next').addEventListener('click', function () { go(idx + 1); restart(); });
+  var carouselEl = document.getElementById('specials-carousel');
+  carouselEl.addEventListener('mouseenter', function () { clearInterval(timer); });
+  carouselEl.addEventListener('mouseleave', restart);
+  go(0); restart();
+})();
+</script>
+</body>
+</html>

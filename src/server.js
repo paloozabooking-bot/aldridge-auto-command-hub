@@ -181,7 +181,8 @@ const {
   listPartSourcingRequests,
   updatePartSourcingRequestByStaff,
   runGuidedHelperRecommendation,
-  bookShopService
+  bookShopService,
+  getInspectionOffers
 } = require('./sourcing-services');
 const {
   getConnectorStatuses,
@@ -584,6 +585,7 @@ const server = http.createServer(async (req, res) => {
         `<url><loc>${canonicalBase}/uhaul-university-place-wa</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
         `<url><loc>${canonicalBase}/rack-em-for-jade</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
         `<url><loc>${canonicalBase}/pay</loc><lastmod>${todayIso}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>`,
+        `<url><loc>${canonicalBase}/inspections</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
         `<url><loc>${canonicalBase}/privacy-policy</loc><lastmod>${todayIso}</lastmod><changefreq>monthly</changefreq><priority>0.6</priority></url>`,
         `<url><loc>${canonicalBase}/terms-and-conditions</loc><lastmod>${todayIso}</lastmod><changefreq>monthly</changefreq><priority>0.6</priority></url>`,
         `<url><loc>${canonicalBase}/?view=parts</loc><lastmod>${todayIso}</lastmod><changefreq>daily</changefreq><priority>0.85</priority></url>`,
@@ -4342,6 +4344,14 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // Inspection Tiers & Specials offers for public/inspections.html
+    // (tiers + brake special come from SHOP_SERVICES_CATALOG; add-ons from
+    // INSPECTION_ADDONS; every offer carries the standing coupon terms).
+    if (method === 'GET' && pathname === '/api/inspections/offers') {
+      sendJson(res, 200, { ok: true, ...getInspectionOffers() });
+      return;
+    }
+
     if (method === 'POST' && pathname === '/api/services/book') {
       try {
         const b = JSON.parse((await readRawBody(req)) || '{}');
@@ -5827,6 +5837,27 @@ const server = http.createServer(async (req, res) => {
       }
       sendJson(res, 404, { error: 'Review thumbnail not found' });
       return;
+    }
+
+    // Inspection Tiers & Specials — self-contained coupons page at /inspections
+    // (renders its offers from GET /api/inspections/offers; bookings post to
+    // /api/services/book, payment cards live on /pay)
+    if ((method === 'GET' || method === 'HEAD') && (pathname === '/inspections' || pathname === '/inspections/')) {
+      const pageFilePath = path.join(PUBLIC_DIR, 'inspections.html');
+      if (fs.existsSync(pageFilePath) && fs.statSync(pageFilePath).isFile()) {
+        const stat = fs.statSync(pageFilePath);
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': stat.size,
+          'Cache-Control': 'no-cache'
+        });
+        if (method === 'HEAD') {
+          res.end();
+        } else {
+          fs.createReadStream(pageFilePath).pipe(res);
+        }
+        return;
+      }
     }
 
     // Rack 'Em for Jade — Pool Challenge Games (self-contained page at /jade-games)

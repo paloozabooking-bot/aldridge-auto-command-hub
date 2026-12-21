@@ -36,6 +36,16 @@ const FALLBACK_BANNER_CFG = {
       id: 'house-uhaul', image: null, label: 'U-Haul Rentals at Aldridge Auto',
       link: '/uhaul-university-place-wa', paid: false, slots: ['home', 'jade', 'pay'], sponsor: null,
       text: 'Trucks, trailers and tow dollies — U-Haul Neighborhood Dealer #046117 in University Place, WA. Reserve yours today.'
+    },
+    {
+      id: 'house-inspection-plus', image: null, label: 'Inspection Plus — $199.99 + tax: Wellness Inspection + any 2 add-ons',
+      link: '/inspections', paid: false, slots: ['home', 'pay'], sponsor: null,
+      text: 'Tier 2 inspection bundle: the $99.99 Vehicle Wellness Inspection plus your choice of two $59.99 add-on inspections. See all tiers, add-ons & coupons.'
+    },
+    {
+      id: 'house-brake-special-249', image: null, label: '$249 Brake Special — pads & rotors, one axle*',
+      link: '/inspections', paid: false, slots: ['home'], sponsor: null,
+      text: 'New pads and rotors on one axle for $249* on compact cars at Aldridge Auto, University Place. *Vehicle-class pricing & terms apply — see the coupon.'
     }
   ]
 };
@@ -828,9 +838,9 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
 
       <div class="grid-2">
         <div class="card">
-          <h2 style="margin-top:0;">Vehicle Inspection &mdash; $110</h2>
-          <p>Our full vehicle inspection. The online/card price is <strong>$110 with tax</strong> &mdash; or pay <strong>$99.99 cash in the shop</strong>. Use the button below to pay online and we will have your inspection on the books.</p>
-          <p style="margin-bottom:0;"><a class="btn" href="https://paypal.me/ChrisAldridge883/110">Vehicle Inspection &mdash; $110 (online price; $99.99 cash in shop)</a></p>
+          <h2 style="margin-top:0;">Tier 1 &mdash; Vehicle Wellness Inspection &mdash; $110</h2>
+          <p>Our base inspection tier: a <strong>basic visual inspection</strong> (30&ndash;45 minutes &mdash; wheels stay on, nothing is taken apart, no electrical diagnostics). The online/card price is <strong>$110 with tax</strong> &mdash; or pay <strong>$99.99 + tax cash in the shop</strong>. Use the button below to pay online and we will have your inspection on the books.</p>
+          <p style="margin-bottom:0;"><a class="btn" href="https://paypal.me/ChrisAldridge883/110">Vehicle Wellness Inspection &mdash; $110 (online price; $99.99 + tax cash in shop)</a></p>
         </div>
 
         <div class="card">
@@ -843,6 +853,40 @@ function renderLandingPage(slug, settings, items, donors, baseUrl) {
           </ol>
           <p style="margin-bottom:0;"><a class="btn" href="https://paypal.me/ChrisAldridge883">Pay an Invoice via PayPal</a></p>
         </div>
+      </div>
+
+      <div class="card" style="margin-top:1rem;">
+        <h2 style="margin-top:0;">Inspection Tiers, Add-Ons &amp; Specials</h2>
+        <p style="margin-bottom:0;">Every inspection offer is a coupon &mdash; full descriptions, disclaimers, and terms are on our <a href="/inspections"><strong>Inspections &amp; Specials page</strong></a>, where you can also book online. To pay for an offer here instead: tap its button, <strong>enter the amount shown plus Washington sales tax</strong>, and <strong>put the offer code in the PayPal note</strong> so we can match your payment.</p>
+      </div>
+
+      <div class="grid-2" style="margin-top:1rem;">
+        <div class="card">
+          <h2 style="margin-top:0;">Tier 2 &mdash; Inspection Plus &mdash; $199.99 + tax</h2>
+          <p>The Tier 1 Vehicle Wellness Inspection <strong>plus your choice of ANY TWO add-on inspections</strong> ($59.99 each on their own). Name your two picks in the PayPal note after the offer code.</p>
+          <p style="margin-bottom:0;"><a class="btn" href="https://paypal.me/ChrisAldridge883">Inspection Plus &mdash; enter $199.99 + tax, note: INSP-PLUS-199</a></p>
+        </div>
+
+        <div class="card">
+          <h2 style="margin-top:0;">$249 Brake Special &mdash; One Axle, Pads &amp; Rotors*</h2>
+          <p>New pads <strong>and</strong> rotors on one axle (front or rear). *$249 covers compact cars; mid-size, SUV, truck &amp; other classes are priced by vehicle class and confirmed in writing before work begins.</p>
+          <p style="margin-bottom:0;"><a class="btn" href="https://paypal.me/ChrisAldridge883">Brake Special &mdash; enter amount + tax, note: BRK-SPEC-249</a></p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:1rem;">
+        <h2 style="margin-top:0;">À La Carte Add-Ons &mdash; $59.99 each + tax</h2>
+        <p>Add any of these to a Tier 1 or Tier 2 inspection visit. Enter <strong>$59.99 plus tax per add-on</strong> and put the add-on code(s) in the PayPal note:</p>
+        <ul>
+          <li><strong>ADD-SUSP-5999</strong> &mdash; Wheels-Off Suspension Inspection</li>
+          <li><strong>ADD-AC-5999</strong> &mdash; A/C System Check</li>
+          <li><strong>ADD-COOL-5999</strong> &mdash; Cooling System Check</li>
+          <li><strong>ADD-LEAK-5999</strong> &mdash; Brake Lines &amp; Leak Inspection</li>
+          <li><strong>ADD-BATT-5999</strong> &mdash; Battery &amp; Charging System Test</li>
+          <li><strong>ADD-SCAN-5999</strong> &mdash; Deep-Dive Computer Scan (the in-depth all-module scan &mdash; not the free check-engine-light code read, which stays free)</li>
+          <li><strong>ADD-UNDER-5999</strong> &mdash; Underbody &amp; Exhaust Inspection</li>
+        </ul>
+        <p style="margin-bottom:0;"><a class="btn" href="https://paypal.me/ChrisAldridge883">Pay for Add-Ons via PayPal</a></p>
       </div>
 
       <div class="card" style="margin-top:1rem;">
