@@ -20,6 +20,7 @@
 // validation, parameterized queries only.
 
 const { db } = require('./db');
+const { handleDuelApi } = require('./jade-duels');
 
 const ALLOWED_ORIGIN = 'https://muse.ai';
 const GAMES = new Set(['frenzy', 'speedpool', 'tenball']);
@@ -151,6 +152,10 @@ async function handleJadeApi({ req, res, method, pathname, urlObj, sendJson, rea
   }
 
   try {
+    if (pathname.startsWith('/api/jade/duels/')) {
+      const handledDuel = await handleDuelApi({ req, res, method, pathname, urlObj, sendJson, readRawBody, cors });
+      if (handledDuel) return true;
+    }
     if (method === 'POST' && pathname === '/api/jade/scores') {
       let body;
       try {
