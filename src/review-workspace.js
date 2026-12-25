@@ -2449,6 +2449,7 @@ async function backfillAllActiveSkusPricingAndLabor(opts = {}) {
   const activeRows = db.prepare("SELECT * FROM inventory_items WHERE status = 'active' ORDER BY price_we_pull DESC, id ASC").all();
   let updatedCount = 0;
   let coreItemsCount = 0;
+  let skippedMirroredCount = 0;
   const overrideUpdatedSkus = [];
   const sampleUpdated = [];
   const shopifyPushes = [];
@@ -2473,6 +2474,21 @@ async function backfillAllActiveSkusPricingAndLabor(opts = {}) {
   `);
 
   for (const row of activeRows) {
+    // Dec 24, 2026 (post-deploy fix): Shopify-mirrored rows are owned by
+    // src/shopify-sync.js (Shopify is the single source of truth). This legacy
+    // backfill runs at EVERY boot (server.js step 4c) and was rewriting
+    // mirrored rows from CANONICAL_ITEM_OVERRIDES — Item #1's price_we_pull
+    // snapped back to $1,650 and its description was re-injected with the bay
+    // install disclaimer — and then PUSHED the rendered row to Shopify,
+    // re-appending the $5,149.80 install block to Shopify's own
+    // descriptionHtml, which the mirror sync then faithfully mirrored back.
+    // A permanent tug-of-war. Mirrored rows are skipped entirely here (same
+    // guard as catalog-enrichment); the push selection below also filters
+    // them out.
+    if (row.shopify_product_id) {
+      skippedMirroredCount++;
+      continue;
+    }
     const skuUpper = String(row.sku || '').trim().toUpperCase();
     const override = CANONICAL_ITEM_OVERRIDES[skuUpper] || null;
     const quote = resolveCanonicalPricingAndLabor(row, settings);
@@ -2547,6 +2563,9 @@ async function backfillAllActiveSkusPricingAndLabor(opts = {}) {
       try {
         const freshRow = db.prepare("SELECT * FROM inventory_items WHERE UPPER(sku) = ? AND status = 'active'").get(sku.toUpperCase());
         if (!freshRow) continue;
+        // Never push a Shopify-mirrored row back to Shopify from the legacy
+        // pricing pipeline (see the skip guard in the row loop above).
+        if (freshRow.shopify_product_id) continue;
         const pRes = await opts.pushSingleItemFn(hydrateInventoryItem(freshRow), settings, opts.uploadsDir);
         shopifyPushes.push({ sku: freshRow.sku, pushed: Boolean(pRes?.pushed), shopify_product_id: pRes?.shopify_product_id || freshRow.shopify_product_id || '' });
       } catch (err) {
@@ -2562,7 +2581,7 @@ async function backfillAllActiveSkusPricingAndLabor(opts = {}) {
       'backfill_all_active_skus',
       'ALL',
       'success',
-      `v33.3 Backfill (${actor}): scanned=${activeRows.length}, updated=${updatedCount}, core_items=${coreItemsCount}, overrides=${overrideUpdatedSkus.join(',') || 'none'}, shopify_pushed=${shopifyPushes.filter((p) => p.pushed).length}.`
+      `v33.3 Backfill (${actor}): scanned=${activeRows.length}, updated=${updatedCount}, core_items=${coreItemsCount}, overrides=${overrideUpdatedSkus.join(',') || 'none'}, shopify_pushed=${shopifyPushes.filter((p) => p.pushed).length}, shopify_mirrored_skipped=${skippedMirroredCount}.`
     );
   }
 
@@ -2571,6 +2590,7 @@ async function backfillAllActiveSkusPricingAndLabor(opts = {}) {
     dry_run: dryRun,
     total_active_scanned: activeRows.length,
     updated_count: updatedCount,
+    skipped_mirrored_count: skippedMirroredCount,
     core_items_count: coreItemsCount,
     override_skus_updated: overrideUpdatedSkus,
     shopify_pushes: shopifyPushes,

@@ -822,6 +822,15 @@ function stripBayInstallBlocks(text = '') {
 }
 
 function ensureBayInstallDisclaimerInDescription(text = '', item = {}, quote = {}) {
+  // Locked rule #10 (Dec 24, 2026): core-only items NEVER carry an install
+  // estimate/disclaimer in their description. Previously this function
+  // appended the canonical override's install disclaimer even for cores —
+  // one of the paths that kept resurrecting Item #1's $5,149.80 block.
+  const isCore =
+    quote.is_core === true ||
+    quote.condition_grade === 'core_rebuildable' ||
+    detectConditionGrade(item) === 'core_rebuildable';
+  if (isCore) return stripBayInstallBlocks(text);
   const disclaimer = quote.bay_install_disclaimer || item.bay_install_disclaimer || buildItemSpecificBayInstallDisclaimer(item, quote);
   if (!disclaimer) return String(text || '').trim();
   const baseCleaned = stripBayInstallBlocks(text);
@@ -837,6 +846,10 @@ function ensureBayInstallDisclaimerInDescription(text = '', item = {}, quote = {
 
 function renderBayInstallHtmlBlock(quote = {}) {
   if (!quote || !quote.bay_install_disclaimer || Number(quote.labor_hours || 0) <= 0) return '';
+  // Locked rule #10 (Dec 24, 2026): no install-estimate block for core-only
+  // items, on any surface — including Shopify pushes, whose rendered HTML
+  // previously re-appended Item #1's $5,149.80 block to Shopify itself.
+  if (quote.is_core === true || quote.condition_grade === 'core_rebuildable') return '';
   const hoursFmt = Number.isInteger(Number(quote.labor_hours))
     ? Number(quote.labor_hours).toFixed(1)
     : Number(quote.labor_hours).toFixed(2).replace(/0$/, '');

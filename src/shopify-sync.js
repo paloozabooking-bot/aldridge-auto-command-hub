@@ -505,6 +505,13 @@ function mapProductToFields(node, existing) {
     height_in: heightIn,
     shipping_class: shippingClass,
     price_we_pull: price,
+    // Dec 24, 2026 (post-deploy fix): price_self_pull is a Shopify-owned price
+    // tier too. It was previously only written on INSERT (as compareAtPrice),
+    // so pre-existing rows kept their legacy value forever (Item #1 stayed at
+    // $1,650 while Shopify's variant price was $500). Converge it to the
+    // Shopify variant price on BOTH paths, exactly like price_we_pull — the
+    // compare-at/list price lives in compare_at_price, not in a pull tier.
+    price_self_pull: price,
     compare_at_price: compareAtRaw,
     photos_json: JSON.stringify(photoUrls),
     verified_vin: donor.vin,
@@ -522,7 +529,7 @@ const UPDATE_COLUMNS = [
   'fitment_years', 'fitment_make', 'fitment_model', 'fitment_engine', 'fitment_notes',
   'description', 'bin_location',
   'weight_lbs', 'length_in', 'width_in', 'height_in', 'shipping_class',
-  'price_we_pull', 'compare_at_price', 'photos_json',
+  'price_we_pull', 'price_self_pull', 'compare_at_price', 'photos_json',
   'verified_vin', 'intake_session_id', 'intake_source', 'donor_vehicle_id'
 ];
 
@@ -587,7 +594,7 @@ function upsertProduct(node, tombstones, now) {
       f.oem_part_number, f.interchange_number, f.hollander_number,
       f.donor_vehicle_id, f.fitment_years, f.fitment_make, f.fitment_model, f.fitment_engine, f.fitment_notes,
       f.description, f.bin_location, securityMarkFor(f.sku),
-      f.photos_json, f.compare_at_price !== null ? f.compare_at_price : f.price_we_pull,
+      f.photos_json, f.price_self_pull,
       f.price_we_pull, f.compare_at_price,
       f.core_only ? 0 : 1, f.core_only ? f.price_we_pull : 0,
       f.core_only ? f.price_we_pull : 0,
