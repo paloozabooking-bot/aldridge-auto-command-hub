@@ -530,9 +530,11 @@ function buildRichStructuredDescription(item = {}, settings = {}) {
       ? 'New OEM factory replacement component with intact mounting points and clean finish.'
       : `Inspected Used OEM ${item.category || 'component'} removed from verified donor vehicle with intact mounting tabs and connectors; inspect all photos for exact cosmetic condition.`);
 
-  const mpnLine = hasStampedMpn
+  // Dec 24, 2026: no stamped MPN on file -> no MPN line at all. Never print a
+  // synthesized "OEM Reference Code" (that was the synthetic-MPN generator).
+  const mpnLine = hasStampedMpn && mpn
     ? `Stamped OEM Part Number: ${mpn}${item.interchange_number ? ` (Interchange: ${item.interchange_number})` : ''}.`
-    : `OEM Reference Code: ${mpn}.`;
+    : '';
 
   const fitmentSentence = fitmentLine
     ? `Donor Vehicle Fitment: ${fitmentLine}${donorVin.length === 17 ? ` (Donor VIN: ${donorVin})` : ''}.`
@@ -565,6 +567,7 @@ function enrichAllActiveInventoryInDb() {
   let updatedCount = 0;
   let complianceBlockedCount = 0;
   let pendingVerificationCount = 0;
+  let shopifyMirroredSkippedCount = 0;
   const blockedSkus = [];
   const pendingSkus = [];
 
@@ -623,6 +626,17 @@ function enrichAllActiveInventoryInDb() {
         pendingStmt.run(dupNote, now, row.id);
         pendingVerificationCount++;
         pendingSkus.push({ sku: row.sku, title: row.title, reasons: ['Duplicate physical part photo quarantined'] });
+        continue;
+      }
+
+      // Dec 24, 2026: Shopify-mirrored rows are owned by src/shopify-sync.js.
+      // Local enrichment must NEVER rewrite their catalog fields (description,
+      // MPN, fitment, dims, prices, install totals) — that regeneration loop is
+      // what kept resurrecting synthetic MPNs and install blocks in the feeds
+      // after every Shopify-side fix. Ghost/prohibited/duplicate enforcement
+      // above still applies to every row.
+      if (row.shopify_product_id) {
+        shopifyMirroredSkippedCount++;
         continue;
       }
 
@@ -831,6 +845,7 @@ function enrichAllActiveInventoryInDb() {
     pending_verification_count: finalCounts.pending_verification || 0,
     pending_verification_skus: pendingSkus,
     duplicate_archived_count: finalCounts.duplicate_archived || 0,
+    shopify_mirrored_skipped_count: shopifyMirroredSkippedCount,
     deduplication: dedupeResult
   };
 }
@@ -1119,6 +1134,17 @@ function findCatalogDuplicateGroups({ includePending = false } = {}) {
     for (let j = i + 1; j < n; j++) {
       const a = meta[i];
       const b = meta[j];
+
+      // Dec 24, 2026: two DISTINCT Shopify products are two distinct listings.
+      // Shopify is the single source of truth (src/shopify-sync.js) — backend
+      // dedupe must never merge/archive one Shopify product into another.
+      // This guard matters now: the old synthetic MPNs accidentally blocked
+      // rule 2 below (every pair had "distinct MPNs"); with real Shopify data
+      // the coarse component key would archive legitimate same-donor parts
+      // (four different 4Runner transmissions, multiple seat pieces, clusters).
+      const aPid = String(a.row.shopify_product_id || '').trim();
+      const bPid = String(b.row.shopify_product_id || '').trim();
+      if (aPid && bPid && aPid !== bPid) continue;
 
       // 1. Visual / Photo Fingerprint match (URL overlap, SHA-256 byte match, or perceptual hash match)
       const visual = photosVisuallyOverlap(a.fps, b.fps);

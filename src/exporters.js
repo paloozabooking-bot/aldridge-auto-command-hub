@@ -378,7 +378,37 @@ function buildCleanInspectionSummary(item = {}) {
   return dedupeSentences(stripOffPlatformViolations(baseNote));
 }
 
+function plainTextFromStoredDescription(html) {
+  return String(html || '')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<\/(p|div|tr|li|h[1-6])>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+}
+
 function buildCleanPlainListingDesc(item, settings, { includeBayInstall = true } = {}) {
+  // Dec 24, 2026: Shopify is the single source of truth. inventory_items.description
+  // now stores Shopify's descriptionHtml verbatim (mirrored by src/shopify-sync.js),
+  // so the feeds serve THAT copy — converted to plain text, never regenerated,
+  // and never with a locally appended install disclaimer or spec block. The
+  // legacy regeneration path below remains only for rows with no stored
+  // description at all.
+  const storedDesc = String(item?.description || '').trim();
+  if (storedDesc) {
+    return plainTextFromStoredDescription(storedDesc).slice(0, 4900);
+  }
   const title80 = cleanListingTitle(item.title || '').slice(0, 80);
   const tax = resolvePartTaxonomyAndMetafields(item, settings);
   const dims = resolveExportDims(item);
@@ -1088,6 +1118,18 @@ function generateGoogleMerchantXml(items, settings, baseUrl) {
       .join('');
     const heavyPickupOnly = isHeavyLocalPickupItem(item, settings);
     const cleanDesc = buildCleanPlainListingDesc({ ...item, title: title80 }, settings);
+    // Dec 24, 2026: Shopify values only. compare_at_price (mirrored from
+    // Shopify compareAtPrice) becomes Google's list price + sale_price pair;
+    // an item with no real stamped MPN exports identifier_exists=no instead of
+    // a fabricated MPN.
+    const salePrice = Number(item.price_we_pull || 0);
+    const listPrice = Number(item.compare_at_price || 0);
+    const priceXml = listPrice > salePrice
+      ? `<g:price>${listPrice.toFixed(2)} USD</g:price>\n      <g:sale_price>${salePrice.toFixed(2)} USD</g:sale_price>`
+      : `<g:price>${salePrice.toFixed(2)} USD</g:price>`;
+    const mpnXml = tax.mpn
+      ? `<g:mpn>${xmlEscape(tax.mpn)}</g:mpn>\n      <g:identifier_exists>yes</g:identifier_exists>`
+      : `<g:identifier_exists>no</g:identifier_exists>`;
     return `    <item>
       <g:id>${xmlEscape(item.sku)}</g:id>
       <g:title>${xmlEscape(title80)}</g:title>
@@ -1098,10 +1140,9 @@ function generateGoogleMerchantXml(items, settings, baseUrl) {
       <g:age_group>adult</g:age_group>
       <g:gender>unisex</g:gender>
       <g:availability>in_stock</g:availability>
-      <g:price>${Number(item.price_we_pull || 0).toFixed(2)} USD</g:price>
+      ${priceXml}
       <g:brand>${xmlEscape(tax.brand)}</g:brand>
-      <g:mpn>${xmlEscape(tax.mpn)}</g:mpn>
-      <g:identifier_exists>yes</g:identifier_exists>
+      ${mpnXml}
       <g:google_product_category>${xmlEscape(tax.googleProductCategory)}</g:google_product_category>
       <g:color>${xmlEscape(tax.attributes.color)}</g:color>
       <g:material>${xmlEscape(tax.attributes.material)}</g:material>
@@ -3369,6 +3410,12 @@ function handleShopifyWebhook(topic, rawBody, hmacHeader) {
       logSync('inbound', 'shopify_webhook', 'product_deleted_auto_delist', item.sku, 'success', `Shopify products/delete removed ${item.sku} from active feeds.`);
     }
   } else if (normalizedTopic === 'products/update' && Array.isArray(payload.variants)) {
+    // Dec 24, 2026: queue a full-fidelity mirror resync of this product from
+    // Shopify (debounced) so edits made in Shopify propagate to /api/inventory
+    // and the export feeds within seconds — Shopify is the source of truth.
+    try {
+      require('./shopify-sync').queueShopifyProductResync(payload.id);
+    } catch (_) {}
     const shopifyStatus = String(payload.status || 'active').toLowerCase();
     const rawTagsStr = Array.isArray(payload.tags) ? payload.tags.join(',') : String(payload.tags || '');
     const isOverflowReserveDraft = shopifyStatus === 'draft' && /\bOverflow_294_Reserve\b/i.test(rawTagsStr);

@@ -688,6 +688,10 @@ ensureColumnExists('inventory_items', 'verified_vin', "TEXT DEFAULT ''");
 ensureColumnExists('inventory_items', 'intake_session_id', "TEXT DEFAULT ''");
 ensureColumnExists('inventory_items', 'intake_source', "TEXT DEFAULT ''");
 
+// Shopify compare-at (list) price, mirrored from Shopify by src/shopify-sync.js
+// (Dec 24, 2026: Shopify is the single source of truth for catalog data).
+ensureColumnExists('inventory_items', 'compare_at_price', 'REAL');
+
 // Boot-time VIN re-point migration (Dec 17, 2026 diagnosis): the 164 SKUs from the
 // 2004 Toyota 4Runner donor still carry the garbled VIN JTEBU14R040057212 in live DB
 // rows, while PR #28's allowlist only accepts the verified true VIN JTEBU14R440045312

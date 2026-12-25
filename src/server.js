@@ -473,21 +473,30 @@ function hydrateInventoryItem(row, donorMap = null) {
   const cfgNow = getSettings();
   const quote = resolveCanonicalPricingAndLabor(row, cfgNow);
   const bookTime = resolveCategoryBookTimeLabor(row, quote.labor_rate);
+  // Dec 24, 2026: Shopify is the source of truth (src/shopify-sync.js mirrors it
+  // into the row). Serve the mirrored compare-at price, never let a legacy
+  // synthetic MPN ("OEM-<YEAR><MAKE>-<CODE>") leak through the spread, and
+  // never attach install pricing to core-only items (locked rule #10 — the
+  // quote's is_core flag was previously ignored here, which is how Item #1's
+  // $5,149.80 install ghost survived in this feed).
+  const isCoreItem = Boolean(quote.is_core) || row.condition_grade === 'core_rebuildable';
   return {
     ...row,
+    oem_part_number: /^OEM-\d{4}[A-Z]{2,5}-/i.test(String(row.oem_part_number || '')) ? '' : row.oem_part_number,
+    compare_at_price: row.compare_at_price != null && Number(row.compare_at_price) > 0 ? Number(row.compare_at_price) : null,
     condition_grade: quote.condition_grade,
-    install_labor_hours: quote.labor_hours,
-    labor_hours: quote.labor_hours,
+    install_labor_hours: isCoreItem ? 0 : quote.labor_hours,
+    labor_hours: isCoreItem ? 0 : quote.labor_hours,
     labor_rate: quote.labor_rate,
-    bay_install_labor: quote.bay_install_labor,
-    bay_install_total: quote.bay_install_total,
-    bay_install_disclaimer: quote.bay_install_disclaimer,
+    bay_install_labor: isCoreItem ? 0 : quote.bay_install_labor,
+    bay_install_total: isCoreItem ? null : quote.bay_install_total,
+    bay_install_disclaimer: isCoreItem ? '' : quote.bay_install_disclaimer,
     pricing_labor_verified: Number(row.pricing_labor_verified || 0),
-    install_labor_range: bookTime.range,
-    install_labor_cost: quote.bay_install_labor,
-    install_labor_label: `Est. ${quote.labor_hours} book hrs @ $${quote.labor_rate.toFixed(2)}/hr ($${quote.bay_install_labor.toFixed(2)} labor)`,
+    install_labor_range: isCoreItem ? '' : bookTime.range,
+    install_labor_cost: isCoreItem ? 0 : quote.bay_install_labor,
+    install_labor_label: isCoreItem ? '' : `Est. ${quote.labor_hours} book hrs @ $${quote.labor_rate.toFixed(2)}/hr ($${quote.bay_install_labor.toFixed(2)} labor)`,
     install_is_major_drivetrain: bookTime.is_major_drivetrain,
-    price_pull_install: quote.bay_install_total,
+    price_pull_install: isCoreItem ? null : quote.bay_install_total,
     photos: cleanPhotos,
     qr_card_url: `/uploads/${qrFileName}`,
     qr_card_ready: fs.existsSync(path.join(UPLOADS_DIR, qrFileName)),
@@ -6161,6 +6170,15 @@ if (require.main === module) {
     setImmediate(() => {
       autoSyncKeepItemsOnStartup();
     });
+    // Shopify Mirror Sync (Dec 24, 2026): Shopify is the single source of truth.
+    // Full mirror sync shortly after boot, then every 15 minutes, so any change
+    // made in Shopify propagates to /api/inventory and the export feeds with no
+    // manual step. The products/update webhook also queues per-product resyncs.
+    try {
+      require('./shopify-sync').startShopifySyncScheduler();
+    } catch (syncErr) {
+      console.error('[Shopify Mirror Sync] scheduler failed to start:', syncErr.message || syncErr);
+    }
     // Automated Abandoned Cart 15-min urgency & 24-hr $15-off Bay Combo worker
     const cartTimer = setInterval(() => {
       try {

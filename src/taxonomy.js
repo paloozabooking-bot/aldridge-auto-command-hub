@@ -299,51 +299,27 @@ function extractStampedMpnFromTitle(title = '') {
 }
 
 /**
- * Resolves a real stamped OEM part number OR generates a clean structured OEM part code
- * `OEM-<YEAR><MAKE>-<PARTCODE>` — NEVER returns "OEM Factory Part (Match Photos & VIN)" or blank.
+ * Resolves a real stamped OEM part number. Returns blank when none is on file.
+ *
+ * NO SYNTHESIS (Dec 24, 2026): this function previously fabricated a structured
+ * "OEM-<YEAR><MAKE>-<PARTCODE>" code from the title/SKU whenever a part had no
+ * stamped number. That invented data kept resurfacing in the website, Google
+ * and Meta feeds after every Shopify-side cleanup (e.g. Item #1's
+ * "OEM-2010TOYO-TUNDRAEA9E" vs its real Toyota number 19000-0S011). Locked
+ * rule: an MPN exists only if it was read off the part or a verified source —
+ * Shopify is that source, mirrored into inventory_items.oem_part_number by
+ * src/shopify-sync.js. A stored value matching the banned synthetic pattern is
+ * rejected here as well, so legacy rows cannot leak one into an export.
  */
+const SYNTHETIC_MPN_PATTERN = /^OEM-\d{4}[A-Z]{2,5}-/i;
+
 function resolveStructuredOemMpn(item = {}) {
   const stamped = sanitizeVerifiedMpn(item?.oem_part_number) || extractStampedMpnFromTitle(item?.title || '');
-  if (stamped) {
+  if (stamped && !SYNTHETIC_MPN_PATTERN.test(stamped)) {
     return { mpn: stamped, hasStampedMpn: true };
   }
 
-  const yearMatch = String(item?.fitment_years || item?.title || '').match(/\b(19[6-9]\d|20[0-2]\d)\b/);
-  const year = yearMatch ? yearMatch[1] : '0000';
-  const makeClean = String(item?.fitment_make || item?.brand || 'AUTO')
-    .replace(/\bOEM\b/gi, '')
-    .replace(/[^A-Za-z]/g, '')
-    .toUpperCase()
-    .slice(0, 4) || 'AUTO';
-
-  // Extract a concise deterministic PARTCODE from title/SKU (strip year, make, model, filler words)
-  const stopWords = new Set([
-    'OEM', 'USED', 'NEW', 'GENUINE', 'FACTORY', 'ASSEMBLY', 'PART', 'PARTS',
-    'WITH', 'AND', 'FOR', 'THE', 'FRONT', 'REAR', 'LEFT', 'RIGHT', 'DRIVER', 'PASSENGER',
-    'SIDE', 'UPPER', 'LOWER', 'INNER', 'OUTER', 'COMPLETE', 'TESTED', 'ORIGINAL',
-    String(item?.fitment_make || '').toUpperCase(),
-    ...String(item?.fitment_model || '').toUpperCase().split(/\s+/)
-  ]);
-  const titleTokens = String(item?.title || '')
-    .toUpperCase()
-    .replace(/\b(19|20)\d{2}\b/g, ' ')
-    .replace(/\b\d\.\dL\b/g, ' ')
-    .replace(/[^A-Z0-9]+/g, ' ')
-    .trim()
-    .split(/\s+/)
-    .filter((tok) => tok.length >= 2 && !stopWords.has(tok));
-
-  let partCode = titleTokens.slice(0, 2).join('').slice(0, 8);
-  if (partCode.length < 3) {
-    partCode = String(item?.category || 'PART').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'PART';
-  }
-  const skuTail = String(item?.sku || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(-4);
-  const fullCode = skuTail ? `${partCode.slice(0, 6)}${skuTail}` : partCode;
-
-  return {
-    mpn: `OEM-${year}${makeClean}-${fullCode}`,
-    hasStampedMpn: false
-  };
+  return { mpn: '', hasStampedMpn: false };
 }
 
 /**
