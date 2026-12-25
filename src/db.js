@@ -692,6 +692,14 @@ ensureColumnExists('inventory_items', 'intake_source', "TEXT DEFAULT ''");
 // (Dec 24, 2026: Shopify is the single source of truth for catalog data).
 ensureColumnExists('inventory_items', 'compare_at_price', 'REAL');
 
+// Shopify-mirrored verbatim metafields (Dec 25, 2026): custom.part_condition
+// (e.g. "Core – For Parts") and custom.fulfillment_type (e.g.
+// "Parcel_Calculated" / "Local_Pickup_Only"). The public /parts page spec
+// table reads these instead of legacy derived fields, which had drifted
+// into publishing fabricated values (see src/seo-geo-engine.js).
+ensureColumnExists('inventory_items', 'part_condition', "TEXT DEFAULT ''");
+ensureColumnExists('inventory_items', 'fulfillment_type', "TEXT DEFAULT ''");
+
 // Boot-time VIN re-point migration (Dec 17, 2026 diagnosis): the 164 SKUs from the
 // 2004 Toyota 4Runner donor still carry the garbled VIN JTEBU14R040057212 in live DB
 // rows, while PR #28's allowlist only accepts the verified true VIN JTEBU14R440045312

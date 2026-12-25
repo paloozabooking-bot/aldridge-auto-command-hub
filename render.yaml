@@ -22,6 +22,16 @@ services:
         sync: false
       - key: SHOPIFY_WEBHOOK_SECRET
         sync: false
+      - key: EBAY_ENV
+        value: production
+      - key: EBAY_SYNC_DRY_RUN
+        value: "1"
+      - key: EBAY_CLIENT_ID
+        sync: false
+      - key: EBAY_CLIENT_SECRET
+        sync: false
+      - key: EBAY_REFRESH_TOKEN
+        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: TWILIO_ACCOUNT_SID

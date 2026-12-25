@@ -1,0 +1,718 @@
+{
+  "generated_at": "2026-12-25T07:30:36.229Z",
+  "source": "scripts/seed-ebay-mapping.js (one-time import from proliferation STATUS.md)",
+  "entries": [
+    {
+      "sku": "ALD-10TOY-5-7L-8-CYL-3UR-EA9E",
+      "ebay_item_id": "377762712926",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-ENGINE-LONG-BL-0164",
+      "ebay_item_id": "377762721889",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-ENGINE-4-0L-6--CC0A",
+      "ebay_item_id": "377762724675",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-13TOY-ENGINE-ASSEMBL-7791",
+      "ebay_item_id": "377762726973",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-ENGINE-CORE-5--D6FE",
+      "ebay_item_id": "377762728934",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-AUTOMATIC-TRAN-6466",
+      "ebay_item_id": "377762731689",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-AUTOMATIC-TRAN-FDF0",
+      "ebay_item_id": "377762733914",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-REAR-DIFFERENT-06B1",
+      "ebay_item_id": "377762736531",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-REAR-AXLE-ASSE-06B7",
+      "ebay_item_id": "377762742066",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-13TOY-TRANSFER-CASE--96D1",
+      "ebay_item_id": "377762743542",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-12FIA-HOOD-PANEL-ASS-AD33",
+      "ebay_item_id": "377762847749",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-12FIA-FRONT-LEFT-DRI-D808",
+      "ebay_item_id": "377762848716",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-CORE-SUPPORT-A-FCD8",
+      "ebay_item_id": "377762851426",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-06DOD-TAILGATE-ASSEM-0605",
+      "ebay_item_id": "377762854908",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-06DOD-REAR-LEFT-DRIV-83A5",
+      "ebay_item_id": "377762857824",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-FRONT-LEFT-DRI-34FE",
+      "ebay_item_id": "377762865217",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-REAR-AXLE-DIFF-79F2",
+      "ebay_item_id": "377762871524",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-FRONT-FRAME-SE-C3C4",
+      "ebay_item_id": "377762874745",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-FRONT-FRAME-CU-0FA2",
+      "ebay_item_id": "377762877018",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-FRONT-RIGHT-PA-4B86",
+      "ebay_item_id": "377762878248",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-SECOND-ROW-SEA-FC15",
+      "ebay_item_id": "377762884055",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-FRONT-RIGHT-PA-D4F4",
+      "ebay_item_id": "377762885824",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-SECOND-ROW-SEA-A6EC",
+      "ebay_item_id": "377762887624",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-REAR-AXLE-HOUS-D3F4",
+      "ebay_item_id": "377762894192",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-FRONT-RIGHT-PA-0884",
+      "ebay_item_id": "377762896532",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-STEERING-COLUM-0F5C",
+      "ebay_item_id": "377762898292",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-DASHBOARD-ASSE-68B0",
+      "ebay_item_id": "377762899922",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-FRONT-DIFFEREN-EFB7",
+      "ebay_item_id": "377762902536",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-REAR-RIGHT-PAS-BC45",
+      "ebay_item_id": "377762904748",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-REAR-POWER-SLI-2442",
+      "ebay_item_id": "377762907313",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-FRONT-RIGHT-PA-B1C6",
+      "ebay_item_id": "377762918993",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-ROOF-HEADLINER-727C",
+      "ebay_item_id": "377762922742",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-06DOD-TRUCK-BED-LADD-022E",
+      "ebay_item_id": "377762924498",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-FRONT-SUBFRAME-AAF8",
+      "ebay_item_id": "377762926176",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-REAR-LEFT-DRIV-64AB",
+      "ebay_item_id": "377762927751",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-13TOY-ENGINE-ACCESSO-EEA3",
+      "ebay_item_id": "377762930668",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-13TOY-TRANSMISSION-H-9412",
+      "ebay_item_id": "377762932811",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-13TOY-ENGINE-CONTROL-2503",
+      "ebay_item_id": "377762935570",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-HOOD-PANEL-ASS-F0B6",
+      "ebay_item_id": "377762941941",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-12FIA-FRONT-BUMPER-A-5A61",
+      "ebay_item_id": "377762944776",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-REAR-LEAF-SPRI-C77E",
+      "ebay_item_id": "377762952722",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-RADIATOR-ASSEM-3E3A",
+      "ebay_item_id": "377762959734",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-REAR-SLIDING-W-F637",
+      "ebay_item_id": "377762967990",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-FRONT-RADIATOR-21FA",
+      "ebay_item_id": "377762969986",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-REAR-BUMPER-LO-3F3F",
+      "ebay_item_id": "377762976951",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-REAR-PASSENGER-4BF6",
+      "ebay_item_id": "377762985911",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-ENGINE-WIRING--EC90",
+      "ebay_item_id": "377762988417",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-STEERING-COLUM-4182",
+      "ebay_item_id": "377762991209",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-DASHBOARD-TRIM-58B3",
+      "ebay_item_id": "377762996597",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-HVAC-BLOWER-MO-2B37",
+      "ebay_item_id": "377762999847",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-12FIA-INSTRUMENT-CLU-F8E6",
+      "ebay_item_id": "377763005373",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-12FIA-REAR-AXLE-BEAM-827F",
+      "ebay_item_id": "377763011428",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-FRONT-DRIVESHA-679E",
+      "ebay_item_id": "377763013490",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-06DOD-REAR-BUMPER-AS-B9AE",
+      "ebay_item_id": "377763015459",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-06DOD-AFTERMARKET-TR-4991",
+      "ebay_item_id": "377763017744",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-RADIATOR-ASSEM-B5F2",
+      "ebay_item_id": "377763023207",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-REAR-BENCH-SEA-8B4C",
+      "ebay_item_id": "377763025447",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-SECOND-ROW-MID-AB47",
+      "ebay_item_id": "377763026695",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-ENGINE-INTAKE--F8E9",
+      "ebay_item_id": "377763031364",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-ENGINE-CONTROL-8857",
+      "ebay_item_id": "377763038141",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-13TOY-REAR-RIGHT-PAS-D07A",
+      "ebay_item_id": "377763049486",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-HOOD-ASSEMBLY-3726",
+      "ebay_item_id": "377763053897",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-06DOD-BED-LINER-A450",
+      "ebay_item_id": "377763057294",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-REAR-DRIVESHAF-D0E2",
+      "ebay_item_id": "377763059869",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-SPARE-WHEEL-WI-B50B",
+      "ebay_item_id": "377763062267",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-ROOF-RACK-RAIL-9EBC",
+      "ebay_item_id": "377763064334",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-REAR-BUMPER-LO-6C2D",
+      "ebay_item_id": "377763069894",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-FRONT-BRAKE-CA-681A",
+      "ebay_item_id": "377763073312",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-ENGINE-WIRING--36DE",
+      "ebay_item_id": "377763076084",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-13TOY-WHEEL-AND-TIRE-B60F",
+      "ebay_item_id": "377763084343",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-13TOY-FRONT-RIGHT-PA-D4D1",
+      "ebay_item_id": "377763092229",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-REAR-SIDE-VIEW-5395",
+      "ebay_item_id": "377763102017",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-04TOY-ENGINE-COMPART-1775",
+      "ebay_item_id": "377763105011",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-FRONT-LEFT-DRI-FA6A",
+      "ebay_item_id": "377763107704",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-12FIA-INTERIOR-TRIM--8B37",
+      "ebay_item_id": "377763110037",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-12FIA-CENTER-CONSOLE-9BE9",
+      "ebay_item_id": "377763111910",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-12FIA-FUEL-TANK-ASSE-5B0C",
+      "ebay_item_id": "377763114370",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-12FIA-FRONT-RIGHT-PA-7145",
+      "ebay_item_id": "377763116839",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-HOOD-PANEL-ASS-87DB",
+      "ebay_item_id": "377763122526",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-12FIA-FRONT-LEFT-DRI-A9F6",
+      "ebay_item_id": "377763130899",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-12FIA-FRONT-BRAKE-RO-BA9E",
+      "ebay_item_id": "377763134264",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-12FIA-ENGINE-CONTROL-C87C",
+      "ebay_item_id": "377763137165",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-ANTI-LOCK-BRAK-127C",
+      "ebay_item_id": "377763142499",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-FRONT-BUMPER-R-8A4A",
+      "ebay_item_id": "377763149441",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-12FIA-FUEL-INJECTOR--0FF5",
+      "ebay_item_id": "377763157393",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-FRONT-LEFT-DRI-DCA5",
+      "ebay_item_id": "377763160803",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-12FIA-INSTRUMENT-CLU-3C4B",
+      "ebay_item_id": "377763164094",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-10TOY-ENGINE-COOLING-C550",
+      "ebay_item_id": "377763167587",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    },
+    {
+      "sku": "ALD-12FIA-REAR-SHOCK-ABS-0216",
+      "ebay_item_id": "377763170022",
+      "shopify_product_id": "",
+      "last_state": null,
+      "last_hash": "",
+      "last_status": "active"
+    }
+  ]
+}

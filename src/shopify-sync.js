@@ -504,6 +504,14 @@ function mapProductToFields(node, existing) {
     width_in: widthIn,
     height_in: heightIn,
     shipping_class: shippingClass,
+    // Verbatim Shopify metafields, mirrored so public surfaces read the same
+    // truth Shopify carries (Dec 25, 2026). part_condition is the detailed
+    // condition ("Core – For Parts"); fulfillment_type is the raw
+    // custom.fulfillment_type value shipping_class was derived from.
+    part_condition:
+      String(meta['custom.part_condition'] || '').trim() ||
+      (existing ? String(existing.part_condition || '') : ''),
+    fulfillment_type: fulfillment || (existing ? String(existing.fulfillment_type || '') : ''),
     price_we_pull: price,
     // Dec 24, 2026 (post-deploy fix): price_self_pull is a Shopify-owned price
     // tier too. It was previously only written on INSERT (as compareAtPrice),
@@ -529,6 +537,7 @@ const UPDATE_COLUMNS = [
   'fitment_years', 'fitment_make', 'fitment_model', 'fitment_engine', 'fitment_notes',
   'description', 'bin_location',
   'weight_lbs', 'length_in', 'width_in', 'height_in', 'shipping_class',
+  'part_condition', 'fulfillment_type',
   'price_we_pull', 'price_self_pull', 'compare_at_price', 'photos_json',
   'verified_vin', 'intake_session_id', 'intake_source', 'donor_vehicle_id'
 ];
@@ -570,7 +579,7 @@ function upsertProduct(node, tombstones, now) {
         allow_pull_install, price_pull_install, install_labor_hours, labor_rate,
         bay_install_labor, bay_install_total, bay_install_disclaimer,
         condition_grade, pricing_labor_verified, quantity, reserved_qty,
-        weight_lbs, length_in, width_in, height_in, shipping_class,
+        weight_lbs, length_in, width_in, height_in, shipping_class, part_condition, fulfillment_type,
         shopify_product_id, shopify_variant_id, shopify_inventory_item_id,
         channels_json, status, verified_vin, intake_session_id, intake_source,
         created_at, updated_at
@@ -584,7 +593,7 @@ function upsertProduct(node, tombstones, now) {
         ?, ?, 0, 174.99,
         0, ?, '',
         ?, 0, 1, 0,
-        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?,
         '{}', 'active', ?, ?, ?,
         ?, ?
@@ -599,7 +608,7 @@ function upsertProduct(node, tombstones, now) {
       f.core_only ? 0 : 1, f.core_only ? f.price_we_pull : 0,
       f.core_only ? f.price_we_pull : 0,
       f.condition_grade,
-      f.weight_lbs, f.length_in, f.width_in, f.height_in, f.shipping_class,
+      f.weight_lbs, f.length_in, f.width_in, f.height_in, f.shipping_class, f.part_condition, f.fulfillment_type,
       f.shopify_product_id, f.shopify_variant_id, f.shopify_inventory_item_id,
       f.verified_vin, f.intake_session_id, f.intake_source,
       now, now
@@ -702,6 +711,18 @@ async function syncInventoryFromShopify({ actor = 'shopify_sync' } = {}) {
     console.log(
       `[Shopify Mirror Sync] scanned=${summary.scanned} inserted=${summary.inserted} updated=${summary.updated} reactivated=${summary.reactivated} unchanged=${summary.unchanged} skipped_no_vin=${summary.skipped_no_vin.length} errors=${summary.errors.length}`
     );
+    // eBay + manual-lane propagation hook (Dec 24, 2026): after a successful
+    // mirror sync, push the changes out — eBay via API (src/ebay-sync.js),
+    // OfferUp/Craigslist via the persistent manual-lane queue
+    // (src/manual-lane.js). Fire and forget: downstream sync failures must
+    // never affect the mirror.
+    if (summary.ok) {
+      try {
+        require('./ebay-sync').onMirrorSyncComplete(summary);
+      } catch (hookErr) {
+        console.error('[eBay Sync] mirror hook failed:', hookErr.message || hookErr);
+      }
+    }
     return summary;
   })();
   try {
@@ -724,7 +745,15 @@ function queueShopifyProductResync(productId) {
     try {
       const node = await fetchProductById(numericId);
       if (!node) return;
-      if (String(node.status || '').toUpperCase() !== 'ACTIVE') return;
+      if (String(node.status || '').toUpperCase() !== 'ACTIVE') {
+        // Product left ACTIVE in Shopify (archived/draft): notify the eBay
+        // sync so a mapped eBay listing is ended and manual-lane delete
+        // tasks are queued promptly instead of at the next full pass.
+        try {
+          require('./ebay-sync').onShopifyProductNotActive(numericId);
+        } catch (_) {}
+        return;
+      }
       const tombstones = deletedSkuSet();
       const r = upsertProduct(node, tombstones, new Date().toISOString());
       console.log(`[Shopify Mirror Sync] webhook resync product=${numericId} -> ${r.action}${r.sku ? ` (${r.sku})` : ''}`);

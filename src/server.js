@@ -6179,6 +6179,16 @@ if (require.main === module) {
     } catch (syncErr) {
       console.error('[Shopify Mirror Sync] scheduler failed to start:', syncErr.message || syncErr);
     }
+    // eBay Sync (Dec 24, 2026): propagates Shopify changes to mapped eBay
+    // listings via the eBay Trading API and queues OfferUp/Craigslist
+    // changes in the manual-lane queue. Inert until the EBAY_* env vars
+    // are set (see SETUP.md); also runs after every mirror sync via the
+    // hook in shopify-sync.js.
+    try {
+      require('./ebay-sync').startEbaySyncScheduler();
+    } catch (ebayErr) {
+      console.error('[eBay Sync] scheduler failed to start:', ebayErr.message || ebayErr);
+    }
     // Automated Abandoned Cart 15-min urgency & 24-hr $15-off Bay Combo worker
     const cartTimer = setInterval(() => {
       try {

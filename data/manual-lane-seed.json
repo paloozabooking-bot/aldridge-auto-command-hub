@@ -1,0 +1,1401 @@
+{
+  "generated_at": "2026-12-25T07:30:36.229Z",
+  "source": "scripts/seed-ebay-mapping.js (one-time import from proliferation STATUS.md + offerup-batch*.json)",
+  "entries": [
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-ENGINE-LONG-BL-0164",
+      "url": "https://offerup.com/item/detail/7da5ad14-4fae-3e2e-a285-6d3fa4633296",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-ENGINE-4-0L-6--CC0A",
+      "url": "https://offerup.com/item/detail/e860fb37-2811-3d90-bf4e-b9a9da3cc95a",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-13TOY-ENGINE-ASSEMBL-7791",
+      "url": "https://offerup.com/item/detail/f7f625d6-cb4d-39d2-869e-012a48f62258",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-ENGINE-CORE-5--D6FE",
+      "url": "https://offerup.com/item/detail/c6f948e6-261c-304f-b107-665a48ade7ae",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-REAR-DIFFERENT-06B1",
+      "url": "https://offerup.com/item/detail/0abf6614-3790-3dd6-920d-8252d87c9308",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-REAR-AXLE-ASSE-06B7",
+      "url": "https://offerup.com/item/detail/fc86e4c4-0fa6-3af0-b407-0bb2cd5d56fd",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-13TOY-TRANSFER-CASE--96D1",
+      "url": "https://offerup.com/item/detail/b2e8b674-29be-38bd-bb3e-4494a825e159",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-REAR-AXLE-ASSE-DE8A",
+      "url": "https://offerup.com/item/detail/f6dcd7da-8264-3adb-900a-aa3fcbef927a",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-13TOY-REAR-RIGHT-PAS-D07A",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-HOOD-ASSEMBLY-3726",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-06DOD-BED-LINER-A450",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-REAR-DRIVESHAF-D0E2",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-SPARE-WHEEL-WI-B50B",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-ROOF-RACK-RAIL-9EBC",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-REAR-BUMPER-LO-6C2D",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-FRONT-BRAKE-CA-681A",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-ENGINE-WIRING--36DE",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-13TOY-INTAKE-MANIFOL-4064",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-13TOY-WHEEL-AND-TIRE-B60F",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-13TOY-FRONT-RIGHT-PA-D4D1",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-REAR-SIDE-VIEW-5395",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-ENGINE-COMPART-1775",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-FRONT-LEFT-DRI-FA6A",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-INTERIOR-TRIM--8B37",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-CENTER-CONSOLE-9BE9",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-FUEL-TANK-ASSE-5B0C",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-FRONT-RIGHT-PA-7145",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-HOOD-PANEL-ASS-87DB",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-FRONT-LEFT-DRI-A9F6",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-FRONT-BRAKE-RO-BA9E",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-ENGINE-CONTROL-C87C",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-ANTI-LOCK-BRAK-127C",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-FRONT-BUMPER-R-8A4A",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-FUEL-INJECTOR--0FF5",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-FRONT-LEFT-DRI-DCA5",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-INSTRUMENT-CLU-3C4B",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-ENGINE-COOLING-C550",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-REAR-SHOCK-ABS-0216",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-REAR-BRAKE-ROT-7768",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-REAR-DRIVER-SI-44A3",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-REAR-BUMPER-AS-4FA7",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-JBL-AMPLIFIER--C5FC",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-ABS-ANTI-LOCK--9D6E",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-THROTTLE-BODY--8C6E",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-BATTERY-TERMIN-D71B",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-FRONT-RIGHT-PA-F797",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-AFTERMARKET-GR-40B8",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-REAR-LEFT-DRIV-2F8C",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-FRONT-RIGHT-PA-73F6",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-REAR-SHOCK-ABS-E8ED",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-FRONT-RIGHT-PA-7CB6",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-REAR-RIGHT-PAS-A805",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-REAR-LEFT-DRIV-3B30",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-13TOY-REAR-LEFT-DRIV-1483",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-13TOY-4RUNNER-FRAME-500",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-TUNDRA-CABFRAME-500",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-FRONT-RIGHT-PA-AC81",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-REAR-LEFT-DRIV-D68F",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-FRONT-LEFT-DRI-E42D",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-REAR-AXLE-ASSE-AF63",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-FRONT-DIFFEREN-42F3",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-06DOD-REAR-RIGHT-PAS-6144",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-13TOY-SUNROOF-ASSEMB-2AF3",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-13TOY-FRONT-RIGHT-PA-B54A",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-SUNROOF-GLASS--FBCA",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-REAR-RIGHT-PAS-CA66",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-REAR-RIGHT-PAS-2549",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-FRONT-LEFT-DRI-2953",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-TAILGATE-ASSEM-65B2",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-DASHBOARD-ASSE-4064",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-HOOD-PANEL-ASS-AD33",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-FRONT-LEFT-DRI-D808",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-CORE-SUPPORT-A-FCD8",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-06DOD-TAILGATE-ASSEM-0605",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-06DOD-REAR-LEFT-DRIV-83A5",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-FRONT-LEFT-DRI-34FE",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-REAR-AXLE-DIFF-79F2",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-FRONT-FRAME-SE-C3C4",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-FRONT-FRAME-CU-0FA2",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-FRONT-RIGHT-PA-4B86",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-SECOND-ROW-SEA-FC15",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-FRONT-RIGHT-PA-D4F4",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-SECOND-ROW-SEA-A6EC",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-REAR-AXLE-HOUS-D3F4",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-FRONT-RIGHT-PA-0884",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-STEERING-COLUM-0F5C",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-DASHBOARD-ASSE-68B0",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-FRONT-DIFFEREN-EFB7",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-REAR-RIGHT-PAS-BC45",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-REAR-POWER-SLI-2442",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-FRONT-RIGHT-PA-B1C6",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-ROOF-HEADLINER-727C",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-06DOD-TRUCK-BED-LADD-022E",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-FRONT-SUBFRAME-AAF8",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-REAR-LEFT-DRIV-64AB",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-13TOY-ENGINE-ACCESSO-EEA3",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-13TOY-TRANSMISSION-H-9412",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-13TOY-ENGINE-CONTROL-2503",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-HOOD-PANEL-ASS-F0B6",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-FRONT-BUMPER-A-5A61",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-REAR-LEAF-SPRI-C77E",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-RADIATOR-ASSEM-3E3A",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-REAR-SLIDING-W-F637",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-FRONT-RADIATOR-21FA",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-REAR-BUMPER-LO-3F3F",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-REAR-PASSENGER-4BF6",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-ENGINE-WIRING--EC90",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-STEERING-COLUM-4182",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-DASHBOARD-TRIM-58B3",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-HVAC-BLOWER-MO-2B37",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-INSTRUMENT-CLU-F8E6",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-12FIA-REAR-AXLE-BEAM-827F",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-FRONT-DRIVESHA-679E",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-06DOD-REAR-BUMPER-AS-B9AE",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-06DOD-AFTERMARKET-TR-4991",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-RADIATOR-ASSEM-B5F2",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-REAR-BENCH-SEA-8B4C",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-SECOND-ROW-MID-AB47",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-ENGINE-INTAKE--F8E9",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-ENGINE-CONTROL-8857",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-10TOY-5-7L-8-CYL-3UR-EA9E",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-AUTOMATIC-TRAN-855B",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-AUTOMATIC-TRAN-228D",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-AUTOMATIC-TRAN-6466",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "offerup",
+      "sku": "ALD-04TOY-AUTOMATIC-TRAN-FDF0",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-10TOY-ENGINE-LONG-BL-0164",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-04TOY-ENGINE-4-0L-6--CC0A",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-13TOY-ENGINE-ASSEMBL-7791",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-10TOY-REAR-RIGHT-PAS-A805",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-04TOY-AUTOMATIC-TRAN-6466",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-10TOY-REAR-LEFT-DRIV-3B30",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-04TOY-REAR-AXLE-ASSE-DE8A",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-04TOY-AUTOMATIC-TRAN-855B",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-04TOY-AUTOMATIC-TRAN-228D",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-10TOY-FRONT-RIGHT-PA-7CB6",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-13TOY-REAR-LEFT-DRIV-1483",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-13TOY-4RUNNER-FRAME-500",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-10TOY-TUNDRA-CABFRAME-500",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-10TOY-FRONT-RIGHT-PA-AC81",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-04TOY-FRONT-DIFFEREN-42F3",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-06DOD-REAR-RIGHT-PAS-6144",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-13TOY-SUNROOF-ASSEMB-2AF3",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-13TOY-FRONT-RIGHT-PA-B54A",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-10TOY-REAR-RIGHT-PAS-CA66",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-10TOY-REAR-RIGHT-PAS-2549",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-10TOY-FRONT-LEFT-DRI-2953",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "created_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-10TOY-TAILGATE-ASSEM-65B2",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "unknown_maybe_created",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-12FIA-HOOD-PANEL-ASS-AD33",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "unknown_maybe_created",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-12FIA-FRONT-LEFT-DRI-D808",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "unknown_maybe_created",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-10TOY-CORE-SUPPORT-A-FCD8",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "unknown_maybe_created",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-06DOD-TAILGATE-ASSEM-0605",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "unknown_maybe_created",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-06DOD-REAR-LEFT-DRIV-83A5",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "unknown_maybe_created",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-04TOY-FRONT-LEFT-DRI-34FE",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "unknown_maybe_created",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-10TOY-5-7L-8-CYL-3UR-EA9E",
+      "url": "",
+      "external_ref": "8021095170",
+      "listing_status": "live",
+      "last_state": null,
+      "last_hash": ""
+    },
+    {
+      "platform": "craigslist",
+      "sku": "ALD-10TOY-ENGINE-CORE-5--D6FE",
+      "url": "",
+      "external_ref": "",
+      "listing_status": "tapped_unconfirmed",
+      "last_state": null,
+      "last_hash": ""
+    }
+  ]
+}

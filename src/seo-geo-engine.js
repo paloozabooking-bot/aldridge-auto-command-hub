@@ -381,17 +381,36 @@ function renderPartSsrPage(item, donor, settings, baseUrl) {
   const partUrl = `${canonicalBase}/parts/${encodeURIComponent(item.sku)}`;
   const photos = getSafePublicPhotos(item, canonicalBase);
   const price = Number(item.price_we_pull || 0);
-  const b2bPct = price >= 250 ? 25 : 20;
-  const b2bPrice = Number((price * (1 - b2bPct / 100)).toFixed(2));
-  const isHeavy = item.shipping_class === 'local_pickup_only' || Number(item.weight_lbs || 0) >= 70;
   const year = item.fitment_years || donor?.year || '';
   const make = item.fitment_make || donor?.make || '';
   const model = item.fitment_model || donor?.model || '';
   const vin = item.verified_vin || donor?.vin || '';
   const mpn = String(item.oem_part_number || '').trim();
   const cleanSummary = stripDriveUrlsFromPublicText(item.description || item.condition_notes || 'Tested, photographed single-unit OEM part in stock at our University Place, WA warehouse.');
-  const bayTotal = Number(item.bay_install_total || 0);
-  const laborHours = Number(item.book_labor_hours || item.labor_hours || 0);
+  // Dec 25, 2026 audit fix: every value below comes from the Shopify-mirrored
+  // row. The previous generator fabricated a B2B discount price, appended a
+  // "Tested OEM" claim to the condition, derived fulfillment from weight
+  // (>=70 lbs forced "Local Pickup Only"), printed the shop street address,
+  // and resurrected dead install/returns copy. All of that is gone.
+  // Fulfillment: the mirrored custom.fulfillment_type decides. shipping_class
+  // (itself derived from that metafield by the mirror) is only a fallback for
+  // rows the mirror has not re-synced since the column was added.
+  const fulfillmentType = String(item.fulfillment_type || '').trim();
+  const localPickupOnly = fulfillmentType
+    ? /Local_Pickup_Only/i.test(fulfillmentType)
+    : item.shipping_class === 'local_pickup_only';
+  // Condition: the mirrored part_condition verbatim ("Core – For Parts");
+  // a core-grade row reads as a core; otherwise the mirrored New/Used value.
+  const displayCondition =
+    String(item.part_condition || '').trim() ||
+    (item.condition_grade === 'core_rebuildable' ? 'Core – For Parts' : '') ||
+    String(item.condition || 'Used');
+  // Fitment: fitment_notes carries the description's full Fitment row
+  // (mirrored verbatim) — the fullest fitment we have. Donor year/make/model
+  // is only the fallback, never the other way around.
+  const displayFitment =
+    String(item.fitment_notes || '').trim() ||
+    [year, make, model].filter(Boolean).join(' ');
 
   const productNode = {
     '@type': 'Product',
@@ -422,7 +441,7 @@ function renderPartSsrPage(item, donor, settings, baseUrl) {
         : 'https://schema.org/OutOfStock',
       itemCondition: 'https://schema.org/UsedCondition',
       seller: { '@id': `${canonicalBase}/#business` },
-      availableDeliveryMethod: isHeavy
+      availableDeliveryMethod: localPickupOnly
         ? ['https://schema.org/OnSitePickup']
         : ['https://schema.org/ParcelService', 'https://schema.org/OnSitePickup']
     }
@@ -430,12 +449,11 @@ function renderPartSsrPage(item, donor, settings, baseUrl) {
 
   const bodyHtml = `
     <div class="hero">
-      <div><span class="pill pill-ok">1-OF-1 IN STOCK • VERIFIED OEM</span><span class="pill">${isHeavy ? 'LOCAL PICKUP ONLY (98467)' : 'SHIPS NATIONWIDE OR FREE 98467 PICKUP'}</span></div>
+      <div><span class="pill pill-ok">1-OF-1 IN STOCK • VERIFIED OEM</span><span class="pill">${localPickupOnly ? 'LOCAL PICKUP ONLY (TACOMA, WA)' : 'SHIPPING AVAILABLE OR LOCAL PICKUP (TACOMA, WA)'}</span></div>
       <h1>${escHtml(item.title)}</h1>
       <p>SKU <span class="mono">${escHtml(item.sku)}</span>${mpn ? ` • OEM MPN <span class="mono">${escHtml(mpn)}</span>` : ''} • Verified Donor VIN <span class="mono">${escHtml(vin || 'Verified')}</span></p>
       <div style="display:flex;gap:0.75rem;flex-wrap:wrap;align-items:center;">
         <a class="btn" href="${escHtml(canonicalBase)}/?sku=${encodeURIComponent(item.sku)}">Buy Now / Open in Storefront — $${price.toFixed(2)}</a>
-        <a class="btn btn-outline" href="${escHtml(canonicalBase)}/b2b-wholesale-auto-parts">B2B Shop Pro Price: $${b2bPrice.toFixed(2)} (-${b2bPct}%)</a>
       </div>
     </div>
 
@@ -444,7 +462,7 @@ function renderPartSsrPage(item, donor, settings, baseUrl) {
         <h2 style="margin-top:0;">Verified Part Photos</h2>
         ${photos.length
           ? `<img src="${escHtml(photos[0])}" alt="${escHtml(item.title)}" style="width:100%;max-height:380px;object-fit:contain;border-radius:8px;background:#f1f5f9;" />`
-          : `<p>Photographed shelf part available for counter inspection at 5115 66th St W, Bldg B, University Place, WA 98467.</p>`}
+          : `<p>Photographed actual part — available for inspection in Tacoma, WA.</p>`}
         <p style="margin-top:0.85rem;color:#334155;">${escHtml(cleanSummary)}</p>
       </div>
 
@@ -454,16 +472,14 @@ function renderPartSsrPage(item, donor, settings, baseUrl) {
           <tbody>
             <tr><th>Stock SKU</th><td class="mono">${escHtml(item.sku)} (Qty: 1 Single Unit)</td></tr>
             <tr><th>Retail Price</th><td><strong>$${price.toFixed(2)}</strong></td></tr>
-            <tr><th>B2B Commercial Shop Price</th><td><strong>$${b2bPrice.toFixed(2)}</strong> (${b2bPct}% off w/ B2B Shop Pro)</td></tr>
             <tr><th>OEM Part Number (MPN)</th><td class="mono">${escHtml(mpn || 'Verify via Photo & 17-Char VIN')}</td></tr>
             ${item.hollander_number ? `<tr><th>Hollander / Interchange</th><td class="mono">${escHtml(item.hollander_number)}</td></tr>` : ''}
-            <tr><th>Vehicle Fitment</th><td>${escHtml([year, make, model].filter(Boolean).join(' ') || 'See Title')}</td></tr>
+            <tr><th>Vehicle Fitment</th><td>${escHtml(displayFitment || 'See Title')}</td></tr>
             <tr><th>Verified Donor VIN</th><td class="mono">${escHtml(vin || 'NHTSA Verified')}</td></tr>
-            <tr><th>Condition</th><td>${escHtml(item.condition || 'Used')} — Tested OEM</td></tr>
+            <tr><th>Condition</th><td>${escHtml(displayCondition)}</td></tr>
             <tr><th>Weight &amp; Dimensions</th><td>${Number(item.weight_lbs || 0)} lbs • ${Number(item.length_in || 0)}×${Number(item.width_in || 0)}×${Number(item.height_in || 0)} in</td></tr>
-            <tr><th>Fulfillment</th><td>${isHeavy ? 'Local Pickup Only in University Place, WA 98467' : 'Calculated Parcel Shipping (+$10 handling, 3-day prep) or Free 98467 Pickup'}</td></tr>
-            ${bayTotal > 0 ? `<tr><th>Optional Certified Bay Install</th><td>Est. $${bayTotal.toFixed(2)} turnkey (${laborHours ? `${laborHours} hrs @ $174.99/hr` : '$174.99/hr'}) — informational only; part sold as single unit</td></tr>` : ''}
-            <tr><th>Returns &amp; Security Mark</th><td>Defect-Only (14 days w/ diagnostic proof &amp; intact UV security mark). No buyer-remorse/wrong-fitment returns.</td></tr>
+            <tr><th>Fulfillment</th><td>${localPickupOnly ? 'Local Pickup Only in Tacoma, WA' : 'Shipping Available (calculated at checkout) or Local Pickup in Tacoma, WA'}</td></tr>
+            <tr><th>Returns</th><td>Returns accepted within 3 days of delivery; buyer pays return shipping; 20% restocking fee applies. ECUs, modules &amp; automotive electronics are final sale.</td></tr>
           </tbody>
         </table>
       </div>
