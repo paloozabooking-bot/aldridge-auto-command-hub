@@ -707,13 +707,26 @@
           role: data.role,
           checked: true
         };
+        if (window.__aldridgeEmpAuth) {
+          window.__aldridgeEmpAuth.authenticated = true;
+          window.__aldridgeEmpAuth.staff_name = data.staff_name || '';
+          window.__aldridgeEmpAuth.role = data.role || '';
+          window.__aldridgeEmpAuth.checked = true;
+        }
         document.getElementById('emp-auth-pin').value = '';
         window.closeEmployeeAuthModal();
         renderEmployeeSessionStrip();
-        if (typeof window.__origActivateStaffMode === 'function') {
-          window.__origActivateStaffMode(menuState.pendingStaffTab || 'staff-review');
+        if (typeof window.loadBootstrap === 'function') {
+          await window.loadBootstrap(true);
         }
+        const targetTab = menuState.pendingStaffTab || 'staff-review';
+        if (typeof window.__openStaffViewUnlocked === 'function') {
+          window.__openStaffViewUnlocked(targetTab);
+        }
+        upgradeStaffInventoryBadges();
         loadEmployeeCrmFunnelPanel();
+        if (typeof window.loadDviInspections === 'function') window.loadDviInspections();
+        if (typeof window.loadUnifiedCrmProfiles === 'function') window.loadUnifiedCrmProfiles();
         toast(`Signed in as ${data.staff_name} (${data.role})`);
       } catch (err) {
         errEl.textContent = err.message;
@@ -723,6 +736,9 @@
 
   window.openEmployeeAuthModal = function (targetTab = 'staff-review') {
     menuState.pendingStaffTab = targetTab;
+    if (typeof window.lockStaffViewToCustomer === 'function' && !menuState.employeeSession.authenticated) {
+      window.lockStaffViewToCustomer();
+    }
     ensureEmployeeAuthModalDom();
     document.getElementById('employee-auth-gate-modal').classList.add('open');
     setTimeout(() => document.getElementById('emp-auth-pin')?.focus(), 80);
@@ -731,13 +747,24 @@
   window.closeEmployeeAuthModal = function () {
     const el = document.getElementById('employee-auth-gate-modal');
     if (el) el.classList.remove('open');
+    if (!menuState.employeeSession.authenticated && typeof window.lockStaffViewToCustomer === 'function') {
+      window.lockStaffViewToCustomer();
+    }
   };
 
   window.employeeLogout = async function () {
     try { await fetch('/api/employee/auth/logout', { method: 'POST' }); } catch (_) {}
     menuState.employeeSession = { authenticated: false, staff_name: '', role: '', checked: true };
+    if (window.__aldridgeEmpAuth) {
+      window.__aldridgeEmpAuth.authenticated = false;
+      window.__aldridgeEmpAuth.staff_name = '';
+      window.__aldridgeEmpAuth.role = '';
+      window.__aldridgeEmpAuth.checked = true;
+    }
     renderEmployeeSessionStrip();
+    if (typeof window.lockStaffViewToCustomer === 'function') window.lockStaffViewToCustomer();
     if (typeof window.switchCustomerView === 'function') window.switchCustomerView('view-home');
+    if (typeof window.loadBootstrap === 'function') await window.loadBootstrap(false);
     toast('Employee Backend locked & signed out.');
   };
 
@@ -753,6 +780,12 @@
       };
     } catch (_) {
       menuState.employeeSession = { authenticated: false, staff_name: '', role: '', checked: true };
+    }
+    if (window.__aldridgeEmpAuth) {
+      window.__aldridgeEmpAuth.authenticated = menuState.employeeSession.authenticated;
+      window.__aldridgeEmpAuth.staff_name = menuState.employeeSession.staff_name;
+      window.__aldridgeEmpAuth.role = menuState.employeeSession.role;
+      window.__aldridgeEmpAuth.checked = true;
     }
     renderEmployeeSessionStrip();
     return menuState.employeeSession.authenticated;
@@ -783,6 +816,7 @@
 
   /* ==================== 6. EMPLOYEE COLOR-CODED STATUS + COUNTER MEMBER LOOKUP + ABANDONED CART RECOVERY ==================== */
   function upgradeStaffInventoryBadges() {
+    if (!menuState.employeeSession.authenticated && !window.__aldridgeEmpAuth?.authenticated) return;
     const tbody = document.getElementById('staff-inventory-tbody');
     if (!tbody || !window.state?.data?.inventory) return;
     const inv = window.state.data.inventory;
@@ -1013,36 +1047,47 @@
       if (el) el.addEventListener('blur', () => trackCurrentCartSnapshot());
     });
 
-    // Strict Employee Backend Auth Gate on activateStaffMode()
-    if (typeof window.activateStaffMode === 'function') {
-      window.__origActivateStaffMode = window.activateStaffMode;
-      window.activateStaffMode = async function (staffTabId = 'staff-review') {
-        const authed = menuState.employeeSession.checked
-          ? menuState.employeeSession.authenticated
-          : await checkEmployeeSessionStatus();
-        if (!authed) {
-          window.openEmployeeAuthModal(staffTabId);
-          return;
-        }
-        window.__origActivateStaffMode(staffTabId);
-        renderEmployeeSessionStrip();
-        upgradeStaffInventoryBadges();
-        if (staffTabId === 'staff-crm') loadEmployeeCrmFunnelPanel();
-      };
-    }
-
-    // Refresh CRM funnel when Tab 5 is clicked
+    // Refresh CRM funnel when authenticated Tab 5 is clicked
     const crmTabBtn = document.getElementById('tab-btn-crm');
     if (crmTabBtn) {
-      crmTabBtn.addEventListener('click', () => loadEmployeeCrmFunnelPanel());
+      crmTabBtn.addEventListener('click', () => {
+        if (menuState.employeeSession.authenticated || window.__aldridgeEmpAuth?.authenticated) {
+          loadEmployeeCrmFunnelPanel();
+        }
+      });
     }
 
-    // Check auth status on load; if user landed directly on /review while unauthenticated, lock #view-staff & show PIN gate!
+    // Check auth status on load; enforce fail-closed lock on /review, /staff, or any staff deep-link
     const authed = await checkEmployeeSessionStatus();
-    if (!authed && document.getElementById('view-staff')?.classList.contains('active')) {
-      if (typeof window.switchCustomerView === 'function') window.switchCustomerView('view-home');
-      window.openEmployeeAuthModal('staff-review');
-    } else if (authed) {
+    const locPath = (window.location.pathname || '/').replace(/\/+$/, '').toLowerCase();
+    const locParams = new URLSearchParams(window.location.search);
+    const locTab = (locParams.get('tab') || '').toLowerCase();
+    const locHash = (window.location.hash || '').toLowerCase();
+    const wantsStaffOnLoad =
+      locPath === '/review' ||
+      locPath === '/staff' ||
+      locTab === 'review' ||
+      locTab === 'staff-review' ||
+      locTab === 'staff' ||
+      locHash === '#review' ||
+      locHash === '#staff-review';
+
+    if (!authed) {
+      if (typeof window.lockStaffViewToCustomer === 'function') {
+        window.lockStaffViewToCustomer();
+      } else {
+        const staffEl = document.getElementById('view-staff');
+        if (staffEl) {
+          staffEl.classList.remove('active');
+          staffEl.hidden = true;
+        }
+      }
+      if (window.__pendingEmployeeAuthTab || wantsStaffOnLoad) {
+        const pendingTab = window.__pendingEmployeeAuthTab || 'staff-review';
+        window.__pendingEmployeeAuthTab = null;
+        window.openEmployeeAuthModal(pendingTab);
+      }
+    } else {
       loadEmployeeCrmFunnelPanel();
     }
 

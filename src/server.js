@@ -511,6 +511,143 @@ function hydrateInventoryItem(row, donorMap = null) {
   };
 }
 
+function sanitizePublicSettings(settings = {}) {
+  const s = settings || {};
+  return {
+    business_name: s.business_name || "Aldridge Auto's",
+    google_listing_name: s.google_listing_name || "Aldridge Auto's Service & Repair",
+    google_rating_badge: s.google_rating_badge || '★ 5.0 Google Rated (87 Reviews)',
+    tagline: s.tagline || '',
+    phone: s.phone || '(253) 245-4206',
+    uhaul_phone: s.uhaul_phone || '(253) 948-3487',
+    email: s.email || 'service@aldridgeautosupply.com',
+    street_address: s.street_address || '',
+    city: s.city || 'University Place',
+    city_display: s.city_display || 'University Place / Tacoma',
+    state: s.state || 'WA',
+    zip: s.zip || '98467',
+    hours_weekday: s.hours_weekday || 'Mon–Fri: 12:00 PM – 6:00 PM',
+    hours_weekend: s.hours_weekend || 'Sat–Sun: 2:00 PM – 5:00 PM',
+    labor_rate_hourly: Number(s.labor_rate_hourly || 174.99),
+    handling_fee_default: Number(s.handling_fee_default ?? 10),
+    handling_days_default: Number(s.handling_days_default ?? 3),
+    freight_weight_threshold_lbs: Number(s.freight_weight_threshold_lbs ?? 70),
+    tax_rate: Number(s.tax_rate ?? 0.101),
+    theme_preset: s.theme_preset || 'pnw_navy_orange',
+    logo_url: s.logo_url || '/assets/aldridge-crest.jpg?v=11',
+    uhaul_dealer_id: s.uhaul_dealer_id || '046117',
+    uhaul_dealer_url: s.uhaul_dealer_url || '',
+    uhaul_trailers_url: s.uhaul_trailers_url || '',
+    uhaul_synced_data: s.uhaul_synced_data || {},
+    shopify_storefront_url: s.shopify_storefront_url || 'https://aldridgesales.myshopify.com/',
+    canonical_domain: s.canonical_domain || '',
+    public_pwa_url: s.public_pwa_url || '',
+    social_links: s.social_links || {},
+    clean_slate_mode: Boolean(s.clean_slate_mode),
+    single_variant_only: true,
+    photos_required: true
+  };
+}
+
+function sanitizePublicOrganization(org) {
+  if (!org) return null;
+  return {
+    id: org.id,
+    slug: org.slug || '',
+    name: org.name || '',
+    tagline: org.tagline || '',
+    logo_url: org.logo_url || '',
+    primary_color: org.primary_color || '',
+    accent_color: org.accent_color || '',
+    custom_domain: org.custom_domain || '',
+    phone: org.phone || '',
+    email: org.email || '',
+    street_address: org.street_address || '',
+    city: org.city || '',
+    state: org.state || '',
+    zip: org.zip || ''
+  };
+}
+
+function sanitizePublicDonor(d) {
+  if (!d) return null;
+  return {
+    id: d.id,
+    vin: d.vin || '',
+    year: d.year,
+    make: d.make || '',
+    model: d.model || '',
+    trim: d.trim || '',
+    engine: d.engine || '',
+    transmission: d.transmission || '',
+    drivetrain: d.drivetrain || '',
+    exterior_color: d.exterior_color || '',
+    mileage: d.mileage || 0,
+    status: d.status || 'active'
+  };
+}
+
+function stripWarehouseBinFromPublicText(raw) {
+  let out = String(raw || '');
+  if (!out) return '';
+  out = out.replace(
+    /(<td[^>]*>\s*<strong>\s*Placement\s*&amp;\s*Bin\s*<\/strong>\s*<\/td>\s*<td[^>]*>)([\s\S]*?)(<\/td>)/gi,
+    (_, openTd, val, closeTd) => {
+      const cleanedVal = String(val || '')
+        .replace(/(?:&bull;|•|\|)\s*Bin\b[\s\S]*$/i, '')
+        .trim();
+      return `${openTd.replace(/Placement\s*&amp;\s*Bin/i, 'Placement')}${cleanedVal || 'Vehicle Specific'}${closeTd}`;
+    }
+  );
+  out = out.replace(
+    /<tr[^>]*>\s*<t[dh][^>]*>[\s\S]*?\b(?:Shelf\s*\/\s*Bin|Bin\s*Location|Warehouse\s*Bin)\b[\s\S]*?<\/tr>/gi,
+    ''
+  );
+  out = out.replace(/(?:^|\n|\s*\|\s*)\s*(?:Shelf\s*\/\s*)?Bin\s*(?:Location)?\s*:\s*[^\n<|]+/gi, '');
+  out = out.replace(/\b(?:4RUNNER-\d{2}-BAYB|FIAT500-\d{2}-BAYB|TUNDRA-\d{2}-BAYB|DAKOTA-\d{2}-BAYB|RAV4-\d{2}-BAYB|CRV-\d{2}-BAYB|BAY-B(?:-SHELF)?|Shop\s+Bay\s+\d+)\b/gi, '');
+  return out;
+}
+
+function sanitizePublicInventoryItem(hydrated) {
+  if (!hydrated) return null;
+  const out = { ...hydrated };
+  delete out.bin_location;
+  delete out.cost_basis;
+  delete out.shopify_inventory_item_id;
+  delete out.intake_session_id;
+  delete out.intake_source;
+  delete out.qr_card_url;
+  delete out.qr_card_ready;
+  delete out.packing_slip_url;
+  delete out.channels_json;
+  delete out.photos_json;
+  if (typeof out.description === 'string') out.description = stripWarehouseBinFromPublicText(out.description);
+  if (typeof out.defect_disclosure === 'string') out.defect_disclosure = stripWarehouseBinFromPublicText(out.defect_disclosure);
+  if (typeof out.fitment_notes === 'string') out.fitment_notes = stripWarehouseBinFromPublicText(out.fitment_notes);
+  if (out.donor && typeof out.donor === 'object') {
+    const cleanDonor = { ...out.donor };
+    delete cleanDonor.yard_row;
+    delete cleanDonor.stock_number;
+    delete cleanDonor.notes;
+    out.donor = cleanDonor;
+  }
+  return out;
+}
+
+function sanitizeCustomerForStaff(customerRow) {
+  if (!customerRow) return null;
+  const out = {
+    ...customerRow,
+    has_portal_password: Boolean(customerRow.password_hash),
+    tags: JSON.parse(customerRow.tags_json || '[]'),
+    vehicles: JSON.parse(customerRow.vehicles_json || '[]')
+  };
+  delete out.password_hash;
+  delete out.portal_magic_token;
+  delete out.portal_magic_expires_at;
+  return out;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -997,8 +1134,66 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // Bootstrap Bundle
+    // Public Storefront Bootstrap Bundle (strictly sanitized — zero PII, auth hashes, staff inbox, sync logs, cost_basis, bin_location, or API tokens)
+    if (method === 'GET' && pathname === '/api/public/bootstrap') {
+      const settings = getSettings();
+      const requestedOrg = urlObj.searchParams.get('org') || req.headers['x-org-slug'] || req.headers.host || 1;
+      const organization = resolveOrganization(requestedOrg);
+      const donorMap = buildDonorMap();
+      const heldOrArchivedSet = new Set(
+        db.prepare("SELECT UPPER(sku) AS sku FROM item_review_audits WHERE review_status IN ('hold', 'archived')").all().map((r) => r.sku)
+      );
+      const items = db.prepare("SELECT * FROM inventory_items WHERE status = 'active' AND quantity > 0 ORDER BY id DESC")
+        .all()
+        .filter((r) => !heldOrArchivedSet.has(String(r.sku || '').trim().toUpperCase()))
+        .map((r) => hydrateInventoryItem(r, donorMap))
+        .filter((item) => isAllowedActiveDonorVehicle(item).allowed && validatePartCompliance(item).compliant);
+      const donors = db.prepare('SELECT * FROM donor_vehicles ORDER BY id DESC')
+        .all()
+        .filter((d) => isAllowedActiveDonorVehicle(d).allowed)
+        .map(sanitizePublicDonor);
+      const specials = db.prepare('SELECT * FROM specials WHERE active = 1 ORDER BY id DESC').all();
+      const allPolicies = generateAllPolicies(settings);
+      const activeItems = items.filter((i) => i.status === 'active' && Number(i.quantity || 0) > 0);
+      const parcelCount = activeItems.filter((i) => i.shipping_class === 'parcel_calculated' && Number(i.weight_lbs || 0) < 70).length;
+      const localPickupCount = activeItems.length - parcelCount;
+
+      sendJson(res, 200, {
+        authenticated: false,
+        settings: sanitizePublicSettings(settings),
+        organization: sanitizePublicOrganization(organization),
+        saasPlans: SAAS_PLAN_TIERS,
+        inventory: items.map(sanitizePublicInventoryItem),
+        donors,
+        specials,
+        policies: {
+          master_return_refund_policy: allPolicies.master_return_refund_policy,
+          master_shipping_fulfillment_policy: allPolicies.master_shipping_fulfillment_policy,
+          master_payment_terms_policy: allPolicies.master_payment_terms_policy
+        },
+        weightDimensionAudit: {
+          total_active_skus: activeItems.length,
+          parcel_calculated_count: parcelCount,
+          local_pickup_only_98467_count: localPickupCount,
+          single_variant_only: true,
+          photos_required: true,
+          zero_duplicate_listings: true
+        }
+      });
+      return;
+    }
+
+    // Staff Bootstrap Bundle — STRICTLY requires verified employee session (blocks unauthenticated GET 200)
     if (method === 'GET' && pathname === '/api/bootstrap') {
+      const empSession = verifyEmployeeRequest(req);
+      if (!empSession) {
+        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({
+          ok: false,
+          error: 'Employee authentication required. Sign in to Employee Backend with your Staff PIN/Password.'
+        }));
+        return;
+      }
       const settings = getSettings();
       const requestedOrg = urlObj.searchParams.get('org') || req.headers['x-org-slug'] || req.headers.host || 1;
       const organization = resolveOrganization(requestedOrg);
@@ -1034,11 +1229,7 @@ const server = http.createServer(async (req, res) => {
         ...w,
         parts_used: JSON.parse(w.parts_used_json || '[]')
       }));
-      const customers = db.prepare('SELECT * FROM crm_customers ORDER BY id DESC LIMIT 100').all().map((c) => ({
-        ...c,
-        tags: JSON.parse(c.tags_json || '[]'),
-        vehicles: JSON.parse(c.vehicles_json || '[]')
-      }));
+      const customers = db.prepare('SELECT * FROM crm_customers ORDER BY id DESC LIMIT 100').all().map(sanitizeCustomerForStaff);
       const inquiries = db.prepare('SELECT * FROM inquiries ORDER BY id DESC LIMIT 100').all()
         .map((inq) => enrichInquiryRecord(inq, nowMs));
       const staffInboxAlerts = getBriefingInboxSummary(nowMs);
@@ -1050,7 +1241,11 @@ const server = http.createServer(async (req, res) => {
       const parcelCount = activeItems.filter((i) => i.shipping_class === 'parcel_calculated' && Number(i.weight_lbs || 0) < 70).length;
       const localPickupCount = activeItems.length - parcelCount;
 
-      sendJson(res, 200, {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({
+        authenticated: true,
+        staff_name: empSession.staff_name || '',
+        staff_role: empSession.role || '',
         settings,
         organization,
         saasPlans: SAAS_PLAN_TIERS,
@@ -1107,7 +1302,7 @@ const server = http.createServer(async (req, res) => {
           master_import_template_csv: `${baseUrl}/api/templates/master-import.csv`,
           shopify_webhook_endpoint: `${baseUrl}/api/webhooks/shopify`
         }
-      });
+      }));
       return;
     }
 
@@ -1266,7 +1461,7 @@ const server = http.createServer(async (req, res) => {
         shopify_target: cfg.shopify_domain || 'aldridgesales.myshopify.com',
         ebay_target: `${cfg.ebay_seller_id || 'AABCAS'} (ebay.com US)`,
         shop_labor_rate_hourly: Number(cfg.shop_labor_rate || 174.99),
-        sw_version: 'v36.0',
+        sw_version: 'v36.1',
         universal_ruleset_version: RULESET_VERSION,
         server_photo_audit_ready: true,
         photo_audit_summary: getPhotoAuditCacheSummary(),
@@ -2554,7 +2749,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // 100% Public Single-Item Product Detail Endpoint (NO login required)
+    // 100% Public Single-Item Product Detail Endpoint (NO login required; internal bin/cost stripped)
     if (method === 'GET' && pathname.startsWith('/api/inventory/item/')) {
       const idOrSku = decodeURIComponent(pathname.replace('/api/inventory/item/', '')).trim();
       const donorMap = buildDonorMap();
@@ -2569,31 +2764,45 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 404, { ok: false, error: 'Part not found or no longer active.' });
         return;
       }
+      const revAudit = db.prepare("SELECT review_status FROM item_review_audits WHERE UPPER(sku) = UPPER(?)").get(row.sku);
+      if (revAudit && (revAudit.review_status === 'hold' || revAudit.review_status === 'archived')) {
+        sendJson(res, 404, { ok: false, error: 'Part not found or no longer active.' });
+        return;
+      }
       const hydrated = hydrateInventoryItem(row, donorMap);
       if (!isAllowedActiveDonorVehicle(hydrated).allowed || !validatePartCompliance(hydrated).compliant) {
         sendJson(res, 404, { ok: false, error: 'Part not found or no longer active.' });
         return;
       }
-      sendJson(res, 200, { ok: true, item: hydrated });
+      sendJson(res, 200, { ok: true, item: sanitizePublicInventoryItem(hydrated) });
       return;
     }
 
     if (pathname === '/api/inventory') {
       if (method === 'GET') {
+        const empSession = verifyEmployeeRequest(req);
         const donorMap = buildDonorMap();
-        const includePending = urlObj.searchParams.get('include_pending') === '1';
-        const includeArchived = urlObj.searchParams.get('include_archived') === '1';
+        const includePending = Boolean(empSession) && urlObj.searchParams.get('include_pending') === '1';
+        const includeArchived = Boolean(empSession) && urlObj.searchParams.get('include_archived') === '1';
+        const heldOrArchivedSet = new Set(
+          db.prepare("SELECT UPPER(sku) AS sku FROM item_review_audits WHERE review_status IN ('hold', 'archived')").all().map((r) => r.sku)
+        );
         let sql = "SELECT * FROM inventory_items WHERE status = 'active' AND quantity > 0 ORDER BY id DESC";
         if (includeArchived) {
           sql = "SELECT * FROM inventory_items ORDER BY id DESC";
         } else if (includePending) {
           sql = "SELECT * FROM inventory_items WHERE status IN ('active', 'pending_verification') ORDER BY id DESC";
         }
-        let rows = db.prepare(sql).all().map((r) => hydrateInventoryItem(r, donorMap));
+        let rows = db.prepare(sql).all();
+        if (!includeArchived) {
+          rows = rows.filter((r) => !heldOrArchivedSet.has(String(r.sku || '').trim().toUpperCase()));
+        }
+        rows = rows.map((r) => hydrateInventoryItem(r, donorMap));
         if (!includeArchived) {
           rows = rows.filter((r) => isAllowedActiveDonorVehicle(r).allowed && validatePartCompliance(r).compliant);
         }
-        sendJson(res, 200, rows);
+        // Always strip warehouse bin_location, cost_basis, and internal fields on /api/inventory
+        sendJson(res, 200, rows.map(sanitizePublicInventoryItem));
         return;
       }
       if (method === 'POST') {

@@ -92,6 +92,15 @@ const DELETED_SKUS_MANIFEST_SET = (() => {
 })();
 
 function extractRawPhotoArray(item) {
+  if (Array.isArray(item)) return item;
+  if (typeof item === 'string') {
+    try {
+      const parsed = JSON.parse(item);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
   return Array.isArray(item?.photos)
     ? item.photos
     : (() => {
@@ -378,24 +387,37 @@ function buildCleanInspectionSummary(item = {}) {
   return dedupeSentences(stripOffPlatformViolations(baseNote));
 }
 
-function plainTextFromStoredDescription(html) {
-  return String(html || '')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<\/(p|div|tr|li|h[1-6])>/gi, '\n')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .split('\n')
-    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
-    .filter(Boolean)
-    .join('\n')
+function stripWarehouseBinFromBuyerText(text) {
+  return String(text || '')
+    .replace(/(?:^|\n)\s*(?:Shelf\s*\/\s*)?Bin\s*(?:Location)?\s*:\s*[^\n]+/gi, '')
+    .replace(/\s*(?:•|&bull;|\|)\s*Bin\s+[A-Z0-9_-][A-Z0-9 _-]{1,32}/gi, '')
+    .replace(/\bPlacement\s*(?:&amp;|&)\s*Bin\b/gi, 'Placement')
+    .replace(/\b(?:4RUNNER-\d{2}-BAYB|FIAT500-\d{2}-BAYB|TUNDRA-\d{2}-BAYB|DAKOTA-\d{2}-BAYB|RAV4-\d{2}-BAYB|CRV-\d{2}-BAYB|BAY-B(?:-SHELF)?|Shop\s+Bay\s+\d+)\b/gi, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+function plainTextFromStoredDescription(html) {
+  return stripWarehouseBinFromBuyerText(
+    String(html || '')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<\/(p|div|tr|li|h[1-6])>/gi, '\n')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .split('\n')
+      .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n')
+      .trim()
+  );
 }
 
 function buildCleanPlainListingDesc(item, settings, { includeBayInstall = true } = {}) {
@@ -432,7 +454,7 @@ function buildCleanPlainListingDesc(item, settings, { includeBayInstall = true }
   if (includeBayInstall && est.disclaimer) {
     plainBody = ensureBayInstallDisclaimerInDescription(plainBody, item, est.quote);
   }
-  return ensureAspcaDonationClause(ensureStockPhotoDisclosure(plainBody));
+  return stripWarehouseBinFromBuyerText(ensureAspcaDonationClause(ensureStockPhotoDisclosure(plainBody)));
 }
 
 function renderCleanOemSpecHtml(item, settings, templateKey = 'shopify_direct_html_template') {
@@ -469,7 +491,8 @@ function renderCleanOemSpecHtml(item, settings, templateKey = 'shopify_direct_ht
     .replaceAll('{{FITMENT_LINE}}', fitmentLine)
     .replaceAll('{{DONOR_VIN}}', donorVin)
     .replaceAll('{{PLACEMENT}}', stripOffPlatformViolations(item.placement_on_vehicle || 'Vehicle Specific') || 'Vehicle Specific')
-    .replaceAll('{{BIN_LOCATION}}', item.bin_location || 'BAY-B')
+    .replaceAll(' &bull; Bin {{BIN_LOCATION}}', '')
+    .replaceAll('{{BIN_LOCATION}}', '')
     .replaceAll('{{WEIGHT_LBS}}', String(dims.weight_lbs))
     .replaceAll('{{DIMENSIONS_IN}}', `${dims.length_in} x ${dims.width_in} x ${dims.height_in}`)
     .replaceAll('{{SHIPPING_SUMMARY_LABEL}}', shipLabel)
@@ -521,8 +544,9 @@ function renderLocalMarketplacePacket(item, settings) {
     .replaceAll('{{WEIGHT_LBS}}', String(dims.weight_lbs))
     .replaceAll('{{DIMENSIONS_IN}}', `${dims.length_in}x${dims.width_in}x${dims.height_in}`)
     .replaceAll('{{SHIPPING_SUMMARY_LABEL}}', heavyPickupOnly ? 'Local Pickup Only' : 'Calculated Parcel Shipping')
-    .replaceAll('{{BIN_LOCATION}}', item.bin_location || 'BAY-B');
-  return ensureAspcaDonationClause(ensureStockPhotoDisclosure(ensureBayInstallDisclaimerInDescription(renderedLocal, item, est.quote)));
+    .replace(/\n?Bin Location:\s*\{\{BIN_LOCATION\}\}/gi, '')
+    .replaceAll('{{BIN_LOCATION}}', '');
+  return stripWarehouseBinFromBuyerText(ensureAspcaDonationClause(ensureStockPhotoDisclosure(ensureBayInstallDisclaimerInDescription(renderedLocal, item, est.quote))));
 }
 
 function renderCraigslistDescription(item, settings, baseUrl = '') {
@@ -1116,25 +1140,42 @@ function generateGoogleMerchantXml(items, settings, baseUrl) {
       .filter(Boolean)
       .map((u) => `\n      <g:additional_image_link>${xmlEscape(u)}</g:additional_image_link>`)
       .join('');
-    const heavyPickupOnly = isHeavyLocalPickupItem(item, settings);
+    const fulfillmentType = String(item.fulfillment_type || '').trim();
+    const heavyPickupOnly =
+      isHeavyLocalPickupItem(item, settings) ||
+      /Local[_\s-]*Pickup/i.test(fulfillmentType);
     const cleanDesc = buildCleanPlainListingDesc({ ...item, title: title80 }, settings);
-    // Dec 24, 2026: Shopify values only. compare_at_price (mirrored from
-    // Shopify compareAtPrice) becomes Google's list price + sale_price pair;
-    // an item with no real stamped MPN exports identifier_exists=no instead of
-    // a fabricated MPN.
-    const salePrice = Number(item.price_we_pull || 0);
-    const listPrice = Number(item.compare_at_price || 0);
-    const priceXml = listPrice > salePrice
-      ? `<g:price>${listPrice.toFixed(2)} USD</g:price>\n      <g:sale_price>${salePrice.toFixed(2)} USD</g:sale_price>`
-      : `<g:price>${salePrice.toFixed(2)} USD</g:price>`;
+    // Ground-truth selling price (matches Shopify variant price and /parts/<SKU> landing page).
+    // Do NOT emit compare_at_price as <g:price> because /parts/<SKU> displays only the selling price,
+    // which caused 1.24x–1.27x price inflation across the feed and $1,650 vs $500 on EA9E.
+    const groundTruthPrice = Number(item.price_we_pull || 0);
+    const priceXml = `<g:price>${groundTruthPrice.toFixed(2)} USD</g:price>`;
+    // Checkout-matched shipping cost (mirrors POST /api/orders & public checkout formula:
+    // parcel = max(12.95, 8.50 + weight_lbs * 0.92) + handling_fee; local pickup = 0.00 USD).
+    const handlingFeeRaw = Number(item.handling_fee ?? settings?.handling_fee_default ?? 10);
+    const handlingFee = Number.isFinite(handlingFeeRaw) ? handlingFeeRaw : 10;
+    const parcelCarrierEst = Math.max(12.95, Number((8.50 + Number(dims.weight_lbs || 0) * 0.92).toFixed(2)));
+    const parcelShippingTotal = Number((parcelCarrierEst + handlingFee).toFixed(2));
+    const shippingXml = heavyPickupOnly
+      ? `<g:shipping>
+        <g:country>US</g:country>
+        <g:service>Local Pickup Only</g:service>
+        <g:price>0.00 USD</g:price>
+      </g:shipping>`
+      : `<g:shipping>
+        <g:country>US</g:country>
+        <g:service>Standard Parcel Ground</g:service>
+        <g:price>${parcelShippingTotal.toFixed(2)} USD</g:price>
+      </g:shipping>`;
     const mpnXml = tax.mpn
       ? `<g:mpn>${xmlEscape(tax.mpn)}</g:mpn>\n      <g:identifier_exists>yes</g:identifier_exists>`
       : `<g:identifier_exists>no</g:identifier_exists>`;
+    const canonicalPartLink = `${String(pwaUrl || 'https://aldridgeautosupply.com').replace(/\/+$/, '')}/parts/${encodeURIComponent(item.sku)}`;
     return `    <item>
       <g:id>${xmlEscape(item.sku)}</g:id>
       <g:title>${xmlEscape(title80)}</g:title>
       <g:description>${xmlEscape(cleanDesc)}</g:description>
-      <g:link>${xmlEscape(`${pwaUrl}/?sku=${encodeURIComponent(item.sku)}`)}</g:link>
+      <g:link>${xmlEscape(canonicalPartLink)}</g:link>
       <g:image_link>${xmlEscape(imgUrl)}</g:image_link>${additionalImageXml}
       <g:condition>${xmlEscape(tax.condition)}</g:condition>
       <g:age_group>adult</g:age_group>
@@ -1148,6 +1189,7 @@ function generateGoogleMerchantXml(items, settings, baseUrl) {
       <g:material>${xmlEscape(tax.attributes.material)}</g:material>
       <g:custom_label_0>${xmlEscape(tax.customLabel0)}</g:custom_label_0>
       <g:custom_label_1>${xmlEscape(tax.customLabel1)}</g:custom_label_1>
+      ${shippingXml}
       <g:shipping_weight>${Number(dims.weight_lbs).toFixed(1)} lb</g:shipping_weight>
       <g:shipping_length>${Math.ceil(dims.length_in)} in</g:shipping_length>
       <g:shipping_width>${Math.ceil(dims.width_in)} in</g:shipping_width>
@@ -1721,8 +1763,7 @@ function buildShopifyProductMetafields(item, settings, tax) {
     { namespace: 'mm-google-shopping', key: 'mpn', value: tax.mpn, type: 'single_line_text_field' },
     { namespace: 'mm-google-shopping', key: 'custom_label_0', value: tax.customLabel0, type: 'single_line_text_field' },
     { namespace: 'mm-google-shopping', key: 'custom_label_1', value: tax.customLabel1, type: 'single_line_text_field' },
-    // Product & Warehouse Metafields
-    { namespace: 'custom', key: 'bin_location', value: String(item.bin_location || '').trim(), type: 'single_line_text_field' },
+    // Product & Fitment Metafields (internal bin_location intentionally omitted from buyer-facing Shopify metafields)
     { namespace: 'custom', key: 'donor_vin', value: donorVin, type: 'single_line_text_field' },
     { namespace: 'custom', key: 'packed_dimensions', value: dimsLabel, type: 'single_line_text_field' },
     { namespace: 'custom', key: 'package_dimensions', value: dimsLabel, type: 'single_line_text_field' },
@@ -1757,7 +1798,6 @@ function buildShopifyVariantMetafields(item, tax) {
   const dimsLabel = `${dims.length_in}x${dims.width_in}x${dims.height_in} in (${dims.weight_lbs} lbs)`;
   const donorVin = String(item.verified_vin || '').trim().toUpperCase();
   const raw = [
-    { namespace: 'custom', key: 'bin_location', value: String(item.bin_location || '').trim(), type: 'single_line_text_field' },
     { namespace: 'custom', key: 'donor_vin', value: donorVin, type: 'single_line_text_field' },
     { namespace: 'custom', key: 'packed_dimensions', value: dimsLabel, type: 'single_line_text_field' },
     { namespace: 'custom', key: 'oem_mpn', value: tax.mpn, type: 'single_line_text_field' },
