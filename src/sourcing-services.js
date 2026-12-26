@@ -38,24 +38,52 @@ const SHOP_SERVICES_CATALOG = [
     ]
   },
   {
+    // TIER 1 of the inspection tiers (Chris's spec, Dec 19, 2026): the existing
+    // inspection, formally scoped as the base tier — basic visual only.
     id: 'svc-dvi-wellness',
     code: 'DVI-99',
-    name: 'Comprehensive Digital Vehicle Wellness & Pre-Purchase Inspection (DVI)',
-    short_name: 'Digital Inspection (DVI)',
-    badge: 'MOST POPULAR • Photo/Video Report',
+    name: 'Vehicle Wellness Inspection (Tier 1) — Basic Visual Inspection',
+    short_name: 'Wellness Inspection (Tier 1)',
+    badge: 'TIER 1 • BASIC VISUAL • 30–45 MIN',
     highlight: true,
     category: 'inspection',
     price_usd: 99.99,
-    price_label: '$99.99',
+    price_label: '$99.99 + tax',
     billing_type: 'one_time',
-    duration_label: '60 min bumper-to-bumper',
-    cta_label: 'Book DVI Inspection — $99.99',
-    summary: '50+ point bumper-to-bumper safety, brake, suspension, fluid & underbody health inspection with high-res photos texted straight to your phone.',
+    duration_label: '30–45 min visual inspection',
+    cta_label: 'Book Wellness Inspection — $99.99 + tax',
+    summary: 'Our base inspection tier: 30–45 minutes of visual checks — lights, tires, fluids, belts, hoses, battery, brakes (visual), steering & suspension (visual), and a look underneath the vehicle. Basic visual only: wheels stay on, nothing is taken apart, and no electrical diagnostics are included. $99.99 + tax cash in the shop, or $110 online/card (tax included) on our /pay page.',
     includes: [
-      '50+ point mechanical, brake, tire, battery & fluid health report',
-      'Actual photos & mechanic notes sent directly to your phone',
-      'Ideal before road trips or buying a used car in Tacoma / UP'
-    ]
+      '30–45 minute visual inspection — tires, lights, wipers, fluids, belts & hoses',
+      'Visual brake, steering & suspension check with the wheels ON (nothing removed)',
+      'Written findings & prioritized recommendations — no wheels off, no teardown, no electrical diagnostics'
+    ],
+    disclaimer: 'Tier 1 is a basic visual inspection only. Wheels are not removed, no components are disassembled, and electrical diagnostics are not included. Findings are limited to what can be seen without disassembly; hidden conditions may require an add-on inspection or paid diagnostics to confirm.'
+  },
+  {
+    // TIER 2 — NAME STATUS: "Inspection Plus" is PROPOSED, NOT FINAL.
+    // Chris has not confirmed the Tier 2 name yet (Dec 19, 2026 notes).
+    // Alternates on file: "Wellness Inspection Plus" and "Prime Inspection".
+    // Rename here (and in public/inspections.html + the /pay cards) once Chris picks.
+    id: 'svc-inspection-plus',
+    code: 'INSP-PLUS-199',
+    name: 'Inspection Plus (Tier 2) — Wellness Inspection + Any 2 Add-Ons',
+    short_name: 'Inspection Plus (Tier 2)',
+    badge: 'TIER 2 • BEST VALUE • ANY 2 ADD-ONS INCLUDED',
+    highlight: true,
+    category: 'inspection',
+    price_usd: 199.99,
+    price_label: '$199.99 + tax',
+    billing_type: 'one_time',
+    duration_label: '60–90 min (depends on add-ons chosen)',
+    cta_label: 'Book Inspection Plus — $199.99 + tax',
+    summary: 'Everything in the Tier 1 Vehicle Wellness Inspection PLUS your choice of ANY TWO à la carte add-on inspections — $119.98 worth of add-ons ($59.99 each) included in the tier price. Name your two picks when you book, or decide with the technician at check-in.',
+    includes: [
+      'Everything in the Tier 1 Vehicle Wellness Inspection',
+      'Your choice of ANY 2 add-ons: wheels-off suspension, A/C check, cooling system check, brake lines & leak inspection, battery & charging test, deep-dive computer scan, or underbody & exhaust',
+      'Written report covering both add-on areas in depth'
+    ],
+    disclaimer: 'Tier 2 includes any two (2) à la carte add-on inspections from the add-on list on this page. Additional add-ons are $59.99 each + tax. Add-ons are inspections and checks only — they do not include repairs, parts, refrigerant, or fluids.'
   },
   {
     id: 'svc-hourly-bay',
@@ -121,6 +149,30 @@ const SHOP_SERVICES_CATALOG = [
     ]
   },
   {
+    // $249 BRAKE SPECIAL (Chris's spec, Dec 19, 2026): pads AND rotors included,
+    // one axle, headline price classified to compact cars — see disclaimer.
+    // Distinct from svc-brakes-pkg above, which is a labor-only package.
+    id: 'svc-brake-special-249',
+    code: 'BRK-SPEC-249',
+    name: '$249 Brake Special — Pads & Rotors, One Axle (Compact Cars*)',
+    short_name: '$249 Brake Special',
+    badge: 'SPECIAL • ONE AXLE • PADS + ROTORS INCLUDED',
+    highlight: true,
+    category: 'packages',
+    price_usd: 249.0,
+    price_label: '$249.00*',
+    billing_type: 'one_time',
+    duration_label: 'Same-day in most cases',
+    cta_label: 'Book the $249 Brake Special',
+    summary: 'New brake pads AND rotors on one axle (front or rear) for $249* on compact cars. Trucks, SUVs, and larger vehicles are priced by vehicle class and confirmed in writing before any work begins — see the fine print on the coupon.',
+    includes: [
+      'New pads & rotors on one axle (front or rear) — parts and labor',
+      '*$249 applies to compact cars; mid-size, SUV, truck & other classes priced by vehicle class and confirmed before work begins',
+      'Brake fluid check & road-test verification included'
+    ],
+    disclaimer: '*$249 brake special covers parts and labor for new pads and rotors on ONE axle (front or rear) for compact passenger cars using standard replacement-grade parts. Mid-size cars, SUVs, trucks, performance, European, and heavy-duty vehicles are priced by vehicle class and confirmed in writing before work begins. Excludes calipers, brake hoses and lines, brake fluid flush, parking-brake components, rotor machining, and any additional parts or labor if needed; additional work is quoted and approved by you before it is performed. Plus Washington sales tax.'
+  },
+  {
     id: 'svc-suspension-pkg',
     code: 'SUSP-299',
     name: 'Suspension, Shocks & Struts Refresh Package',
@@ -181,6 +233,195 @@ const SHOP_SERVICES_CATALOG = [
     ]
   }
 ];
+
+/* ==================== INSPECTION TIERS: À LA CARTE ADD-ONS & COUPON TERMS ====================
+ * Chris's spec, Dec 19, 2026. Add-ons are $59.99 EACH and are performed with a
+ * Tier 1 or Tier 2 inspection visit. They live outside SHOP_SERVICES_CATALOG so
+ * the homepage services menu is not flooded with seven extra cards, but they are
+ * bookable through the same bookShopService() flow (lookup covers both lists)
+ * and are served to public/inspections.html via GET /api/inspections/offers.
+ */
+const COUPON_TERMS =
+  'No cash value. Cannot be combined with any other offer, coupon, or discount. Offer may end at any time without notice.';
+const COUPON_BOILERPLATE =
+  'One coupon per customer per visit. Valid only at Aldridge Auto\'s Service & Repair, 5115 66th St W, Unit B, University Place, WA 98467. Coupon must be presented, or the service booked online, before work begins. Prices do not include Washington sales tax unless stated. Shop supplies, and any additional parts or labor if needed, are extra and will be quoted and approved before work begins. Not valid toward prior services or invoices. Other restrictions may apply — ask in the shop for details.';
+
+const INSPECTION_ADDONS = [
+  {
+    id: 'svc-addon-wheels-off-suspension',
+    code: 'ADD-SUSP-5999',
+    name: 'Wheels-Off Suspension Inspection',
+    short_name: 'Wheels-Off Suspension',
+    badge: 'À LA CARTE ADD-ON',
+    highlight: false,
+    category: 'inspection-addon',
+    price_usd: 59.99,
+    price_label: '$59.99 + tax',
+    billing_type: 'one_time',
+    duration_label: 'Adds ~30 min to your inspection',
+    cta_label: 'Add Wheels-Off Suspension — $59.99',
+    summary: 'The extended look Tier 1 cannot give you: we pull the wheels off and inspect your suspension and steering up close — the wear items a visual check with the wheels on can miss.',
+    includes: [
+      'Wheels removed for a close-up suspension & steering inspection',
+      'Ball joints, tie rods, bushings, shocks/struts & wheel bearings checked',
+      'Findings and photos added to your inspection report'
+    ],
+    disclaimer: 'Inspection only — does not include repairs, parts, or an alignment. Performed with a Tier 1 or Tier 2 inspection visit.'
+  },
+  {
+    id: 'svc-addon-ac-check',
+    code: 'ADD-AC-5999',
+    name: 'A/C System Check',
+    short_name: 'A/C System Check',
+    badge: 'À LA CARTE ADD-ON',
+    highlight: false,
+    category: 'inspection-addon',
+    price_usd: 59.99,
+    price_label: '$59.99 + tax',
+    billing_type: 'one_time',
+    duration_label: 'Adds ~20 min to your inspection',
+    cta_label: 'Add A/C System Check — $59.99',
+    summary: 'Vent temperature, compressor operation, belts, and a visible leak check across the A/C system, so you know before summer whether it just needs a recharge or something bigger.',
+    includes: [
+      'Vent temperature & compressor operation check',
+      'Visible hose, fitting & condenser leak check',
+      'Written recommendation — recharge vs. repair — before you spend on either'
+    ],
+    disclaimer: 'Check only — does not include refrigerant, evacuation/recharge, or repairs. Performed with a Tier 1 or Tier 2 inspection visit.'
+  },
+  {
+    id: 'svc-addon-cooling-check',
+    code: 'ADD-COOL-5999',
+    name: 'Cooling System Check',
+    short_name: 'Cooling System Check',
+    badge: 'À LA CARTE ADD-ON',
+    highlight: false,
+    category: 'inspection-addon',
+    price_usd: 59.99,
+    price_label: '$59.99 + tax',
+    billing_type: 'one_time',
+    duration_label: 'Adds ~20 min to your inspection',
+    cta_label: 'Add Cooling System Check — $59.99',
+    summary: 'Radiator, hoses, coolant condition, and a cooling-system pressure test to find the small leak or weak hose before it becomes an overheated engine on I-5.',
+    includes: [
+      'Radiator, hoses, cap & coolant condition inspected',
+      'Cooling system pressure test for hidden leaks',
+      'Thermostat & fan operation verified'
+    ],
+    disclaimer: 'Check only — does not include coolant, parts, or repairs. Performed with a Tier 1 or Tier 2 inspection visit.'
+  },
+  {
+    id: 'svc-addon-brake-lines-leak',
+    code: 'ADD-LEAK-5999',
+    name: 'Brake Lines & Leak Inspection',
+    short_name: 'Brake Lines & Leaks',
+    badge: 'À LA CARTE ADD-ON',
+    highlight: false,
+    category: 'inspection-addon',
+    price_usd: 59.99,
+    price_label: '$59.99 + tax',
+    billing_type: 'one_time',
+    duration_label: 'Adds ~30 min to your inspection',
+    cta_label: 'Add Brake Lines & Leak Inspection — $59.99',
+    summary: 'An in-depth hunt for leaks: brake lines and hoses, plus engine, transmission, and fluid leaks traced to their source — and a clear flag for anything that needs further diagnostics.',
+    includes: [
+      'Brake lines, hoses & fittings inspected for rust, cracks & seepage',
+      'Full under-vehicle leak hunt — oil, coolant, transmission & brake fluid',
+      'Anything that needs deeper diagnostics is flagged in writing, with next steps'
+    ],
+    disclaimer: 'Inspection only — pinpointing some leaks can require paid follow-up diagnostics, which are quoted before any further work. Does not include repairs, parts, or fluids. Performed with a Tier 1 or Tier 2 inspection visit.'
+  },
+  {
+    id: 'svc-addon-battery-charging',
+    code: 'ADD-BATT-5999',
+    name: 'Battery & Charging System Test',
+    short_name: 'Battery & Charging Test',
+    badge: 'À LA CARTE ADD-ON',
+    highlight: false,
+    category: 'inspection-addon',
+    price_usd: 59.99,
+    price_label: '$59.99 + tax',
+    billing_type: 'one_time',
+    duration_label: 'Adds ~15 min to your inspection',
+    cta_label: 'Add Battery & Charging Test — $59.99',
+    summary: 'A real load test — not a guess from a parts-store wand: battery load test, alternator output, and starter draw, so a weak link shows up here instead of in a parking lot.',
+    includes: [
+      'Battery load & state-of-health test',
+      'Alternator output & charging voltage check',
+      'Starter draw test & cable/terminal inspection'
+    ],
+    disclaimer: 'Test only — does not include a replacement battery, alternator, starter, or installation labor. Performed with a Tier 1 or Tier 2 inspection visit.'
+  },
+  {
+    id: 'svc-addon-deep-scan',
+    code: 'ADD-SCAN-5999',
+    name: 'Deep-Dive Computer Scan',
+    short_name: 'Deep-Dive Computer Scan',
+    badge: 'À LA CARTE ADD-ON',
+    highlight: false,
+    category: 'inspection-addon',
+    price_usd: 59.99,
+    price_label: '$59.99 + tax',
+    billing_type: 'one_time',
+    duration_label: 'Adds ~30 min to your inspection',
+    cta_label: 'Add Deep-Dive Computer Scan — $59.99',
+    summary: 'NOT the same as our FREE check-engine-light code read. The free read pulls the single code behind a warning light. This paid add-on is the in-depth scan: every system and module in the vehicle, with a printed report of what the computers are actually saying.',
+    includes: [
+      'All-systems, all-module scan — engine, transmission, ABS, airbag, body & more',
+      'Stored, pending & history codes — not just the one behind the light',
+      'Printed scan report with a plain-English walkthrough of the findings'
+    ],
+    disclaimer: 'The free check-engine-light code read stays free — it covers the code behind a warning light only. The Deep-Dive Computer Scan is the separate in-depth, all-module service described here. Scan findings can require paid follow-up diagnostics to pinpoint a repair; any follow-up is quoted before work begins. Performed with a Tier 1 or Tier 2 inspection visit.'
+  },
+  {
+    id: 'svc-addon-underbody-exhaust',
+    code: 'ADD-UNDER-5999',
+    name: 'Underbody & Exhaust Inspection',
+    short_name: 'Underbody & Exhaust',
+    badge: 'À LA CARTE ADD-ON',
+    highlight: false,
+    category: 'inspection-addon',
+    price_usd: 59.99,
+    price_label: '$59.99 + tax',
+    billing_type: 'one_time',
+    duration_label: 'Adds ~20 min to your inspection',
+    cta_label: 'Add Underbody & Exhaust — $59.99',
+    summary: 'Up on the lift for the view you never get: frame condition, rust, exhaust system, hangers and mounts — the Pacific Northwest salt-and-rain check every older vehicle here needs.',
+    includes: [
+      'Frame & underbody condition and rust inspection',
+      'Exhaust pipes, muffler, hangers & mounts checked',
+      'Leaks, damage & loose shields flagged in your report'
+    ],
+    disclaimer: 'Inspection only — does not include repairs, parts, or rust treatment. Performed with a Tier 1 or Tier 2 inspection visit.'
+  }
+];
+
+// Assembles the public offers payload for GET /api/inspections/offers:
+// Tier 1 + Tier 2 come straight from SHOP_SERVICES_CATALOG (single source of
+// truth for price/booking), add-ons from INSPECTION_ADDONS, and every offer
+// carries the standing coupon terms + boilerplate for its coupon block.
+function getInspectionOffers() {
+  const withCoupon = (svc) => ({
+    ...svc,
+    coupon_terms: COUPON_TERMS,
+    coupon_boilerplate: COUPON_BOILERPLATE
+  });
+  const tier1 = SHOP_SERVICES_CATALOG.find((s) => s.id === 'svc-dvi-wellness') || null;
+  const tier2 = SHOP_SERVICES_CATALOG.find((s) => s.id === 'svc-inspection-plus') || null;
+  const brakeSpecial = SHOP_SERVICES_CATALOG.find((s) => s.id === 'svc-brake-special-249') || null;
+  const freeCelScan = SHOP_SERVICES_CATALOG.find((s) => s.id === 'svc-free-cel-scan') || null;
+  return {
+    // TIER 2 NAME STATUS: tier2.name carries "Inspection Plus", which is
+    // PROPOSED, NOT FINAL (see the note on the catalog entry above).
+    tier2_name_status: 'proposed',
+    tiers: [tier1, tier2].filter(Boolean).map(withCoupon),
+    addons: INSPECTION_ADDONS.map(withCoupon),
+    brake_special: brakeSpecial ? withCoupon(brakeSpecial) : null,
+    free_cel_scan: freeCelScan ? withCoupon(freeCelScan) : null,
+    coupon_terms: COUPON_TERMS,
+    coupon_boilerplate: COUPON_BOILERPLATE
+  };
+}
 
 /* ==================== WHOLESALE BENCHMARK MATRIX FOR 50% MARKUP SOURCING ==================== */
 // Commercial Tier-1 wholesale baseline costs (USD) -> Customer Retail = Wholesale * 1.50 (exact 50% markup)
@@ -529,7 +770,10 @@ async function createStripeServiceCheckout(service, { amountUsd, recurringMonthl
 
 async function bookShopService(payload = {}, { baseUrl = 'https://aldridgeautosupply.com' } = {}) {
   const serviceId = String(payload.service_id || '').trim();
-  const service = SHOP_SERVICES_CATALOG.find((s) => s.id === serviceId);
+  // Inspection add-ons are bookable through this same flow even though they
+  // live in INSPECTION_ADDONS rather than the main catalog.
+  const service = SHOP_SERVICES_CATALOG.find((s) => s.id === serviceId)
+    || INSPECTION_ADDONS.find((s) => s.id === serviceId);
   if (!service) {
     throw new Error('Selected shop service was not found.');
   }
@@ -655,6 +899,10 @@ async function bookShopService(payload = {}, { baseUrl = 'https://aldridgeautosu
 
 module.exports = {
   SHOP_SERVICES_CATALOG,
+  INSPECTION_ADDONS,
+  COUPON_TERMS,
+  COUPON_BOILERPLATE,
+  getInspectionOffers,
   SYMPTOM_PLAYBOOKS,
   DEFAULT_SOURCING_MARKUP_PCT,
   createPartSourcingQuote,
