@@ -600,7 +600,7 @@
       body: JSON.stringify({
         dvi_item_id: dviItemId,
         title: `Replace ${match.title}`,
-        description: `Verified On-Hand OEM Part (${match.sku}, ${match.bin_location}) vs. New Aftermarket/OEM Order.`,
+        description: `Verified On-Hand OEM Part (${match.sku}) vs. New Aftermarket/OEM Order.`,
         severity: 'red',
         selected_option: 'option_a_used_oem',
         matched_inventory_sku: match.sku,
@@ -1136,10 +1136,23 @@
       });
     }
 
-    // Load DVI & Unified CRM whenever Staff Tabs 4 or 5 are clicked
-    document.getElementById('tab-btn-approvals')?.addEventListener('click', () => { loadDviInspections(); updateOfflineBadge(); });
-    document.getElementById('tab-btn-crm')?.addEventListener('click', () => { loadUnifiedCrmProfiles(); });
-    document.getElementById('mode-staff-btn')?.addEventListener('click', () => { loadDviInspections(); loadUnifiedCrmProfiles(); });
+    window.loadDviInspections = loadDviInspections;
+
+    // Load DVI & Unified CRM whenever authenticated Staff Tabs 4 or 5 are clicked
+    document.getElementById('tab-btn-approvals')?.addEventListener('click', () => {
+      if (!window.__aldridgeEmpAuth?.authenticated) return;
+      loadDviInspections();
+      updateOfflineBadge();
+    });
+    document.getElementById('tab-btn-crm')?.addEventListener('click', () => {
+      if (!window.__aldridgeEmpAuth?.authenticated) return;
+      loadUnifiedCrmProfiles();
+    });
+    document.getElementById('mode-staff-btn')?.addEventListener('click', () => {
+      if (!window.__aldridgeEmpAuth?.authenticated) return;
+      loadDviInspections();
+      loadUnifiedCrmProfiles();
+    });
 
     // Auto-handle ?portal_token=... deep link or existing portal session
     const params = new URLSearchParams(window.location.search);
@@ -1149,7 +1162,9 @@
     } else if (dviState.portalSessionToken) {
       loadPortalSessionFromToken('');
     }
-    loadDviInspections();
-    loadUnifiedCrmProfiles();
+    if (window.__aldridgeEmpAuth?.authenticated) {
+      loadDviInspections();
+      loadUnifiedCrmProfiles();
+    }
   });
 })();

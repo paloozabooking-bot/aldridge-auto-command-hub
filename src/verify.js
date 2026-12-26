@@ -42,7 +42,9 @@ async function runVerification() {
 
   try {
     // 1. Clean-Slate Bootstrap & Locked Policies Check
-    const bootRes = await fetch(`${base}/api/bootstrap`);
+    const bootUnauthRes = await fetch(`${base}/api/bootstrap`);
+    assert.strictEqual(bootUnauthRes.status, 401, 'Unauthenticated /api/bootstrap must return 401');
+    const bootRes = await fetch(`${base}/api/public/bootstrap`);
     assert.strictEqual(bootRes.status, 200);
     const boot = await bootRes.json();
     assert.strictEqual(boot.inventory.length, 0, 'Active inventory starts cleanly at 0 items');

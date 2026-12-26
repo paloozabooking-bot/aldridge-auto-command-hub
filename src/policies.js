@@ -79,7 +79,7 @@ Every shipped parcel order includes a ${handlingDays}-business-day handling buff
       <tr><td style="padding:8px 10px;border:1px solid #e2e8f0;"><strong>OEM Part Number (MPN)</strong></td><td style="padding:8px 10px;border:1px solid #e2e8f0;">{{OEM_PART_NUMBER}}{{INTERCHANGE_SUFFIX}}</td></tr>
       <tr style="background:#f8fafc;"><td style="padding:8px 10px;border:1px solid #e2e8f0;"><strong>Donor Vehicle Fitment</strong></td><td style="padding:8px 10px;border:1px solid #e2e8f0;">{{FITMENT_LINE}}</td></tr>
       <tr><td style="padding:8px 10px;border:1px solid #e2e8f0;"><strong>Verified Donor VIN</strong></td><td style="padding:8px 10px;border:1px solid #e2e8f0;">{{DONOR_VIN}}</td></tr>
-      <tr style="background:#f8fafc;"><td style="padding:8px 10px;border:1px solid #e2e8f0;"><strong>Placement &amp; Bin</strong></td><td style="padding:8px 10px;border:1px solid #e2e8f0;">{{PLACEMENT}} &bull; Bin {{BIN_LOCATION}}</td></tr>
+      <tr style="background:#f8fafc;"><td style="padding:8px 10px;border:1px solid #e2e8f0;"><strong>Placement</strong></td><td style="padding:8px 10px;border:1px solid #e2e8f0;">{{PLACEMENT}}</td></tr>
       <tr><td style="padding:8px 10px;border:1px solid #e2e8f0;"><strong>Packed Weight &amp; Dimensions</strong></td><td style="padding:8px 10px;border:1px solid #e2e8f0;">{{WEIGHT_LBS}} lbs &bull; {{DIMENSIONS_IN}} in &bull; {{SHIPPING_SUMMARY_LABEL}}</td></tr>
       <tr style="background:#f8fafc;"><td style="padding:8px 10px;border:1px solid #e2e8f0;"><strong>Country of Origin</strong></td><td style="padding:8px 10px;border:1px solid #e2e8f0;">{{COUNTRY_OF_ORIGIN}}</td></tr>
     </table>
@@ -99,7 +99,7 @@ Every shipped parcel order includes a ${handlingDays}-business-day handling buff
       <tr><td style="padding:8px 10px;border:1px solid #e2e8f0;"><strong>OEM Part Number (MPN)</strong></td><td style="padding:8px 10px;border:1px solid #e2e8f0;">{{OEM_PART_NUMBER}}{{INTERCHANGE_SUFFIX}}</td></tr>
       <tr style="background:#f8fafc;"><td style="padding:8px 10px;border:1px solid #e2e8f0;"><strong>Donor Vehicle Fitment</strong></td><td style="padding:8px 10px;border:1px solid #e2e8f0;">{{FITMENT_LINE}}</td></tr>
       <tr><td style="padding:8px 10px;border:1px solid #e2e8f0;"><strong>Verified Donor VIN</strong></td><td style="padding:8px 10px;border:1px solid #e2e8f0;">{{DONOR_VIN}}</td></tr>
-      <tr style="background:#f8fafc;"><td style="padding:8px 10px;border:1px solid #e2e8f0;"><strong>Placement &amp; Bin</strong></td><td style="padding:8px 10px;border:1px solid #e2e8f0;">{{PLACEMENT}} &bull; Bin {{BIN_LOCATION}}</td></tr>
+      <tr style="background:#f8fafc;"><td style="padding:8px 10px;border:1px solid #e2e8f0;"><strong>Placement</strong></td><td style="padding:8px 10px;border:1px solid #e2e8f0;">{{PLACEMENT}}</td></tr>
       <tr><td style="padding:8px 10px;border:1px solid #e2e8f0;"><strong>Packed Weight &amp; Dimensions</strong></td><td style="padding:8px 10px;border:1px solid #e2e8f0;">{{WEIGHT_LBS}} lbs &bull; {{DIMENSIONS_IN}} in &bull; {{SHIPPING_SUMMARY_LABEL}}</td></tr>
       <tr style="background:#f8fafc;"><td style="padding:8px 10px;border:1px solid #e2e8f0;"><strong>Country of Origin</strong></td><td style="padding:8px 10px;border:1px solid #e2e8f0;">{{COUNTRY_OF_ORIGIN}}</td></tr>
     </table>
@@ -111,8 +111,7 @@ MPN: {{OEM_PART_NUMBER}} | Stock SKU: {{SKU}} (1-of-1 Single Unit)
 Donor Fitment: {{FITMENT_LINE}} | Donor VIN: {{DONOR_VIN}}
 Condition: {{CONDITION}}
 Visual Inspection: {{INSPECTION_SUMMARY}}
-Physical Spec: {{WEIGHT_LBS}} lbs | {{DIMENSIONS_IN}} in | {{SHIPPING_SUMMARY_LABEL}}
-Bin Location: {{BIN_LOCATION}}`,
+Physical Spec: {{WEIGHT_LBS}} lbs | {{DIMENSIONS_IN}} in | {{SHIPPING_SUMMARY_LABEL}}`,
 
     platform_enforcement_notes: [
       {

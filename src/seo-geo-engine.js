@@ -97,11 +97,70 @@ function getCleanActiveParts(items) {
 }
 
 function getSafePublicPhotos(item, baseUrl) {
-  const photos = getValidPhotos(item.photos_json)
+  const photos = getValidPhotos(item)
     .filter((u) => u && !isQrCardUrl(u) && !/drive\.google\.com/i.test(u))
     .map((u) => resolveExportPhotoUrl(u, baseUrl))
     .filter((u) => u && !/drive\.google\.com/i.test(u));
   return photos;
+}
+
+function stripWarehouseBinFromPublicHtml(raw) {
+  let out = String(raw || '');
+  // Replace legacy "Placement & Bin" spec rows so warehouse bin codes never leak
+  out = out.replace(
+    /(<td[^>]*>\s*<strong>\s*Placement\s*&amp;\s*Bin\s*<\/strong>\s*<\/td>\s*<td[^>]*>)([\s\S]*?)(<\/td>)/gi,
+    (_, openTd, val, closeTd) => {
+      const cleanedVal = String(val || '')
+        .replace(/(?:&bull;|•|\|)\s*Bin\b[\s\S]*$/i, '')
+        .trim();
+      return `${openTd.replace(/Placement\s*&amp;\s*Bin/i, 'Placement')}${cleanedVal || 'Vehicle Specific'}${closeTd}`;
+    }
+  );
+  // Drop any dedicated Bin / Shelf Location table row
+  out = out.replace(
+    /<tr[^>]*>\s*<t[dh][^>]*>[\s\S]*?\b(?:Shelf\s*\/\s*Bin|Bin\s*Location|Warehouse\s*Bin)\b[\s\S]*?<\/tr>/gi,
+    ''
+  );
+  // Strip plain-text "Bin Location: ..." or "Bin: 4RUNNER-04-BAYB" / "BAY-B" / "Shop Bay 1"
+  out = out.replace(/(?:^|\n|\s*\|\s*)\s*(?:Shelf\s*\/\s*)?Bin\s*(?:Location)?\s*:\s*[^\n<|]+/gi, '');
+  out = out.replace(/\b(?:4RUNNER-\d{2}-BAYB|FIAT500-\d{2}-BAYB|TUNDRA-\d{2}-BAYB|DAKOTA-\d{2}-BAYB|RAV4-\d{2}-BAYB|CRV-\d{2}-BAYB|BAY-B(?:-SHELF)?|Shop\s+Bay\s+\d+)\b/gi, '');
+  return out;
+}
+
+function stripHtmlToPlainText(raw) {
+  return stripWarehouseBinFromPublicHtml(String(raw || ''))
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<\/(p|div|tr|li|h[1-6])>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&bull;/gi, '•')
+    .replace(/&mdash;/gi, '—')
+    .replace(/&ndash;/gi, '–')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function sanitizePartDescriptionHtml(raw) {
+  let clean = stripWarehouseBinFromPublicHtml(stripDriveUrlsFromPublicText(raw || '')).trim();
+  if (!clean) return '';
+  if (!/<[a-z][\s\S]*>/i.test(clean)) {
+    return `<p style="margin-top:0.85rem;color:#334155;">${escHtml(clean)}</p>`;
+  }
+  // Strip active/dangerous elements & attributes while preserving safe Shopify presentation HTML
+  clean = clean
+    .replace(/<(script|style|iframe|object|embed|form|input|button|textarea|select|link|meta|base)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|style|iframe|object|embed|form|input|button|textarea|select|link|meta|base)\b[^>]*\/?>/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\s+(href|src|xlink:href)\s*=\s*(?:"\s*(?:javascript|vbscript|data:text\/html)[^"]*"|'\s*(?:javascript|vbscript|data:text\/html)[^']*')/gi, '')
+    .replace(/expression\s*\([^)]*\)/gi, '');
+  return `<div class="part-description-html" style="margin-top:0.85rem;color:#334155;overflow-x:auto;">${clean}</div>`;
 }
 
 function renderRobotsTxt(baseUrl) {
@@ -386,7 +445,9 @@ function renderPartSsrPage(item, donor, settings, baseUrl) {
   const model = item.fitment_model || donor?.model || '';
   const vin = item.verified_vin || donor?.vin || '';
   const mpn = String(item.oem_part_number || '').trim();
-  const cleanSummary = stripDriveUrlsFromPublicText(item.description || item.condition_notes || 'Tested, photographed single-unit OEM part in stock at our University Place, WA warehouse.');
+  const rawSummary = stripDriveUrlsFromPublicText(item.description || item.condition_notes || 'Tested, photographed single-unit OEM part in stock at our University Place, WA warehouse.');
+  const plainSummary = stripHtmlToPlainText(rawSummary) || 'Tested, photographed single-unit OEM part in stock at our University Place, WA warehouse.';
+  const renderedDescHtml = sanitizePartDescriptionHtml(rawSummary);
   // Dec 25, 2026 audit fix: every value below comes from the Shopify-mirrored
   // row. The previous generator fabricated a B2B discount price, appended a
   // "Tested OEM" claim to the condition, derived fulfillment from weight
@@ -420,7 +481,7 @@ function renderPartSsrPage(item, donor, settings, baseUrl) {
     ...(mpn ? { mpn } : {}),
     brand: { '@type': 'Brand', name: item.brand || make || 'OEM' },
     category: item.category || 'Used OEM Auto Parts',
-    description: cleanSummary,
+    description: plainSummary,
     image: photos.length ? photos : [`${canonicalBase}/assets/og-banner.jpg?v=11`],
     itemCondition: 'https://schema.org/UsedCondition',
     isAccessoryOrSparePartFor: {
@@ -447,6 +508,20 @@ function renderPartSsrPage(item, donor, settings, baseUrl) {
     }
   };
 
+  const photoGalleryHtml = photos.length
+    ? `<img src="${escHtml(photos[0])}" alt="${escHtml(item.title)}" style="width:100%;max-height:380px;object-fit:contain;border-radius:8px;background:#f1f5f9;display:block;" />${
+        photos.length > 1
+          ? `<div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.65rem;">${photos
+              .slice(1, 8)
+              .map(
+                (u, idx) =>
+                  `<img src="${escHtml(u)}" alt="${escHtml(item.title)} photo ${idx + 2}" loading="lazy" style="width:92px;height:92px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0;background:#f8fafc;" />`
+              )
+              .join('')}</div>`
+          : ''
+      }`
+    : `<p>Photographed actual part — available for inspection in Tacoma, WA.</p>`;
+
   const bodyHtml = `
     <div class="hero">
       <div><span class="pill pill-ok">1-OF-1 IN STOCK • VERIFIED OEM</span><span class="pill">${localPickupOnly ? 'LOCAL PICKUP ONLY (TACOMA, WA)' : 'SHIPPING AVAILABLE OR LOCAL PICKUP (TACOMA, WA)'}</span></div>
@@ -460,10 +535,8 @@ function renderPartSsrPage(item, donor, settings, baseUrl) {
     <div class="grid-2">
       <div class="card">
         <h2 style="margin-top:0;">Verified Part Photos</h2>
-        ${photos.length
-          ? `<img src="${escHtml(photos[0])}" alt="${escHtml(item.title)}" style="width:100%;max-height:380px;object-fit:contain;border-radius:8px;background:#f1f5f9;" />`
-          : `<p>Photographed actual part — available for inspection in Tacoma, WA.</p>`}
-        <p style="margin-top:0.85rem;color:#334155;">${escHtml(cleanSummary)}</p>
+        ${photoGalleryHtml}
+        ${renderedDescHtml}
       </div>
 
       <div class="card">

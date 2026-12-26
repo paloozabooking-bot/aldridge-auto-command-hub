@@ -40,10 +40,75 @@ async function api(path, options = {}) {
   return json;
 }
 
-async function loadBootstrap() {
-  state.data = await api('/api/bootstrap');
+const employeeAuthState = {
+  authenticated: false,
+  checked: false,
+  staff_name: '',
+  role: ''
+};
+window.__aldridgeEmpAuth = employeeAuthState;
+
+async function checkEmployeeAuthSession(force = false) {
+  if (employeeAuthState.checked && !force) {
+    return employeeAuthState.authenticated;
+  }
+  try {
+    const resp = await fetch('/api/employee/auth/status', { cache: 'no-store' });
+    const data = await resp.json().catch(() => ({}));
+    employeeAuthState.authenticated = Boolean(resp.ok && data.authenticated);
+    employeeAuthState.staff_name = data.staff_name || '';
+    employeeAuthState.role = data.role || '';
+    employeeAuthState.checked = true;
+  } catch (_) {
+    employeeAuthState.authenticated = false;
+    employeeAuthState.staff_name = '';
+    employeeAuthState.role = '';
+    employeeAuthState.checked = true;
+  }
+  return employeeAuthState.authenticated;
+}
+window.checkEmployeeAuthSession = checkEmployeeAuthSession;
+
+function lockStaffViewToCustomer() {
+  const staffEl = document.getElementById('view-staff');
+  if (staffEl) {
+    staffEl.classList.remove('active');
+    staffEl.hidden = true;
+  }
+  document.getElementById('mode-staff-btn')?.classList.remove('active');
+  document.getElementById('mode-customer-btn')?.classList.add('active');
+  const navEl = document.getElementById('customer-nav');
+  if (navEl) navEl.style.display = 'flex';
+  const anyCustomerActive = Array.from(document.querySelectorAll('.view-panel')).some(
+    (p) => p.id !== 'view-staff' && p.classList.contains('active')
+  );
+  if (!anyCustomerActive) {
+    document.getElementById('view-home')?.classList.add('active');
+  }
+}
+window.lockStaffViewToCustomer = lockStaffViewToCustomer;
+
+async function loadBootstrap(forceStaff = false) {
+  const wantStaff = Boolean(forceStaff || employeeAuthState.authenticated);
+  if (wantStaff) {
+    try {
+      state.data = await api('/api/bootstrap', { cache: 'no-store' });
+      state.isAuthenticatedBootstrap = true;
+      renderAll();
+      return;
+    } catch (_) {
+      employeeAuthState.authenticated = false;
+      employeeAuthState.staff_name = '';
+      employeeAuthState.role = '';
+      employeeAuthState.checked = true;
+      lockStaffViewToCustomer();
+    }
+  }
+  state.data = await api('/api/public/bootstrap');
+  state.isAuthenticatedBootstrap = false;
   renderAll();
 }
+window.loadBootstrap = loadBootstrap;
 
 /* ==================== NAVIGATION & MODES ==================== */
 function switchCustomerView(viewId) {
@@ -53,8 +118,10 @@ function switchCustomerView(viewId) {
   if (navEl) navEl.style.display = 'flex';
 
   document.querySelectorAll('.view-panel').forEach((p) => p.classList.remove('active'));
+  const staffEl = document.getElementById('view-staff');
+  if (staffEl && !employeeAuthState.authenticated) staffEl.hidden = true;
   const target = document.getElementById(viewId);
-  if (target) target.classList.add('active');
+  if (target && target.id !== 'view-staff') target.classList.add('active');
 
   const navMatchView = viewId === 'view-support' ? 'view-portal' : viewId;
   document.querySelectorAll('#customer-nav .nav-btn').forEach((btn) => {
@@ -63,19 +130,65 @@ function switchCustomerView(viewId) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function activateStaffMode(staffTabId = 'staff-intake') {
+function syncStaffRoleDropdownFromSession() {
+  const roleSel = document.getElementById('staff-role-select');
+  if (!roleSel || !employeeAuthState.authenticated) return;
+  const roleRaw = String(employeeAuthState.role || '').toLowerCase();
+  if (roleRaw.includes('office')) roleSel.value = 'office_manager';
+  else if (roleRaw.includes('tech')) roleSel.value = 'technician';
+  else roleSel.value = 'owner';
+}
+
+function openStaffViewUnlocked(staffTabId = 'staff-review') {
+  if (!employeeAuthState.authenticated) {
+    lockStaffViewToCustomer();
+    if (typeof window.openEmployeeAuthModal === 'function') {
+      window.openEmployeeAuthModal(staffTabId);
+    } else {
+      window.__pendingEmployeeAuthTab = staffTabId;
+    }
+    return;
+  }
   document.getElementById('mode-staff-btn')?.classList.add('active');
   document.getElementById('mode-customer-btn')?.classList.remove('active');
   const navEl = document.getElementById('customer-nav');
   if (navEl) navEl.style.display = 'none';
 
   document.querySelectorAll('.view-panel').forEach((p) => p.classList.remove('active'));
-  document.getElementById('view-staff').classList.add('active');
+  const staffEl = document.getElementById('view-staff');
+  if (staffEl) {
+    staffEl.hidden = false;
+    staffEl.classList.add('active');
+  }
+  syncStaffRoleDropdownFromSession();
   switchStaffTab(staffTabId);
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
+window.__openStaffViewUnlocked = openStaffViewUnlocked;
+
+async function activateStaffMode(staffTabId = 'staff-review') {
+  const authed = await checkEmployeeAuthSession(false);
+  if (!authed) {
+    lockStaffViewToCustomer();
+    if (typeof window.openEmployeeAuthModal === 'function') {
+      window.openEmployeeAuthModal(staffTabId);
+    } else {
+      window.__pendingEmployeeAuthTab = staffTabId;
+    }
+    return false;
+  }
+  if (!state.isAuthenticatedBootstrap) {
+    await loadBootstrap(true);
+  }
+  openStaffViewUnlocked(staffTabId);
+  return true;
+}
 
 function switchStaffTab(tabId) {
+  if (!employeeAuthState.authenticated) {
+    activateStaffMode(tabId);
+    return;
+  }
   document.querySelectorAll('.staff-tab').forEach((b) => {
     b.classList.toggle('active', b.dataset.staff === tabId);
   });
@@ -313,16 +426,18 @@ function renderAll() {
   renderUhaulHub(settings);
   showCustomerPolicy('master_return_refund_policy');
 
-  // Employee Backend Sections
-  renderStaffKpis();
-  populateDonorAndSkuDropdowns();
-  renderStaffInventoryTable();
-  renderSyncAndChecklists();
-  selectStaffPolicy(state.activePolicyKey);
-  renderStaffApprovalsAndOrders();
-  renderStaffCrmAndInbox();
-  populateSettingsVaultForm(settings);
-  renderLaunchCenter();
+  // Employee Backend Sections (only mount when authenticated staff bootstrap is loaded)
+  if (employeeAuthState.authenticated && state.isAuthenticatedBootstrap) {
+    renderStaffKpis();
+    populateDonorAndSkuDropdowns();
+    renderStaffInventoryTable();
+    renderSyncAndChecklists();
+    selectStaffPolicy(state.activePolicyKey);
+    renderStaffApprovalsAndOrders();
+    renderStaffCrmAndInbox();
+    populateSettingsVaultForm(settings);
+    renderLaunchCenter();
+  }
   updateCartBadge();
 }
 
@@ -710,7 +825,6 @@ function renderPublicProductModalContent(item) {
   const mpn = String(item.oem_part_number || '').trim();
   const interchange = String(item.interchange_number || '').trim();
   const conditionGrade = String(item.condition || 'Used OEM').trim();
-  const binLoc = String(item.bin_location || 'BAY-B').trim();
   const secCode = String(item.security_mark_code || '').trim();
   const weightLbs = Number(item.weight_lbs || 4.5);
   const dimL = Math.ceil(Number(item.length_in || 10));
@@ -829,10 +943,6 @@ function renderPublicProductModalContent(item) {
               <tr>
                 <th>Condition Grade</th>
                 <td>${esc(conditionGrade)} — Bench-Inspected</td>
-              </tr>
-              <tr>
-                <th>Shelf / Bin Location</th>
-                <td><code class="mono">${esc(binLoc)}</code></td>
               </tr>
               <tr>
                 <th>Security QR Tag ID</th>
@@ -3179,7 +3289,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   bindReviewGalleryEvents();
 
-  // Deep-link IMMEDIATELY (before loadBootstrap) so /review, ?tab=review, #review, or ?view=... work instantly
+  // Enforce fail-closed staff lock on initial load before processing any deep-link
+  lockStaffViewToCustomer();
+
   const params = new URLSearchParams(window.location.search);
   const pathname = (window.location.pathname || '/').replace(/\/+$/, '').toLowerCase();
   const hash = (window.location.hash || '').toLowerCase();
@@ -3192,22 +3304,37 @@ document.addEventListener('DOMContentLoaded', async () => {
     requestedTab === 'staff-review' ||
     hash === '#review' ||
     hash === '#staff-review';
+  const wantsStaff = wantsReview || pathname === '/staff' || requestedTab === 'staff';
 
-  if (wantsReview) {
-    activateStaffMode('staff-review');
-  } else if (pathname === '/staff' || requestedTab === 'staff') {
-    activateStaffMode('staff-review');
-  } else if (['parts', 'repair', 'uhaul', 'support'].includes(requestedView)) {
-    switchCustomerView(`view-${requestedView}`);
-  } else if (['#parts', '#repair', '#uhaul', '#support'].includes(hash)) {
-    switchCustomerView(`view-${hash.slice(1)}`);
+  if (!wantsStaff) {
+    if (['parts', 'repair', 'uhaul', 'support'].includes(requestedView)) {
+      switchCustomerView(`view-${requestedView}`);
+    } else if (['#parts', '#repair', '#uhaul', '#support'].includes(hash)) {
+      switchCustomerView(`view-${hash.slice(1)}`);
+    }
   }
 
   try {
-    await loadBootstrap();
-    const deepSku = params.get('sku') || params.get('part') || '';
-    if (deepSku && typeof window.openPublicProductModal === 'function') {
-      window.openPublicProductModal(deepSku);
+    if (wantsStaff) {
+      const authed = await checkEmployeeAuthSession(true);
+      if (authed) {
+        await loadBootstrap(true);
+        openStaffViewUnlocked('staff-review');
+      } else {
+        lockStaffViewToCustomer();
+        if (typeof window.openEmployeeAuthModal === 'function') {
+          window.openEmployeeAuthModal('staff-review');
+        } else {
+          window.__pendingEmployeeAuthTab = 'staff-review';
+        }
+        await loadBootstrap(false);
+      }
+    } else {
+      await loadBootstrap(false);
+      const deepSku = params.get('sku') || params.get('part') || '';
+      if (deepSku && typeof window.openPublicProductModal === 'function') {
+        window.openPublicProductModal(deepSku);
+      }
     }
   } catch (err) {
     console.error('[Bootstrap Load Error]', err);
