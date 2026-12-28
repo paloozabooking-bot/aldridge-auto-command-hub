@@ -4513,11 +4513,19 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    // UNIVERSAL VIN-CONFIRMED 4-NETWORK PARTS AGGREGATOR (In-House OEM + Car-Part Pro + Wholesale + eBay/PartsGeek/Amazon @ +50% Markup)
+    // PARTS SEARCH CONNECTOR STATUS — employee-only. Supplier/network names
+    // are never public (supplier-blind storefront, Dec 26, 2026).
     if (method === 'GET' && pathname === '/api/parts-aggregator/connectors') {
+      const empSession = verifyEmployeeRequest(req);
+      if (!empSession) {
+        sendJson(res, 401, {
+          ok: false,
+          error: 'Employee authentication required. Sign in to Employee Backend with your Staff PIN/Password.'
+        });
+        return;
+      }
       sendJson(res, 200, {
         ok: true,
-        markup_pct: 50,
         labor_rate_hourly: Number(getSettings().labor_rate_hourly || 174.99),
         connectors: getConnectorStatuses()
       });

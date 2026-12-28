@@ -1,7 +1,8 @@
 /**
  * Aldridge Auto's v23:
- * 1. Highlighted Storefront Hero: Universal VIN-Confirmed 4-Network Parts Aggregator
- *    (In-House Tested OEM Shelf + Car-Part Pro + Wholesale Suppliers + eBay Motors / PartsGeek / Amazon @ +50% Markup)
+ * 1. Highlighted Storefront Hero: VIN-Confirmed Supplier-Blind Parts Search
+ *    (verified in-house tested OEM shelf ONLY — no supplier names, markups, or
+ *    outbound shopping links are ever shown to customers)
  *    with 1-Click Buy Part Now & Book Installed at Shop ($174.99/hr) Checkout
  * 2. Employee Backend Tab 1: Mandatory 17-Char VIN / License Plate Vehicle Intake Gate
  *    (Step 1 VIN/Plate Lock via NHTSA vPIC -> Step 2 Unlocked Part Photo Intake & Publish)
@@ -100,7 +101,7 @@
         </form>
 
         <div class="fitment-search-hint">
-          <span>Searches In-House OEM Shelf + Car-Part Pro + Commercial Wholesale + National Marketplaces</span>
+          <span>Searches our verified in-house OEM shelf in Tacoma, WA — if we don't have it, we'll quote sourcing it for you</span>
         </div>
       </div>
     `;
@@ -119,7 +120,7 @@
       const body = Object.fromEntries(fd.entries());
       const out = document.getElementById('hero-vin-agg-results');
       if (out) {
-        out.innerHTML = '<div class="agg-loading">Decoding VIN via NHTSA vPIC &amp; searching In-House OEM Shelf, Car-Part Pro, Commercial Wholesale &amp; Marketplaces...</div>';
+        out.innerHTML = '<div class="agg-loading">Decoding VIN via NHTSA vPIC &amp; searching our Tacoma OEM shelf...</div>';
       }
       try {
         const resp = await fetch('/api/parts-aggregator/search', {
@@ -151,11 +152,8 @@
       : (data.results || []).filter((r) => r.channel === aggState.activeChannel);
 
     const tabs = [
-      { key: 'all', label: `All Sources (${data.counts?.total || 0})` },
-      { key: 'in_house_oem', label: `In-House OEM (${data.counts?.in_house_oem || 0})` },
-      { key: 'car_part_pro', label: `Car-Part Pro (${data.counts?.car_part_pro || 0})` },
-      { key: 'wholesale_network', label: `Wholesale (${data.counts?.wholesale_network || 0})` },
-      { key: 'national_marketplaces', label: `eBay / PartsGeek / Amazon (${data.counts?.national_marketplaces || 0})` }
+      { key: 'all', label: `All Results (${data.counts?.total || 0})` },
+      { key: 'in_house_oem', label: `In-House OEM (${data.counts?.in_house_oem || 0})` }
     ];
 
     out.innerHTML = `
@@ -166,10 +164,16 @@
             <strong>${esc(vehTitle)}</strong>
             <span style="margin-left:8px;opacity:0.85;">• Searching: <strong>${esc(data.part_query)}</strong></span>
           </div>
-          ${data.staff_cost_visible ? '<span class="agg-staff-pill">🔓 Staff Mode: Wholesale Cost + 50% Markup Visible</span>' : ''}
+          ${data.staff_cost_visible ? '<span class="agg-staff-pill">🔓 Staff Mode: Wholesale Cost Visible</span>' : ''}
         </div>
 
         ${data.plate_warning ? `<div class="agg-warn-strip">${esc(data.plate_warning)}</div>` : ''}
+
+        ${data.no_results ? `<div class="agg-no-results" style="background:#FFFBEB;border:1.5px solid #F59E0B;border-radius:12px;padding:1rem 1.1rem;margin-bottom:1rem;">
+          <strong style="color:#92400E;">Not on our shelf right now.</strong>
+          <p style="margin:0.35rem 0 0.7rem;color:#1F2937;">${esc(data.message || '')}</p>
+          <button type="button" class="btn btn-primary" onclick="document.getElementById('customer-inquiry-form')?.scrollIntoView({behavior:'smooth',block:'center'})">Request a Quote</button>
+        </div>` : ''}
 
         <div class="agg-channel-tabs">
           ${tabs.map((t) => `
@@ -185,11 +189,10 @@
                 <span class="agg-opt-cond">${esc(opt.condition)}</span>
               </div>
               <h4 class="agg-opt-title">${esc(opt.title)}</h4>
-              <div class="agg-opt-supplier">${esc(opt.supplier_name)}</div>
               <div class="agg-opt-eta">⏱ ${esc(opt.eta_label)}${opt.warranty_label ? ` • 🛡 ${esc(opt.warranty_label)}` : ''}</div>
               ${opt.staff_cost_visible ? `
                 <div class="agg-staff-cost-bar">
-                  Wholesale Source: <strong>${money(opt.source_cost_usd)}</strong> → +${opt.markup_pct}% Retail: <strong>${money(opt.retail_price_usd)}</strong>
+                  Staff Cost: <strong>${money(opt.source_cost_usd)}</strong> • Retail: <strong>${money(opt.retail_price_usd)}</strong>
                 </div>
               ` : ''}
               <div class="agg-member-hint">
@@ -240,7 +243,7 @@
         <div class="eyebrow-label" style="margin-bottom:0.2rem;">${isInstall ? 'TURNKEY PART + 5.0★ BAY INSTALL RESERVATION' : 'INSTANT VIN-CONFIRMED PART ORDER'}</div>
         <h3 style="margin:0 0 0.25rem;color:#0F172A;">${esc(opt.title)}</h3>
         <p style="margin:0 0 0.9rem;font-size:0.88rem;color:#475569;font-weight:700;">
-          ${esc(opt.supplier_name)} • ${isInstall ? `Turnkey Installed: ${money(opt.installed_total_usd)}` : `Part Total: ${money(opt.retail_price_usd)}`}
+          ${esc(opt.channel_label || 'Aldridge Auto Supply')} • ${isInstall ? `Turnkey Installed: ${money(opt.installed_total_usd)}` : `Part Total: ${money(opt.retail_price_usd)}`}
         </p>
         <form id="agg-order-form">
           <div class="grid-2" style="gap:0.6rem;">
@@ -257,7 +260,7 @@
               <div class="form-group"><label>Preferred Time</label><select class="select" name="preferred_time"><option>08:30 AM</option><option selected>09:00 AM</option><option>10:30 AM</option><option>01:00 PM</option><option>02:30 PM</option></select></div>
             </div>
           ` : ''}
-          <div class="form-group"><label>Notes (Optional)</label><input class="input" name="notes" placeholder="Pickup at 5115 66th St W Bldg B or ship to address..." /></div>
+          <div class="form-group"><label>Notes (Optional)</label><input class="input" name="notes" placeholder="Pickup in Tacoma, WA or ship to address..." /></div>
           <div id="agg-order-result" style="margin:0.65rem 0;"></div>
           <button type="submit" class="btn btn-primary" style="width:100%;">${isInstall ? `Confirm Part + Bay Install (${money(opt.installed_total_usd)})` : `Confirm Instant Order (${money(opt.retail_price_usd)})`}</button>
         </form>
@@ -273,9 +276,9 @@
         ...Object.fromEntries(fd.entries()),
         fulfillment_mode: mode,
         part_title: opt.title,
-        supplier_name: opt.supplier_name,
+        supplier_name: 'Aldridge Auto Supply',
         retail_price_usd: opt.retail_price_usd,
-        source_cost_usd: opt.source_cost_usd || Number((opt.retail_price_usd / 1.5).toFixed(2)),
+        source_cost_usd: opt.source_cost_usd || 0,
         labor_hours: opt.labor_hours || 1.2,
         eta_label: opt.eta_label,
         vehicle_year: vehicle?.year || '',

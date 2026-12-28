@@ -1,8 +1,9 @@
 /**
  * Mandatory VIN / License Plate Vehicle Intake Engine,
  * Clean-Slate Pre-VIN Catalog Purge,
- * and Universal VIN-Confirmed 4-Network Parts Aggregator
- * (In-House OEM Shelf + Car-Part Pro + Wholesale Suppliers + eBay Motors / PartsGeek / Amazon at exact 50% Markup)
+ * and Supplier-Blind In-House Parts Search
+ * (verified in-house OEM shelf ONLY — no supplier names, markups, outbound
+ * shopping links, or generated quotes are ever returned to the public)
  */
 
 const fs = require('fs');
@@ -47,7 +48,7 @@ const {
   syncDescriptionWeightDimsFromFields
 } = require('./universal-fix-ruleset');
 
-const AGGREGATOR_MARKUP_MULTIPLIER = 1.50; // Exact +50% retail markup over wholesale/source cost
+const AGGREGATOR_MARKUP_MULTIPLIER = 1.50; // LEGACY (pre-Dec 26, 2026): retained for export compat only — no longer applied to any price; public search is in-house-only and supplier-blind
 
 /* ==================== 1. FULL CLEAN-SLATE PRE-VIN PURGE ==================== */
 function purgeLegacyPreVinCatalog({ actor = 'system' } = {}) {
@@ -715,7 +716,7 @@ async function intakePartForVinSession(payload = {}, staffUser = 'Shop Staff', {
   };
 }
 
-/* ==================== 5. UNIVERSAL VIN-CONFIRMED 4-NETWORK PARTS AGGREGATOR ==================== */
+/* ==================== 5. SUPPLIER-BLIND IN-HOUSE PARTS SEARCH ==================== */
 const CONNECTOR_ENV_MAP = {
   car_part_pro: { label: 'Car-Part Pro', envVars: ['CARPARTPRO_API_KEY', 'CARPARTPRO_USERNAME', 'CARPARTPRO_ENDPOINT'] },
   partstech: { label: 'PartsTech', envVars: ['PARTSTECH_API_KEY', 'PARTSTECH_USERNAME'] },
@@ -739,27 +740,6 @@ function getConnectorStatuses() {
   return out;
 }
 
-const PART_WHOLESALE_MATRIX = [
-  { match: /\b(transmission|transaxle)\b/i, name: 'Automatic / Manual Transmission Assembly', recOem: 880, wholesale: 1650, online: 1120, laborHours: 6.0 },
-  { match: /\b(engine|motor\s*assembly|long\s*block)\b/i, name: 'Complete Engine Assembly', recOem: 1250, wholesale: 2450, online: 1580, laborHours: 10.0 },
-  { match: /\b(differential|transfer\s*case)\b/i, name: 'Differential / Transfer Case Assembly', recOem: 420, wholesale: 780, online: 520, laborHours: 4.0 },
-  { match: /\b(alternator)\b/i, name: 'Alternator Assembly', recOem: 72, wholesale: 148, online: 134, laborHours: 1.5 },
-  { match: /\b(starter)\b/i, name: 'Starter Motor Assembly', recOem: 64, wholesale: 124, online: 112, laborHours: 1.5 },
-  { match: /\b(brake\s*pads?|rotors?|caliper|brakes?)\b/i, name: 'Ceramic Brake Pads & Coated Rotors Kit', recOem: 58, wholesale: 132, online: 118, laborHours: 1.5 },
-  { match: /\b(strut|shock|coilover)\b/i, name: 'Complete Quick-Strut / Shock Pair', recOem: 85, wholesale: 176, online: 158, laborHours: 2.0 },
-  { match: /\b(wheel\s*(bearing|hub)|hub\s*assembly)\b/i, name: 'Wheel Hub & Bearing Assembly', recOem: 46, wholesale: 88, online: 76, laborHours: 1.5 },
-  { match: /\b(control\s*arm|ball\s*joint|tie\s*rod|cv\s*axle)\b/i, name: 'Suspension Control Arm / CV Axle Assembly', recOem: 54, wholesale: 96, online: 84, laborHours: 1.8 },
-  { match: /\b(radiator|condenser|cooling\s*fan)\b/i, name: 'Radiator / Cooling Assembly', recOem: 68, wholesale: 128, online: 114, laborHours: 2.0 },
-  { match: /\b(water\s*pump|thermostat|timing\s*(belt|chain))\b/i, name: 'Water Pump & Timing Service Kit', recOem: 62, wholesale: 118, online: 106, laborHours: 3.0 },
-  { match: /\b(a\/c\s*compressor|ac\s*compressor)\b/i, name: 'A/C Compressor Kit', recOem: 105, wholesale: 224, online: 196, laborHours: 2.5 },
-  { match: /\b(fuel\s*pump|injector)\b/i, name: 'Fuel Pump Module Assembly', recOem: 78, wholesale: 162, online: 142, laborHours: 2.0 },
-  { match: /\b(ecm|ecu|pcm|bcm|abs\s*(module|pump)|module|computer)\b/i, name: 'OEM Electronic Control Module', recOem: 128, wholesale: 295, online: 178, laborHours: 1.0 },
-  { match: /\b(headlight|headlamp|taillight|tail\s*light|mirror|grille)\b/i, name: 'Headlamp / Tail Light / Mirror Assembly', recOem: 66, wholesale: 112, online: 94, laborHours: 0.8 },
-  { match: /\b(bumper|fender|hood|door\s*shell|tailgate)\b/i, name: 'Body Panel / Door Assembly', recOem: 195, wholesale: 310, online: 245, laborHours: 2.5 },
-  { match: /\b(window\s*regulator|wiper\s*motor|door\s*lock|actuator)\b/i, name: 'Window Regulator / Motor Assembly', recOem: 48, wholesale: 82, online: 72, laborHours: 1.2 },
-  { match: /\b(o2\s*sensor|oxygen\s*sensor|maf|ignition\s*coil|spark\s*plug|sensor)\b/i, name: 'OEM-Spec Sensor / Ignition Component', recOem: 36, wholesale: 68, online: 58, laborHours: 0.7 },
-  { match: /\b(seat|bench|bucket\s*seat)\b/i, name: 'OEM Interior Seat Assembly', recOem: 165, wholesale: 340, online: 225, laborHours: 1.0 }
-];
 
 function calcInstallBundle(retailUsd, laborHours, settings = {}) {
   const rate = Number(settings.labor_rate_hourly || SHOP_LABOR_RATE_LOCKED);
@@ -776,6 +756,28 @@ function calcInstallBundle(retailUsd, laborHours, settings = {}) {
     shop_supplies_usd: supplyFee,
     installed_total_usd: Number((preTax * (1 + taxRate)).toFixed(2))
   };
+}
+
+function normalizePartIdentifier(raw) {
+  return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+// Selling price = the Shopify variant selling price mirrored into
+// price_we_pull by src/shopify-sync.js. compare_at_price is the list price
+// and is NEVER a selling price. Legacy rows exist where price_we_pull was
+// polluted with the compare-at value (Item #1 EA9E: the finder quoted
+// $1,650 while Shopify sells it at $500). When price_we_pull >=
+// compare_at_price it cannot be the selling price — fall back to
+// price_self_pull, the other Shopify-owned tier the mirror converges to
+// the variant selling price.
+function resolveSellingPriceUsd(row) {
+  let retail = Number(row?.price_we_pull || 0);
+  const compareAt = Number(row?.compare_at_price || 0);
+  const selfPull = Number(row?.price_self_pull || 0);
+  if (compareAt > 0 && retail >= compareAt && selfPull > 0 && selfPull < retail) {
+    retail = selfPull;
+  }
+  return Number(retail.toFixed(2));
 }
 
 async function searchUniversalPartsAggregator(payload = {}, { isEmployee = false } = {}) {
@@ -825,233 +827,119 @@ async function searchUniversalPartsAggregator(payload = {}, { isEmployee = false
   }
 
   if (!partQuery && !vehicle.make && !vehicle.vin) {
-    throw new Error('Enter a 17-character VIN, License Plate, or Vehicle + Part Name to search all 4 networks.');
+    throw new Error('Enter a 17-character VIN, License Plate, or Vehicle + Part Name to search our Tacoma OEM shelf.');
   }
 
-  const connectors = getConnectorStatuses();
-  const ymmLabel = [vehicle.year, vehicle.make, vehicle.model, vehicle.trim, vehicle.engine].filter(Boolean).join(' ').trim() || 'Your Vehicle';
   const searchLabel = partQuery || 'OEM Replacement Part';
-  const benchmark = PART_WHOLESALE_MATRIX.find((b) => b.match.test(searchLabel)) || {
-    name: searchLabel,
-    recOem: 76,
-    wholesale: 116,
-    online: 104,
-    laborHours: 1.2
-  };
 
-  // CHANNEL 1: IN-HOUSE TESTED OEM SHELF (100% Owned VIN-Verified Stock)
+  // IN-HOUSE TESTED OEM SHELF ONLY. Supplier-blind by design (Chris's hard
+  // rule, Dec 26, 2026): public results show part info, condition, price and
+  // ETA — never a seller/source, never a markup, never an outbound shopping
+  // link. No supplier API is connected, so there are NO sourced options:
+  // anything not on our own shelf returns an honest no-results response
+  // with a quote-request path instead of invented prices/ETAs.
   const inHouseRows = db.prepare(`
     SELECT * FROM inventory_items
     WHERE status = 'active' AND quantity > 0 AND verified_vin != '' AND intake_source = 'vin_intake_pipeline'
     ORDER BY id DESC
   `).all();
-  const qTokens = searchLabel.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
-  const inHouseMatches = [];
-  for (const r of inHouseRows) {
-    const hay = `${r.title} ${r.fitment_years} ${r.fitment_make} ${r.fitment_model} ${r.oem_part_number} ${r.verified_vin} ${r.category}`.toLowerCase();
-    let score = 0;
-    if (vehicle.vin && r.verified_vin && r.verified_vin.toUpperCase() === vehicle.vin) score += 10;
-    if (vehicle.make && hay.includes(vehicle.make.toLowerCase())) score += 4;
-    if (vehicle.model && hay.includes(vehicle.model.toLowerCase().split(' ')[0])) score += 4;
-    if (vehicle.year && hay.includes(vehicle.year)) score += 2;
-    let tokHits = 0;
-    for (const tk of qTokens) if (hay.includes(tk)) tokHits++;
-    if (tokHits > 0) score += tokHits * 3;
-    if (score >= 4) {
-      let photos = [];
-      try { photos = JSON.parse(r.photos_json || '[]'); } catch (_) {}
-      const retail = Number(r.price_we_pull || 0);
-      const bookHrs = Number(r.install_labor_hours || 0) > 0
-        ? Number(r.install_labor_hours)
-        : computeItemSpecificBookLabor(r, Number(settings.labor_rate_hourly || SHOP_LABOR_RATE_STANDARD)).hours;
-      const inst = calcInstallBundle(retail, bookHrs, settings);
-      inHouseMatches.push({
-        option_id: `INHOUSE-${r.sku}`,
-        channel: 'in_house_oem',
-        channel_label: 'In-House Tested OEM Shelf',
-        supplier_name: "Aldridge Auto's — On-Shelf Today (98467)",
-        condition: r.condition || 'Used OEM',
-        sku: r.sku,
-        inventory_item_id: r.id,
-        title: r.title,
-        oem_part_number: r.oem_part_number || '',
-        verified_vin: r.verified_vin,
-        photo: photos[0] || '/assets/oem-parts.jpg',
-        availability: 'In Stock Today (1 Physical Unit)',
-        eta_label: 'Ready Today — Free 98467 Counter Pickup or Fast Ship',
-        markup_pct: 0,
-        retail_price_usd: retail,
-        vip_price_usd: Number((retail * 0.85).toFixed(2)),
-        b2b_price_usd: Number((retail * (retail >= 250 ? 0.75 : 0.80)).toFixed(2)),
-        installed_total_usd: inst.installed_total_usd,
-        labor_hours: inst.labor_hours,
-        ...(isEmployee ? { source_cost_usd: Number(r.cost_basis || 0), staff_cost_visible: true } : {}),
-        connection_mode: 'live_in_house_sqlite',
-        score
-      });
-    }
-  }
-  inHouseMatches.sort((a, b) => b.score - a.score);
 
-  const buildSourcedOption = ({ id, channel, channelLabel, supplierKey, supplierName, condition, sourceCostUsd, eta, warranty, extraUrl }) => {
-    const srcCost = Number(Number(sourceCostUsd).toFixed(2));
-    const retail = Number((srcCost * AGGREGATOR_MARKUP_MULTIPLIER).toFixed(2)); // EXACT 50% MARKUP
-    const inst = calcInstallBundle(retail, benchmark.laborHours, settings);
-    const conn = connectors[supplierKey];
+  const toPublicOption = (r, matchType) => {
+    let photos = [];
+    try { photos = JSON.parse(r.photos_json || '[]'); } catch (_) {}
+    const retail = resolveSellingPriceUsd(r);
+    const bookHrs = Number(r.install_labor_hours || 0) > 0
+      ? Number(r.install_labor_hours)
+      : computeItemSpecificBookLabor(r, Number(settings.labor_rate_hourly || SHOP_LABOR_RATE_STANDARD)).hours;
+    const inst = calcInstallBundle(retail, bookHrs, settings);
     return {
-      option_id: id,
-      channel,
-      channel_label: channelLabel,
-      supplier_key: supplierKey,
-      supplier_name: supplierName,
-      condition,
-      title: `${ymmLabel} — ${partQuery || benchmark.name} (${condition})`,
-      availability: conn?.live_api_connected ? 'Live Supplier Stock Confirmed' : 'Available via Aldridge Commercial Order Desk',
-      eta_label: eta,
-      warranty_label: warranty,
-      markup_pct: 50,
+      option_id: `INHOUSE-${r.sku}`,
+      channel: 'in_house_oem',
+      channel_label: 'In-House Tested OEM Shelf',
+      condition: r.condition || 'Used OEM',
+      sku: r.sku,
+      inventory_item_id: r.id,
+      title: r.title,
+      oem_part_number: r.oem_part_number || '',
+      verified_vin: r.verified_vin,
+      photo: photos[0] || '/assets/oem-parts.jpg',
+      availability: 'In Stock Today (1 Physical Unit)',
+      eta_label: 'Ready Today — Tacoma, WA Counter Pickup or Fast Ship',
       retail_price_usd: retail,
       vip_price_usd: Number((retail * 0.85).toFixed(2)),
       b2b_price_usd: Number((retail * (retail >= 250 ? 0.75 : 0.80)).toFixed(2)),
       installed_total_usd: inst.installed_total_usd,
       labor_hours: inst.labor_hours,
-      connection_mode: conn?.live_api_connected ? 'live_api' : 'commercial_wholesale_50pct',
-      reference_url: extraUrl || '',
-      ...(isEmployee ? { source_cost_usd: srcCost, staff_cost_visible: true } : {})
+      ...(matchType ? { match_type: matchType } : {}),
+      ...(isEmployee ? { source_cost_usd: Number(r.cost_basis || 0), staff_cost_visible: true } : {})
     };
   };
 
-  const qEncoded = encodeURIComponent(`${vehicle.year} ${vehicle.make} ${vehicle.model} ${partQuery || benchmark.name}`.trim());
+  // EXACT IDENTIFIER LOOKUP: a full in-catalog SKU returns that item alone;
+  // an exact OEM part number returns its item(s) first, ahead of fuzzy hits.
+  const queryIdent = normalizePartIdentifier(partQuery);
+  const exactBySku = [];
+  const exactByOem = [];
+  if (queryIdent.length >= 4) {
+    for (const r of inHouseRows) {
+      if (normalizePartIdentifier(r.sku) === queryIdent) exactBySku.push(r);
+      else if (r.oem_part_number && normalizePartIdentifier(r.oem_part_number) === queryIdent) exactByOem.push(r);
+    }
+  }
 
-  // CHANNEL 2: CAR-PART PRO (Recycled / Salvage OEM Network)
-  const carPartProOptions = [
-    buildSourcedOption({
-      id: `CPP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
-      channel: 'car_part_pro',
-      channelLabel: 'Car-Part Pro (Recycled OEM)',
-      supplierKey: 'car_part_pro',
-      supplierName: 'Car-Part Pro — Grade-A Recycled OEM Network',
-      condition: 'Grade-A Used OEM',
-      sourceCostUsd: benchmark.recOem,
-      eta: '1–2 Business Days to University Place 98467',
-      warranty: '30-Day Verified OEM Defect Warranty',
-      extraUrl: `https://www.car-part.com/`
-    }),
-    buildSourcedOption({
-      id: `LKQ-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
-      channel: 'car_part_pro',
-      channelLabel: 'Car-Part Pro / LKQ Recycled OEM',
-      supplierKey: 'lkq',
-      supplierName: 'LKQ PNW Regional Recycled OEM Hub',
-      condition: 'Inspected Low-Mile OEM',
-      sourceCostUsd: Number((benchmark.recOem * 1.12).toFixed(2)),
-      eta: 'Next Business Day — Pierce County Courier',
-      warranty: '90-Day Commercial Part Warranty'
-    })
-  ];
+  let results;
+  if (exactBySku.length) {
+    results = exactBySku.map((r) => toPublicOption(r, 'exact_sku'));
+  } else {
+    const exactOemIds = new Set(exactByOem.map((r) => r.id));
+    const qTokens = searchLabel.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
+    const scored = [];
+    for (const r of inHouseRows) {
+      if (exactOemIds.has(r.id)) continue;
+      const hay = `${r.title} ${r.fitment_years} ${r.fitment_make} ${r.fitment_model} ${r.oem_part_number} ${r.verified_vin} ${r.category}`.toLowerCase();
+      let score = 0;
+      if (vehicle.vin && r.verified_vin && r.verified_vin.toUpperCase() === vehicle.vin) score += 10;
+      if (vehicle.make && hay.includes(vehicle.make.toLowerCase())) score += 4;
+      if (vehicle.model && hay.includes(vehicle.model.toLowerCase().split(' ')[0])) score += 4;
+      if (vehicle.year && hay.includes(vehicle.year)) score += 2;
+      let tokHits = 0;
+      for (const tk of qTokens) if (hay.includes(tk)) tokHits++;
+      if (tokHits > 0) score += tokHits * 3;
+      if (score >= 4) scored.push({ row: r, score });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    results = [
+      ...exactByOem.map((r) => toPublicOption(r, 'exact_oem_part_number')),
+      ...scored.map(({ row }) => toPublicOption(row))
+    ];
+  }
 
-  // CHANNEL 3: WHOLESALE SUPPLIER NETWORK (PartsTech / Nexpart / Worldpac / O'Reilly / AutoZonePro / NAPA PROLink)
-  const wholesaleOptions = [
-    buildSourcedOption({
-      id: `WPC-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
-      channel: 'wholesale_network',
-      channelLabel: 'Wholesale Supplier Network',
-      supplierKey: 'worldpac',
-      supplierName: 'Worldpac / PartsTech — OE-Grade Tier-1',
-      condition: 'New OE-Equivalent',
-      sourceCostUsd: Number((benchmark.wholesale * 1.08).toFixed(2)),
-      eta: 'Same-Day / Next-Morning Commercial Courier (98467)',
-      warranty: '24-Month / 24k Mile Commercial Warranty'
-    }),
-    buildSourcedOption({
-      id: `ORL-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
-      channel: 'wholesale_network',
-      channelLabel: 'Wholesale Supplier Network',
-      supplierKey: 'oreilly',
-      supplierName: "O'Reilly First Call / Nexpart Commercial",
-      condition: 'New Commercial Grade',
-      sourceCostUsd: benchmark.wholesale,
-      eta: 'Same-Day Delivery to 5115 66th St W (2–4 hrs)',
-      warranty: 'Limited Lifetime Commercial Warranty'
-    }),
-    buildSourcedOption({
-      id: `NAP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
-      channel: 'wholesale_network',
-      channelLabel: 'Wholesale Supplier Network',
-      supplierKey: 'napa',
-      supplierName: 'NAPA PROLink / AutoZonePro Commercial',
-      condition: 'New Pro-Line Replacement',
-      sourceCostUsd: Number((benchmark.wholesale * 0.96).toFixed(2)),
-      eta: 'Same-Day Delivery to University Place 98467',
-      warranty: '24-Month Nationwide Shop Warranty'
-    })
-  ];
-
-  // CHANNEL 4: NATIONAL ONLINE MARKETPLACES (eBay Motors, PartsGeek, Amazon Automotive — Sourced & Warrantied by Aldridge at +50% Markup)
-  const nationalOptions = [
-    buildSourcedOption({
-      id: `EBM-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
-      channel: 'national_marketplaces',
-      channelLabel: 'National Online (eBay Motors)',
-      supplierKey: 'ebay_motors',
-      supplierName: 'eBay Motors — VIN-Verified OEM / Direct-Fit',
-      condition: 'Used OEM / New Direct-Fit',
-      sourceCostUsd: benchmark.online,
-      eta: '2–4 Business Days (VIN-Checked by Aldridge Techs)',
-      warranty: 'Aldridge Fitment-Verified Guarantee',
-      extraUrl: `https://www.ebay.com/sch/i.html?_nkw=${qEncoded}`
-    }),
-    buildSourcedOption({
-      id: `PGK-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
-      channel: 'national_marketplaces',
-      channelLabel: 'National Online (PartsGeek)',
-      supplierKey: 'partsgeek',
-      supplierName: 'PartsGeek — Direct-Fit Replacement',
-      condition: 'New Aftermarket Direct-Fit',
-      sourceCostUsd: Number((benchmark.online * 0.94).toFixed(2)),
-      eta: '2–5 Business Days to Shop or Customer Door',
-      warranty: '12-Month Replacement Warranty',
-      extraUrl: `https://www.partsgeek.com/ss/?i=1&ssq=${qEncoded}`
-    }),
-    buildSourcedOption({
-      id: `AMZ-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
-      channel: 'national_marketplaces',
-      channelLabel: 'National Online (Amazon Auto)',
-      supplierKey: 'amazon_auto',
-      supplierName: 'Amazon Automotive — Prime Commercial Supply',
-      condition: 'New Direct-Fit',
-      sourceCostUsd: Number((benchmark.online * 1.02).toFixed(2)),
-      eta: '1–2 Business Days (Prime Delivery to Bay)',
-      warranty: 'Aldridge Verified Fitment + Bay Install Ready',
-      extraUrl: `https://www.amazon.com/s?k=${qEncoded}`
-    })
-  ];
-
-  const allResults = [
-    ...inHouseMatches,
-    ...carPartProOptions,
-    ...wholesaleOptions,
-    ...nationalOptions
-  ];
-
-  return {
+  const out = {
     ok: true,
     vehicle,
     plate_warning: plateWarning || undefined,
     part_query: searchLabel,
-    markup_pct: 50,
     labor_rate_hourly: Number(settings.labor_rate_hourly || SHOP_LABOR_RATE_LOCKED),
     staff_cost_visible: Boolean(isEmployee),
-    connectors,
     counts: {
-      total: allResults.length,
-      in_house_oem: inHouseMatches.length,
-      car_part_pro: carPartProOptions.length,
-      wholesale_network: wholesaleOptions.length,
-      national_marketplaces: nationalOptions.length
+      total: results.length,
+      in_house_oem: results.length
     },
-    results: allResults
+    results
   };
+
+  if (!results.length) {
+    out.no_results = true;
+    out.message = `We don't have "${searchLabel}" on our Tacoma shelf right now. Send us a quote request and we'll check availability and price for you — no obligation.`;
+    out.quote_request = {
+      available: true,
+      endpoint: '/api/inquiries',
+      method: 'POST',
+      note: 'Include your name, a phone or email, your vehicle, and the part you need.'
+    };
+  }
+
+  return out;
 }
 
 /* ==================== 6. 1-CLICK AGGREGATOR ORDER & BAY INSTALL CHECKOUT ==================== */
@@ -1066,7 +954,7 @@ function placeAggregatorPartOrder(payload = {}) {
 
   const fulfillmentMode = payload.fulfillment_mode === 'bay_install' ? 'bay_install' : 'part_only';
   const retailPrice = Number(payload.retail_price_usd || 0);
-  const sourceCost = Number(payload.source_cost_usd || (retailPrice > 0 ? retailPrice / AGGREGATOR_MARKUP_MULTIPLIER : 0));
+  const sourceCost = Number(payload.source_cost_usd || 0); // never invented: unknown cost stays 0, it is not derived from retail
   const laborHours = Number(payload.labor_hours || 1.2);
   const inst = calcInstallBundle(retailPrice, laborHours, settings);
   const vehicleYear = String(payload.vehicle_year || '').trim();
@@ -1074,7 +962,7 @@ function placeAggregatorPartOrder(payload = {}) {
   const vehicleModel = String(payload.vehicle_model || '').trim();
   const vehicleVin = String(payload.vehicle_vin || '').trim().toUpperCase();
   const partTitle = String(payload.part_title || payload.part_query || 'VIN-Confirmed Sourced Part').trim();
-  const supplierName = String(payload.supplier_name || 'Aldridge 4-Network Aggregator').trim();
+  const supplierName = 'Aldridge Auto Supply'; // supplier-blind: the source of a part is never recorded from, or shown to, the customer
   const now = new Date().toISOString();
   const requestCode = `AGG-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
@@ -1166,10 +1054,9 @@ function placeAggregatorPartOrder(payload = {}) {
     booking_code: bookingCode || null,
     fulfillment_mode: fulfillmentMode,
     part_title: partTitle,
-    supplier_name: supplierName,
     retail_price_usd: Number(retailPrice.toFixed(2)),
     installed_total_usd: inst.installed_total_usd,
-    pickup_address: "Aldridge Auto's Service & Repair — 5115 66th St W, Bldg B, University Place, WA 98467"
+    pickup_address: "Aldridge Auto Supply — Tacoma, WA"
   };
 }
 
