@@ -18,6 +18,7 @@ const {
   computeShippingClass,
   validateVinStrict,
   ACTIVE_DONOR_ALLOWLIST,
+  PALOOZA_SALES_INTAKE_SOURCE,
   isAllowedActiveDonorVehicle,
   purgeGhostAndBlockedInventory,
   validatePartCompliance,
@@ -721,7 +722,7 @@ const server = http.createServer(async (req, res) => {
     if (method === 'GET' && pathname === '/sitemap.xml') {
       const canonicalBase = resolvePublicAppBaseUrl(getSettings());
       const todayIso = new Date().toISOString().split('T')[0];
-      const items = db.prepare("SELECT sku, updated_at FROM inventory_items WHERE status = 'active'").all();
+      const items = db.prepare("SELECT sku, updated_at FROM inventory_items WHERE status = 'active' AND COALESCE(intake_source, '') != ?").all(PALOOZA_SALES_INTAKE_SOURCE);
       const staticUrls = [
         `<url><loc>${canonicalBase}/</loc><lastmod>${todayIso}</lastmod><changefreq>daily</changefreq><priority>1.0</priority></url>`,
         `<url><loc>${canonicalBase}/used-oem-auto-parts-tacoma-wa</loc><lastmod>${todayIso}</lastmod><changefreq>daily</changefreq><priority>0.95</priority></url>`,
@@ -729,6 +730,7 @@ const server = http.createServer(async (req, res) => {
         `<url><loc>${canonicalBase}/auto-repair-university-place-wa</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
         `<url><loc>${canonicalBase}/uhaul-university-place-wa</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
         `<url><loc>${canonicalBase}/rack-em-for-jade</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
+        `<url><loc>${canonicalBase}/palooza-sales</loc><lastmod>${todayIso}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`,
         `<url><loc>${canonicalBase}/pay</loc><lastmod>${todayIso}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>`,
         `<url><loc>${canonicalBase}/privacy-policy</loc><lastmod>${todayIso}</lastmod><changefreq>monthly</changefreq><priority>0.6</priority></url>`,
         `<url><loc>${canonicalBase}/terms-and-conditions</loc><lastmod>${todayIso}</lastmod><changefreq>monthly</changefreq><priority>0.6</priority></url>`,
@@ -776,6 +778,13 @@ const server = http.createServer(async (req, res) => {
     if (method === 'GET' && pathname.startsWith('/parts/') && pathname.length > '/parts/'.length) {
       const skuParam = decodeURIComponent(pathname.slice('/parts/'.length).replace(/\/+$/, '')).trim();
       const item = db.prepare('SELECT * FROM inventory_items WHERE UPPER(sku) = UPPER(?) LIMIT 1').get(skuParam);
+      // Palooza Sales lane items live on their own page — never render them
+      // as auto part pages (no fitment/install framing for non-auto goods).
+      if (item && String(item.intake_source || '') === PALOOZA_SALES_INTAKE_SOURCE) {
+        res.writeHead(302, { Location: '/palooza-sales', 'Cache-Control': 'no-store' });
+        res.end();
+        return;
+      }
       const revAudit = item ? db.prepare('SELECT review_status FROM item_review_audits WHERE UPPER(sku) = UPPER(?)').get(item.sku) : null;
       const isDeleted = isSkuPermanentlyDeleted(skuParam);
       const isHeld = Boolean(item && (item.status === 'hold' || revAudit?.review_status === 'hold'));
@@ -2775,6 +2784,59 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       sendJson(res, 200, { ok: true, item: sanitizePublicInventoryItem(hydrated) });
+      return;
+    }
+
+    // Palooza Sales lane — public feed for /palooza-sales ONLY. Non-auto goods
+    // (intake_source='palooza_sales') are served here and nowhere else: the
+    // auto catalog paths filter them out via the donor allowlist, and this
+    // feed never returns auto-lane rows. No install/labor framing — these
+    // are used goods sold as shown, $10 handling fee per the D121 rules.
+    if (method === 'GET' && pathname === '/api/palooza-sales') {
+      const cfg = getSettings();
+      const shopDomain = cfg.shopify_domain || 'aldridgesales.myshopify.com';
+      const heldOrArchivedSet = new Set(
+        db.prepare("SELECT UPPER(sku) AS sku FROM item_review_audits WHERE review_status IN ('hold', 'archived')").all().map((r) => r.sku)
+      );
+      const rows = db.prepare(`
+        SELECT * FROM inventory_items
+        WHERE status = 'active' AND quantity > 0 AND COALESCE(intake_source, '') = ?
+        ORDER BY price_we_pull DESC, id ASC
+      `).all(PALOOZA_SALES_INTAKE_SOURCE)
+        .filter((r) => !heldOrArchivedSet.has(String(r.sku || '').trim().toUpperCase()));
+      const items = rows.map((r) => {
+        let photos = [];
+        try { photos = JSON.parse(r.photos_json || '[]'); } catch (_) { photos = []; }
+        photos = (Array.isArray(photos) ? photos : []).filter((p) => typeof p === 'string' && /^https?:\/\//i.test(p));
+        const price = Number(r.price_we_pull || 0);
+        const compareAt = r.compare_at_price != null && Number(r.compare_at_price) > price ? Number(r.compare_at_price) : null;
+        return {
+          sku: r.sku,
+          title: r.title,
+          category: r.category || 'Used Goods',
+          condition: r.condition || 'Used',
+          description: stripWarehouseBinFromPublicText(String(r.description || '')),
+          price,
+          compare_at_price: compareAt,
+          handling_fee: Number(r.handling_fee ?? 10),
+          quantity: Number(r.quantity || 0),
+          photos,
+          shop_url: r.shopify_handle
+            ? `https://${shopDomain}/products/${r.shopify_handle}`
+            : `https://${shopDomain}/collections/palooza-sales`
+        };
+      });
+      sendJson(res, 200, {
+        ok: true,
+        lane: 'palooza_sales',
+        count: items.length,
+        contact_phone: '(253) 346-7093',
+        contact_phone_href: 'tel:+12533467093',
+        sms_href: 'sms:+12533467093',
+        location_label: 'Tacoma, WA — Local Pickup & Shipping Available',
+        handling_fee_note: 'A $10 handling fee applies to each item. The fee may vary depending on the item\u2019s storage location and is negotiable at the seller\u2019s discretion; unless otherwise agreed in writing before purchase, the fee is firm.',
+        items
+      });
       return;
     }
 
@@ -6055,6 +6117,26 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // Palooza Sales — non-auto goods lane (self-contained page at /palooza-sales,
+    // fed by /api/palooza-sales; the printed Palooza store card QR points here)
+    if ((method === 'GET' || method === 'HEAD') && (pathname === '/palooza-sales' || pathname === '/palooza-sales/')) {
+      const paloozaFilePath = path.join(PUBLIC_DIR, 'palooza-sales.html');
+      if (fs.existsSync(paloozaFilePath) && fs.statSync(paloozaFilePath).isFile()) {
+        const stat = fs.statSync(paloozaFilePath);
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': stat.size,
+          'Cache-Control': 'no-cache'
+        });
+        if (method === 'HEAD') {
+          res.end();
+        } else {
+          fs.createReadStream(paloozaFilePath).pipe(res);
+        }
+        return;
+      }
+    }
+
     // Rack 'Em for Jade — Pool Challenge Games (self-contained page at /jade-games)
     if ((method === 'GET' || method === 'HEAD') && (pathname === '/jade-games' || pathname === '/jade-games/')) {
       const gameFilePath = path.join(PUBLIC_DIR, 'jade-games.html');
@@ -6226,7 +6308,7 @@ async function autoSyncKeepItemsOnStartup() {
           reactivateAccidentallyArchived: false
         });
         console.log(
-          `[Startup Shopify Co-Master Hydration] scanned=${hyd.scanned || 0} | hydrated=${hyd.hydrated_count || 0} | safety_holds_restored=${hyd.hydrated_hold_count || 0} | skipped_non_allowlist=${hyd.skipped_non_allowlist || 0} | errors=${(hyd.errors || []).length}`
+          `[Startup Shopify Co-Master Hydration] scanned=${hyd.scanned || 0} | hydrated=${hyd.hydrated_count || 0} | safety_holds_restored=${hyd.hydrated_hold_count || 0} | skipped_non_allowlist=${hyd.skipped_non_allowlist || 0} | palooza_hydrated=${hyd.hydrated_palooza_count || 0} | errors=${(hyd.errors || []).length}`
         );
       } catch (hydErr) {
         console.error('[Startup Shopify Co-Master Hydration Error]', hydErr.message || hydErr);
@@ -6331,7 +6413,7 @@ async function runScheduledShopifyHydration() {
       return hyd || null;
     }
     console.log(
-      `[Scheduled Shopify Hydration] scanned=${hyd.scanned || 0} | hydrated=${hyd.hydrated_count || 0} | updated=${hyd.updated_count || 0} | reconciled_missing=${hyd.reconciled_missing_count || 0} | safety_holds_restored=${hyd.hydrated_hold_count || 0} | skipped_non_allowlist=${hyd.skipped_non_allowlist || 0} | errors=${(hyd.errors || []).length}`
+      `[Scheduled Shopify Hydration] scanned=${hyd.scanned || 0} | hydrated=${hyd.hydrated_count || 0} | updated=${hyd.updated_count || 0} | reconciled_missing=${hyd.reconciled_missing_count || 0} | safety_holds_restored=${hyd.hydrated_hold_count || 0} | skipped_non_allowlist=${hyd.skipped_non_allowlist || 0} | palooza_hydrated=${hyd.hydrated_palooza_count || 0} | palooza_updated=${hyd.updated_palooza_count || 0} | errors=${(hyd.errors || []).length}`
     );
     return hyd;
   } catch (err) {

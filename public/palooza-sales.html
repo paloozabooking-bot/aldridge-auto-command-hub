@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<meta name="theme-color" content="#0F172A" />
+<title>Palooza Sales — A Little Bit of Everything | Tacoma, WA</title>
+<meta name="description" content="Palooza Sales — a little bit of everything: tools, equipment, electronics, home goods, collectibles and more. Used goods in Tacoma, WA. Local pickup & shipping available. New items added daily." />
+<link rel="canonical" href="https://aldridgeautosupply.com/palooza-sales" />
+<meta property="og:title" content="Palooza Sales — A Little Bit of Everything" />
+<meta property="og:description" content="Tools • Equipment • Electronics • Home Goods • Collectibles • And More. Tacoma, WA — local pickup & shipping available." />
+<meta property="og:type" content="website" />
+<meta property="og:url" content="https://aldridgeautosupply.com/palooza-sales" />
+<meta name="twitter:card" content="summary" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=Public+Sans:ital,wght@0,400;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet" />
+<style>
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2.25rem; }
+  body { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)); }
+
+  :root{
+    --bg:#F8FAFC; --bg2:#F1F5F9; --panel:#FFFFFF; --panel2:#F8FAFC;
+    --ink:#0F172A; --muted:#475569; --line:#E2E8F0;
+    --amber:#D97706; --amber-hover:#B45309; --amber-soft:#FFFBEB;
+    --steel:#0F172A; --ok:#15803D; --shadow:0 10px 30px rgba(15,23,42,.10);
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#0B1120; --bg2:#0F172A; --panel:#1E293B; --panel2:#16202f;
+      --ink:#F8FAFC; --muted:#94A3B8; --line:#334155;
+      --amber:#F59E0B; --amber-hover:#FBBF24; --amber-soft:#29200d;
+      --steel:#F8FAFC; --ok:#4ADE80; --shadow:0 10px 30px rgba(0,0,0,.5);
+    }
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:linear-gradient(180deg,var(--bg),var(--bg2));color:var(--ink);
+    font-family:"Public Sans",system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.5;}
+  h1,h2,h3,.osw{font-family:"Oswald","Public Sans",sans-serif;text-transform:uppercase;letter-spacing:.02em;margin:0}
+  a{color:var(--amber);font-weight:700}
+  .wrap{max-width:1060px;margin:0 auto;padding:0 16px 48px}
+
+  /* ---------- hero ---------- */
+  .hero{padding:28px 0 6px}
+  .hero .kicker{display:inline-block;font-size:.74rem;font-weight:800;letter-spacing:.1em;text-transform:uppercase;
+    background:var(--steel);color:#F8FAFC;border-radius:999px;padding:4px 12px;margin-bottom:12px}
+  @media (prefers-color-scheme: dark){ .hero .kicker{background:#F8FAFC;color:#0F172A} }
+  .hero h1{font-size:clamp(2.2rem,6vw,3.6rem);line-height:1.02;font-weight:700}
+  .hero h1 .amber-word{color:var(--amber)}
+  .hero .sub{font-size:clamp(1.05rem,2.6vw,1.3rem);font-weight:700;margin-top:6px}
+  .hero .cats{color:var(--muted);margin-top:4px;font-weight:600}
+  .hero .where{color:var(--muted);margin-top:2px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 4px}
+  .chip{background:var(--panel);border:1px solid var(--line);border-radius:999px;
+    padding:6px 13px;font-size:.86rem;font-weight:700}
+  .chip b{color:var(--amber)}
+  .cta-row{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:10px;
+    border:2px solid transparent;padding:10px 18px;font-weight:800;font-size:.98rem;cursor:pointer;
+    text-decoration:none;min-height:44px;font-family:inherit}
+  .btn-amber{background:var(--amber);color:#fff}
+  .btn-amber:hover{background:var(--amber-hover)}
+  .btn-ghost{background:transparent;border-color:var(--steel);color:var(--steel)}
+  .btn-ghost:hover{background:var(--bg2)}
+
+  /* ---------- handling fee notice ---------- */
+  .fee-note{margin:22px 0 0;border:2px solid var(--amber);border-radius:14px;background:var(--amber-soft);
+    padding:16px 20px;box-shadow:var(--shadow)}
+  .fee-note h2{font-size:clamp(1.1rem,3vw,1.4rem);color:var(--amber)}
+  .fee-note p{margin:6px 0 0;max-width:78ch}
+
+  /* ---------- item grid ---------- */
+  .grid-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:28px 0 4px}
+  .grid-head h2{font-size:clamp(1.4rem,3.6vw,1.9rem)}
+  .grid-head .count{color:var(--muted);font-weight:700}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px;margin-top:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden;
+    box-shadow:var(--shadow);display:flex;flex-direction:column}
+  .card-media{position:relative;background:var(--bg2);aspect-ratio:4/3;overflow:hidden}
+  .card-media img{width:100%;height:100%;object-fit:cover;display:block}
+  .card-badge{position:absolute;top:10px;left:10px;background:var(--ok);color:#fff;font-size:.72rem;
+    font-weight:800;letter-spacing:.06em;text-transform:uppercase;border-radius:999px;padding:4px 10px}
+  .card-photo-pill{position:absolute;top:10px;right:10px;background:rgba(15,23,42,.78);color:#fff;
+    font-size:.72rem;font-weight:700;border-radius:999px;padding:4px 10px}
+  .card-thumbs{display:flex;gap:6px;padding:8px 10px 0;flex-wrap:wrap}
+  .card-thumbs button{border:2px solid var(--line);border-radius:8px;padding:0;width:44px;height:44px;
+    overflow:hidden;background:var(--bg2);cursor:pointer;min-height:44px}
+  .card-thumbs button[aria-pressed="true"]{border-color:var(--amber)}
+  .card-thumbs img{width:100%;height:100%;object-fit:cover;display:block}
+  .card-body{padding:12px 14px 16px;display:flex;flex-direction:column;gap:8px;flex:1}
+  .card-title{font-size:1.02rem;line-height:1.25;text-transform:none;letter-spacing:0;font-family:"Public Sans",sans-serif;font-weight:800}
+  .card-desc{color:var(--muted);font-size:.88rem;margin:0;display:-webkit-box;-webkit-line-clamp:3;
+    -webkit-box-orient:vertical;overflow:hidden}
+  .card-price-row{display:flex;align-items:baseline;gap:10px;margin-top:auto}
+  .card-price{font-family:"Oswald",sans-serif;font-size:1.55rem;font-weight:700}
+  .card-compare{color:var(--muted);text-decoration:line-through;font-weight:700}
+  .card .btn{margin-top:6px}
+  .state-msg{margin:22px 0 0;background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    padding:18px 20px;box-shadow:var(--shadow)}
+  .state-msg h2{font-size:1.2rem}
+  .state-msg p{margin:6px 0 0;color:var(--muted)}
+
+  /* ---------- cross-link + footer ---------- */
+  .crosslink{margin:30px 0 0;background:linear-gradient(120deg,#0F172A,#1E293B);color:#F8FAFC;
+    border-radius:16px;padding:20px 22px;box-shadow:var(--shadow)}
+  .crosslink h2{font-size:clamp(1.25rem,3.4vw,1.7rem);color:#FBBF24}
+  .crosslink p{margin:8px 0 0;max-width:70ch}
+  .crosslink .btn{margin-top:14px;background:#F8FAFC;color:#0F172A;border-color:#F8FAFC}
+  footer{margin-top:34px;border-top:1px solid var(--line);padding-top:18px;color:var(--muted);font-size:.9rem}
+  footer .foot-row{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}
+  footer b{color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero">
+    <span class="kicker">Palooza Sales</span>
+    <h1>Palooza <span class="amber-word">Sales</span></h1>
+    <p class="sub">A Little Bit of Everything</p>
+    <p class="cats">Tools &bull; Equipment &bull; Electronics &bull; Home Goods &bull; Collectibles &bull; And More</p>
+    <p class="where">Tacoma, WA &mdash; Local Pickup &amp; Shipping Available &bull; New items added daily</p>
+    <div class="chips">
+      <span class="chip">Used goods, <b>sold as shown</b></span>
+      <span class="chip">One of each &mdash; <b>when it&rsquo;s gone, it&rsquo;s gone</b></span>
+      <span class="chip">Questions? <b>(253) 346-7093</b></span>
+    </div>
+    <div class="cta-row">
+      <a class="btn btn-amber" href="tel:+12533467093">Call / Text (253) 346-7093</a>
+      <a class="btn btn-ghost" href="#items">Browse Items</a>
+    </div>
+  </header>
+
+  <section class="fee-note" aria-label="Handling fee">
+    <h2>$10 Handling Fee</h2>
+    <p>A $10 handling fee applies to each item. The fee may vary depending on the item&rsquo;s storage location and is negotiable at the seller&rsquo;s discretion; unless otherwise agreed in writing before purchase, the fee is firm.</p>
+  </section>
+
+  <div class="grid-head" id="items">
+    <h2>For Sale Now</h2>
+    <span class="count" id="item-count"></span>
+  </div>
+  <div id="grid" class="grid" aria-live="polite"></div>
+  <div id="state" class="state-msg">
+    <h2>Loading items&hellip;</h2>
+    <p>Pulling the latest Palooza Sales inventory.</p>
+  </div>
+
+  <section class="crosslink">
+    <h2>See Our Other Listings!</h2>
+    <p>Looking for vehicle parts instead? Aldridge Auto Supply carries tested used OEM auto parts &mdash; engines, transmissions, seats, body panels and more &mdash; with local pickup in Tacoma and shipping available.</p>
+    <a class="btn" href="/">Browse Auto Parts</a>
+  </section>
+
+  <footer>
+    <div class="foot-row">
+      <span><b>Palooza Sales</b> &mdash; A Little Bit of Everything</span>
+      <span>Tacoma, WA</span>
+      <span>Call/Text <a href="tel:+12533467093">(253) 346-7093</a></span>
+      <span><a href="/">Aldridge Auto Supply &mdash; Auto Parts</a></span>
+    </div>
+  </footer>
+
+</div>
+
+<script>
+(function () {
+  var grid = document.getElementById('grid');
+  var stateBox = document.getElementById('state');
+  var countEl = document.getElementById('item-count');
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function money(n) {
+    var v = Number(n || 0);
+    return '$' + v.toFixed(2);
+  }
+
+  function cardHtml(item) {
+    var photos = (item.photos && item.photos.length) ? item.photos : [];
+    var main = photos.length ? photos[0] : '';
+    var thumbs = '';
+    if (photos.length > 1) {
+      thumbs = '<div class="card-thumbs">' + photos.map(function (p, idx) {
+        return '<button type="button" data-photo="' + esc(p) + '" aria-pressed="' + (idx === 0 ? 'true' : 'false') + '" aria-label="Photo ' + (idx + 1) + ' of ' + esc(item.title) + '"><img src="' + esc(p) + '" alt="" loading="lazy" /></button>';
+      }).join('') + '</div>';
+    }
+    var compare = (item.compare_at_price && Number(item.compare_at_price) > Number(item.price || 0))
+      ? '<span class="card-compare">' + money(item.compare_at_price) + '</span>' : '';
+    return '' +
+      '<article class="card" data-sku="' + esc(item.sku) + '">' +
+        '<div class="card-media">' +
+          (main ? '<img class="card-main-photo" src="' + esc(main) + '" alt="' + esc(item.title) + '" loading="lazy" />' : '') +
+          '<span class="card-badge">In Stock</span>' +
+          (photos.length > 1 ? '<span class="card-photo-pill">' + photos.length + ' Photos</span>' : '') +
+        '</div>' +
+        thumbs +
+        '<div class="card-body">' +
+          '<h3 class="card-title">' + esc(item.title) + '</h3>' +
+          (item.description ? '<p class="card-desc">' + esc(item.description) + '</p>' : '') +
+          '<div class="card-price-row"><span class="card-price">' + money(item.price) + '</span>' + compare + '</div>' +
+          '<a class="btn btn-amber" href="' + esc(item.shop_url || '#') + '" target="_blank" rel="noopener">View / Buy</a>' +
+        '</div>' +
+      '</article>';
+  }
+
+  grid.addEventListener('click', function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('.card-thumbs button') : null;
+    if (!btn) return;
+    var card = btn.closest('.card');
+    if (!card) return;
+    var img = card.querySelector('.card-main-photo');
+    if (img) img.src = btn.getAttribute('data-photo');
+    card.querySelectorAll('.card-thumbs button').forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
+    btn.setAttribute('aria-pressed', 'true');
+  });
+
+  fetch('/api/palooza-sales', { headers: { 'Accept': 'application/json' } })
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      var items = (data && Array.isArray(data.items)) ? data.items : [];
+      countEl.textContent = items.length ? items.length + (items.length === 1 ? ' item' : ' items') : '';
+      if (!items.length) {
+        stateBox.innerHTML = '<h2>New items added daily</h2><p>Everything on the shelf just sold &mdash; check back soon, or call/text (253) 346-7093 and ask what&rsquo;s coming in.</p>';
+        return;
+      }
+      stateBox.style.display = 'none';
+      grid.innerHTML = items.map(cardHtml).join('');
+    })
+    .catch(function () {
+      stateBox.innerHTML = '<h2>Couldn&rsquo;t load items</h2><p>Please refresh in a moment, or call/text (253) 346-7093 for what&rsquo;s available right now.</p>';
+    });
+})();
+</script>
+</body>
+</html>

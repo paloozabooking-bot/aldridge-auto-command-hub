@@ -803,6 +803,7 @@ ensureColumnExists('inventory_items', 'bay_install_total', 'REAL DEFAULT 0');
 ensureColumnExists('inventory_items', 'bay_install_disclaimer', "TEXT DEFAULT ''");
 ensureColumnExists('inventory_items', 'condition_grade', "TEXT DEFAULT 'used_tested_oem'");
 ensureColumnExists('inventory_items', 'pricing_labor_verified', 'INTEGER DEFAULT 0');
+ensureColumnExists('inventory_items', 'shopify_handle', "TEXT DEFAULT ''");
 
 // Backfill phone_normalized for existing CRM customers to prevent future duplicates
 (() => {
@@ -1196,6 +1197,17 @@ const ACTIVE_DONOR_ALLOWLIST = [
 const ALLOWED_ACTIVE_DONOR_VINS = new Set(
   ACTIVE_DONOR_ALLOWLIST.map((v) => v.vin).filter(Boolean)
 );
+
+// PALOOZA SALES LANE (Chris's ruling, Dec 31, 2026): non-auto goods from the
+// Shopify "Palooza Sales" collection get their OWN section of the website
+// (/palooza-sales) and are NEVER mixed into the auto parts catalog. They carry
+// no donor VIN, so the 7-vehicle allowlist firewall above must never see them:
+// hydration routes them by collection membership into inventory_items rows
+// stamped with this intake_source, and every auto read path (which filters on
+// the allowlist) therefore excludes them automatically.
+const PALOOZA_SALES_COLLECTION_GID = 'gid://shopify/Collection/486265913575';
+const PALOOZA_SALES_COLLECTION_ID = '486265913575';
+const PALOOZA_SALES_INTAKE_SOURCE = 'palooza_sales';
 
 // PERMANENTLY DISPOSED / UNAPPROVED FLEET VINS (HARD BLOCKED AT INTAKE, SANITIZER, EXPORTER & SHOPIFY SYNC)
 const DISPOSED_DONOR_VINS = new Set([
@@ -3495,6 +3507,9 @@ module.exports = {
   computeShippingClass,
   ACTIVE_DONOR_ALLOWLIST,
   ALLOWED_ACTIVE_DONOR_VINS,
+  PALOOZA_SALES_COLLECTION_GID,
+  PALOOZA_SALES_COLLECTION_ID,
+  PALOOZA_SALES_INTAKE_SOURCE,
   DISPOSED_DONOR_VINS,
   DISPOSED_VEHICLE_TEXT_REGEX,
   PERMANENTLY_BANNED_GHOST_VINS,

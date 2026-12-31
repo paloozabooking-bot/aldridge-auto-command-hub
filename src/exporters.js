@@ -12,6 +12,8 @@ const {
   PERMANENTLY_BANNED_SOLD_SKUS,
   ACTIVE_DONOR_ALLOWLIST,
   ALLOWED_ACTIVE_DONOR_VINS,
+  PALOOZA_SALES_COLLECTION_GID,
+  PALOOZA_SALES_INTAKE_SOURCE,
   DISPOSED_VEHICLE_TEXT_REGEX,
   validateVinStrict,
   canonicalizeVin,
@@ -4276,6 +4278,19 @@ async function purgeAllShopifyPreVinListings({ deleteProducts = false, forceEmpt
  * When reactivateAccidentallyArchived=true, also re-activates verified allowlist products that were
  * accidentally tagged ARCHIVED-CLEAN-SLATE while keeping all non-allowlist/disposed products archived.
  */
+/**
+ * Palooza Sales lane detection (Chris's ruling, Dec 31, 2026): a Shopify
+ * product belongs to the Palooza Sales lane iff it is a member of the
+ * "Palooza Sales" collection (gid in PALOOZA_SALES_COLLECTION_GID). These
+ * non-auto goods have no donor VIN and must NEVER pass through the 7-vehicle
+ * donor allowlist — hydration stores them as inventory_items rows stamped
+ * intake_source='palooza_sales', served only on /palooza-sales.
+ */
+function isPaloozaSalesProduct(node) {
+  const cols = node?.collections?.nodes || node?.collections || [];
+  return Array.isArray(cols) && cols.some((c) => String(c?.id || '') === PALOOZA_SALES_COLLECTION_GID);
+}
+
 async function hydrateInventoryFromShopifyCoMaster({
   onlyActive = true,
   reactivateAccidentallyArchived = false,
@@ -4320,11 +4335,15 @@ async function hydrateInventoryFromShopifyCoMaster({
           images(first: 10) {
             nodes { url altText }
           }
+          collections(first: 10) {
+            nodes { id }
+          }
           variants(first: 1) {
             nodes {
               id
               sku
               price
+              compareAtPrice
               inventoryQuantity
               inventoryItem {
                 id
@@ -4406,6 +4425,9 @@ async function hydrateInventoryFromShopifyCoMaster({
 
   // Deduplicate by SKU and by (VIN + normalized title), keeping the newest/richest v32.1 product
   const winnersByTitleKey = new Map();
+  // Palooza Sales lane: deduplicated by SKU (non-auto goods have no VIN, and
+  // two Palooza listings may share a title — SKUs are the identity here).
+  const paloozaWinnersBySku = new Map();
   let skippedNonAllowlist = 0;
   let skippedArchived = 0;
   let skippedNoPhoto = 0;
@@ -4467,6 +4489,51 @@ async function hydrateInventoryFromShopifyCoMaster({
       if (vinTag) vin = canonicalizeVin(String(vinTag).split(':')[1]);
     }
     if (!vin || !ALLOWED_ACTIVE_DONOR_VINS.has(vin)) {
+      // Palooza Sales lane: non-auto goods in the Palooza Sales collection
+      // have no donor VIN by design — route them to their own lane instead of
+      // counting them as allowlist rejects. A product WITH an allowlisted
+      // donor VIN never reaches this branch, so genuinely automotive items
+      // stay in the auto lane even if they also sit in the collection.
+      if (isPaloozaSalesProduct(node)) {
+        const pTitle = cleanListingTitle(String(node.title || '').trim()).slice(0, 80);
+        const pDesc = stripHtmlToText(node.descriptionHtml || '').slice(0, 1200);
+        const pPhotos = (node.images?.nodes || [])
+          .map((img) => String(img?.url || '').trim())
+          .filter((u) => /^https?:\/\//i.test(u) && !isGoogleDriveViewerUrl(u));
+        if (!pPhotos.length) {
+          skippedNoPhoto++;
+          continue;
+        }
+        const pNumericId = BigInt(extractNumericId(node.id) || '0');
+        const pRichness =
+          (isActive ? 1000 : 0) +
+          (meta['custom.oem_part_number'] ? 50 : 0) +
+          (pPhotos.length * 2);
+        const pExisting = paloozaWinnersBySku.get(sku);
+        if (
+          !pExisting ||
+          pRichness > pExisting.richnessScore ||
+          (pRichness === pExisting.richnessScore && pNumericId > pExisting.numericId)
+        ) {
+          paloozaWinnersBySku.set(sku, {
+            node,
+            v0,
+            sku,
+            meta,
+            tags,
+            isSafetyHoldTagged,
+            isManifestSafetyHold,
+            isSafetyHoldItem,
+            cleanTitle: pTitle,
+            plainDesc: pDesc,
+            productType: String(node.productType || 'Used Goods').trim() || 'Used Goods',
+            photoUrls: pPhotos,
+            numericId: pNumericId,
+            richnessScore: pRichness
+          });
+        }
+        continue;
+      }
       skippedNonAllowlist++;
       continue;
     }
@@ -4561,6 +4628,8 @@ async function hydrateInventoryFromShopifyCoMaster({
   let hydratedCount = 0;
   let hydratedHoldCount = 0;
   let updatedCount = 0;
+  let hydratedPaloozaCount = 0;
+  let updatedPaloozaCount = 0;
   let reconciledMissingCount = 0;
   let reactivatedOnShopify = 0;
   const errors = [];
@@ -4733,7 +4802,7 @@ async function hydrateInventoryFromShopifyCoMaster({
             bay_install_labor, bay_install_total, bay_install_disclaimer, condition_grade, pricing_labor_verified, quantity,
             weight_lbs, length_in, width_in, height_in, shipping_class,
             handling_fee, handling_days, channels_json,
-            shopify_product_id, shopify_variant_id, shopify_inventory_item_id,
+            shopify_product_id, shopify_variant_id, shopify_inventory_item_id, shopify_handle,
             status, created_at, updated_at
           ) VALUES (
             ?, ?, ?, ?, 3000, ?, ?,
@@ -4745,7 +4814,7 @@ async function hydrateInventoryFromShopifyCoMaster({
             ?, ?, ?, ?, 1, 1,
             ?, ?, ?, ?, ?,
             10, 3, ?,
-            ?, ?, ?,
+            ?, ?, ?, ?,
             ?, ?, ?
           )
         `).run(
@@ -4758,7 +4827,7 @@ async function hydrateInventoryFromShopifyCoMaster({
           hydQuote.bay_install_labor, priceInstall, hydQuote.bay_install_disclaimer, hydQuote.condition_grade,
           weightLbs, lengthIn, widthIn, heightIn, shipClass,
           channelsJson,
-          prodId, varId, invItemId,
+          prodId, varId, invItemId, String(w.node.handle || ''),
           hydratedStatus, now, now
         );
         existingSkusInDb.add(w.sku);
@@ -4767,13 +4836,14 @@ async function hydrateInventoryFromShopifyCoMaster({
         db.prepare(`
           UPDATE inventory_items
           SET shopify_product_id = ?, shopify_variant_id = ?, shopify_inventory_item_id = ?,
+              shopify_handle = ?,
               photos_json = ?, weight_lbs = ?, length_in = ?, width_in = ?, height_in = ?,
               shipping_class = ?, status = ?, quantity = 1,
               price_self_pull = ?, price_we_pull = ?, price_pull_install = ?,
               install_labor_hours = ?, bay_install_labor = ?, bay_install_total = ?,
               updated_at = ?
           WHERE UPPER(sku) = ?
-        `).run(prodId, varId, invItemId, JSON.stringify(w.photoUrls), weightLbs, lengthIn, widthIn, heightIn, shipClass, hydratedStatus, price, price, priceInstall, hydQuote.labor_hours, hydQuote.bay_install_labor, priceInstall, now, w.sku);
+        `).run(prodId, varId, invItemId, String(w.node.handle || ''), JSON.stringify(w.photoUrls), weightLbs, lengthIn, widthIn, heightIn, shipClass, hydratedStatus, price, price, priceInstall, hydQuote.labor_hours, hydQuote.bay_install_labor, priceInstall, now, w.sku);
         updatedCount++;
       } else if (w.isSafetyHoldItem) {
         // Even with skipExisting=true, never let a Shopify/manifest safety-held SKU stay active in SQLite
@@ -4859,6 +4929,105 @@ async function hydrateInventoryFromShopifyCoMaster({
     }
   }
 
+  // ---- Palooza Sales lane upsert ----
+  // Non-auto goods mirror Shopify truthfully: Shopify price as-is (the auto
+  // pricing/labor engine never touches this lane), Shopify weight/dims ONLY
+  // when Shopify actually carries them (never fabricated fallback dims), no
+  // donor vehicle, no install options, $10 handling fee per the D121 rules.
+  // Rows are stamped intake_source='palooza_sales' so every allowlist-filtered
+  // auto read path excludes them; only /palooza-sales serves them.
+  for (const w of paloozaWinnersBySku.values()) {
+    try {
+      const pPrice = Number(w.v0?.price || 0);
+      const pCompareAt = Number(w.v0?.compareAtPrice || 0) > 0 ? Number(w.v0.compareAtPrice) : null;
+      let pWeightLbs = Number(w.v0?.inventoryItem?.measurement?.weight?.value || 0);
+      const pWeightUnit = String(w.v0?.inventoryItem?.measurement?.weight?.unit || 'POUNDS').toUpperCase();
+      if (pWeightUnit === 'GRAMS') pWeightLbs = Number((pWeightLbs / 453.59237).toFixed(2));
+      else if (pWeightUnit === 'KILOGRAMS') pWeightLbs = Number((pWeightLbs * 2.20462).toFixed(2));
+      else if (pWeightUnit === 'OUNCES') pWeightLbs = Number((pWeightLbs / 16).toFixed(2));
+      let pLengthIn = 0;
+      let pWidthIn = 0;
+      let pHeightIn = 0;
+      const pDimsMeta = String(w.meta['custom.packed_dimensions'] || w.meta['custom.package_dimensions'] || '');
+      const pDimMatch = pDimsMeta.match(/(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)/i);
+      if (pDimMatch) {
+        pLengthIn = Number(pDimMatch[1]);
+        pWidthIn = Number(pDimMatch[2]);
+        pHeightIn = Number(pDimMatch[3]);
+      }
+      const pProdId = extractNumericId(w.node.id);
+      const pVarId = extractNumericId(w.v0?.id);
+      const pInvItemId = extractNumericId(w.v0?.inventoryItem?.id);
+      const pSecTag = w.tags.find((t) => /^SEC:/i.test(String(t || '')));
+      const pSecCode = pSecTag ? String(pSecTag).replace(/^SEC:/i, '').trim() : generateSecurityCode();
+      const pStatus = w.isSafetyHoldItem ? 'hold' : 'active';
+      const pChannelsJson = JSON.stringify({ shopify: !w.isSafetyHoldItem, website_palooza: !w.isSafetyHoldItem });
+      const pDesc = w.plainDesc || `${w.cleanTitle} — see photos for exact condition.`;
+      const pBrand = String(w.node.vendor || 'Palooza Sales').trim() || 'Palooza Sales';
+      const pBinLoc = String(w.meta['custom.bin_location'] || '').trim();
+
+      if (!existingSkusInDb.has(w.sku)) {
+        db.prepare(`
+          INSERT INTO inventory_items (
+            sku, title, category, condition, condition_id, brand, oem_part_number,
+            donor_vehicle_id, verified_vin, intake_session_id, intake_source,
+            fitment_years, fitment_make, fitment_model, description, defect_disclosure,
+            bin_location, security_mark_code, security_mark_verified, photos_json,
+            pull_status, allow_self_pull, price_self_pull, allow_we_pull, price_we_pull,
+            allow_pull_install, price_pull_install, install_labor_hours, labor_rate,
+            bay_install_labor, bay_install_total, bay_install_disclaimer, condition_grade, pricing_labor_verified, quantity,
+            weight_lbs, length_in, width_in, height_in, shipping_class,
+            handling_fee, handling_days, channels_json, compare_at_price,
+            shopify_product_id, shopify_variant_id, shopify_inventory_item_id, shopify_handle,
+            status, created_at, updated_at
+          ) VALUES (
+            ?, ?, ?, 'Used', 3000, ?, '',
+            NULL, '', '', '${PALOOZA_SALES_INTAKE_SOURCE}',
+            '', '', '', ?, 'Used item — sold exactly as shown in the photos.',
+            ?, ?, 1, ?,
+            'pulled_shelved', 0, ?, 1, ?,
+            0, ?, 0, 174.99,
+            0, ?, '', 'used', 0, 1,
+            ?, ?, ?, ?, 'parcel_calculated',
+            10, 3, ?, ?,
+            ?, ?, ?, ?,
+            ?, ?, ?
+          )
+        `).run(
+          w.sku, w.cleanTitle, w.productType, pBrand,
+          pDesc,
+          pBinLoc, pSecCode, JSON.stringify(w.photoUrls),
+          pPrice, pPrice,
+          pPrice, pPrice,
+          pWeightLbs, pLengthIn, pWidthIn, pHeightIn,
+          pChannelsJson, pCompareAt,
+          pProdId, pVarId, pInvItemId, String(w.node.handle || ''),
+          pStatus, now, now
+        );
+        existingSkusInDb.add(w.sku);
+        hydratedPaloozaCount++;
+      } else if (!skipExisting) {
+        const pRes = db.prepare(`
+          UPDATE inventory_items
+          SET shopify_product_id = ?, shopify_variant_id = ?, shopify_inventory_item_id = ?,
+              shopify_handle = ?, title = ?, description = ?, photos_json = ?,
+              weight_lbs = ?, length_in = ?, width_in = ?, height_in = ?,
+              price_self_pull = ?, price_we_pull = ?, price_pull_install = ?, bay_install_total = ?,
+              compare_at_price = ?, status = ?, quantity = 1,
+              updated_at = ?
+          WHERE UPPER(sku) = ?
+            AND COALESCE(intake_source, '') = '${PALOOZA_SALES_INTAKE_SOURCE}'
+        `).run(pProdId, pVarId, pInvItemId, String(w.node.handle || ''), w.cleanTitle, pDesc, JSON.stringify(w.photoUrls), pWeightLbs, pLengthIn, pWidthIn, pHeightIn, pPrice, pPrice, pPrice, pPrice, pCompareAt, pStatus, now, w.sku);
+        if (pRes.changes > 0) updatedPaloozaCount++;
+      } else if (w.isSafetyHoldItem) {
+        // Even with skipExisting=true, never let a safety-held SKU stay active in SQLite
+        db.prepare("UPDATE inventory_items SET status = 'hold', updated_at = ? WHERE UPPER(sku) = ? AND status != 'hold'").run(now, w.sku);
+      }
+    } catch (err) {
+      errors.push(`hydrate palooza ${w.sku}: ${err.message}`);
+    }
+  }
+
   // Scheduled-reconciliation delete pass (opt-in; used by the ~30-min server timer):
   // any DB row that was hydrated from Shopify (vin_intake_pipeline + shopify_product_id set)
   // and is still 'active' locally, but whose SKU no longer appears among the verified
@@ -4872,10 +5041,13 @@ async function hydrateInventoryFromShopifyCoMaster({
       for (const w of winnersByTitleKey.values()) {
         if (w.sku) winnerSkuSet.add(String(w.sku).toUpperCase());
       }
+      for (const w of paloozaWinnersBySku.values()) {
+        if (w.sku) winnerSkuSet.add(String(w.sku).toUpperCase());
+      }
       const staleRows = db.prepare(`
         SELECT sku FROM inventory_items
         WHERE status = 'active'
-          AND intake_source = 'vin_intake_pipeline'
+          AND intake_source IN ('vin_intake_pipeline', '${PALOOZA_SALES_INTAKE_SOURCE}')
           AND COALESCE(shopify_product_id, '') != ''
       `).all();
       const archiveStmt = db.prepare(
@@ -4898,7 +5070,7 @@ async function hydrateInventoryFromShopifyCoMaster({
     reactivateAccidentallyArchived ? 'restore_and_reactivate_verified' : 'startup_hydrate_verified',
     'ALL',
     errors.length ? 'partial' : 'success',
-    `Hydrated ${hydratedCount} verified 7-vehicle SKUs from ${domain} (scanned=${allNodes.length}, winners=${winnersByTitleKey.size}, safety_holds_restored=${hydratedHoldCount}, reactivated_on_shopify=${reactivatedOnShopify}, skipped_non_allowlist=${skippedNonAllowlist}, skipped_archived=${skippedArchived}, reconciled_missing=${reconciledMissingCount}, errors=${errors.length}).`
+    `Hydrated ${hydratedCount} verified 7-vehicle SKUs from ${domain} (scanned=${allNodes.length}, winners=${winnersByTitleKey.size}, safety_holds_restored=${hydratedHoldCount}, reactivated_on_shopify=${reactivatedOnShopify}, skipped_non_allowlist=${skippedNonAllowlist}, skipped_archived=${skippedArchived}, reconciled_missing=${reconciledMissingCount}, palooza_hydrated=${hydratedPaloozaCount}, palooza_updated=${updatedPaloozaCount}, palooza_winners=${paloozaWinnersBySku.size}, errors=${errors.length}).`
   );
 
   return {
@@ -4910,6 +5082,9 @@ async function hydrateInventoryFromShopifyCoMaster({
     hydrated_count: hydratedCount,
     hydrated_hold_count: hydratedHoldCount,
     updated_count: updatedCount,
+    palooza_winners_count: paloozaWinnersBySku.size,
+    hydrated_palooza_count: hydratedPaloozaCount,
+    updated_palooza_count: updatedPaloozaCount,
     reconciled_missing_count: reconciledMissingCount,
     reactivated_on_shopify: reactivatedOnShopify,
     skipped_non_allowlist: skippedNonAllowlist,
@@ -6000,6 +6175,7 @@ module.exports = {
   deleteSkuPermanentlyOnShopify,
   updateShopifyProductTypesAndCategories,
   hydrateInventoryFromShopifyCoMaster,
+  isPaloozaSalesProduct,
   purgeAllShopifyPreVinListings,
   pushSingleItemToShopify,
   handleShopifyWebhook,
