@@ -687,6 +687,9 @@ for (const tbl of ['inventory_items', 'donor_vehicles', 'crm_customers', 'appoin
 ensureColumnExists('inventory_items', 'verified_vin', "TEXT DEFAULT ''");
 ensureColumnExists('inventory_items', 'intake_session_id', "TEXT DEFAULT ''");
 ensureColumnExists('inventory_items', 'intake_source', "TEXT DEFAULT ''");
+// Amendment 13 (Dec 31, 2026): recorded no-donor basis for items that legitimately
+// have no donor vehicle (mirrors Shopify metafield custom.donor_basis).
+ensureColumnExists('inventory_items', 'donor_basis', "TEXT DEFAULT ''");
 
 // Shopify compare-at (list) price, mirrored from Shopify by src/shopify-sync.js
 // (Dec 24, 2026: Shopify is the single source of truth for catalog data).
@@ -1280,6 +1283,16 @@ function canonicalizeVin(rawVin) {
   return VIN_ALIASES.get(cleaned) || cleaned;
 }
 
+// Amendment 13 (Dec 31, 2026, Chris's ruling): items that legitimately have NO
+// donor vehicle — brand-new parts, unbranded aftermarket parts, take-off
+// sets/groups, application-only parts — are acceptable WITHOUT a donor VIN when
+// the no-donor basis is recorded (Shopify metafield custom.donor_basis / the
+// mirrored inventory_items.donor_basis column), in the form "none — <reason>".
+function hasRecordedNoDonorBasis(input = {}) {
+  const basis = String(input.donor_basis || input.donorBasis || '').trim().toLowerCase();
+  return /^none\s*[—–-]/.test(basis);
+}
+
 function isVinCheckDigitValid(rawVin) {
   const cleaned = String(rawVin || '').trim().toUpperCase();
   if (cleaned.length !== 17 || !/^[A-HJ-NPR-Z0-9]{17}$/.test(cleaned)) return { valid: false, expectedCheck: '' };
@@ -1388,6 +1401,13 @@ function isAllowedActiveDonorVehicle(input = {}) {
   }
   if (DISPOSED_VEHICLE_TEXT_REGEX.test(textBlob)) {
     return { allowed: false, reason: `Blocked disposed/unapproved vehicle ("${textBlob.slice(0, 70)}").` };
+  }
+  // Amendment 13 (Dec 31, 2026): a recorded no-donor basis makes an item
+  // acceptable without a donor VIN. The ghost/disposed checks above still run
+  // first, and the per-platform compliance gate (validatePartCompliance) is
+  // separate and unchanged — it still decides where the item may be sold.
+  if (hasRecordedNoDonorBasis(input)) {
+    return { allowed: true, no_donor_basis: true, slot: null };
   }
   if (!vin || vin.length !== 17 || !validateVinStrict(vin).valid) {
     return { allowed: false, reason: 'Strict Allowlist Firewall: requires a verified 17-character NHTSA donor VIN.' };
@@ -2624,7 +2644,7 @@ function isGhostOrBannedInventoryItem(item = {}) {
 
 function purgeGhostAndBlockedInventory({ actor = 'system_v32_allowlist_purge' } = {}) {
   const now = new Date().toISOString();
-  const allRows = db.prepare('SELECT id, sku, title, category, description, verified_vin, bin_location, fitment_years, fitment_make, fitment_model, status, quantity FROM inventory_items').all();
+  const allRows = db.prepare('SELECT id, sku, title, category, description, verified_vin, donor_basis, bin_location, fitment_years, fitment_make, fitment_model, status, quantity FROM inventory_items').all();
   let purgedGhostItems = 0;
   let purgedDisposedFleet = 0;
   let purgedSoldTrans = 0;
@@ -3522,6 +3542,7 @@ module.exports = {
   canonicalizeVin,
   validateVinStrict,
   isAllowedActiveDonorVehicle,
+  hasRecordedNoDonorBasis,
   isGhostOrBannedInventoryItem,
   purgeGhostAndBlockedInventory,
   NON_PART_REFERENCE_REGEX,

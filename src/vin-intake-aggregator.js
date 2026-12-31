@@ -55,7 +55,7 @@ function purgeLegacyPreVinCatalog({ actor = 'system' } = {}) {
   const now = new Date().toISOString();
   const preCount = Number(db.prepare('SELECT COUNT(*) c FROM inventory_items').get()?.c || 0);
   const preVinVerifiedCount = Number(
-    db.prepare("SELECT COUNT(*) c FROM inventory_items WHERE verified_vin != '' AND intake_session_id != '' AND intake_source = 'vin_intake_pipeline'").get()?.c || 0
+    db.prepare("SELECT COUNT(*) c FROM inventory_items WHERE (verified_vin != '' OR COALESCE(donor_basis, '') != '') AND intake_session_id != '' AND intake_source = 'vin_intake_pipeline'").get()?.c || 0
   );
 
   let purgedInventory = 0;
@@ -65,12 +65,16 @@ function purgeLegacyPreVinCatalog({ actor = 'system' } = {}) {
 
   db.exec('BEGIN IMMEDIATE;');
   try {
-    // Delete EVERY pre-VIN legacy inventory item (preserve only items created through verified vin_intake_pipeline)
+    // Delete EVERY pre-VIN legacy inventory item (preserve only items created through verified vin_intake_pipeline).
+    // Amendment 13 (Dec 31, 2026): rows carrying a recorded no-donor basis
+    // (donor_basis, e.g. "none — new part") are verified catalog items, not
+    // legacy — they are preserved exactly like VIN-verified rows.
     const invDel = db.prepare(`
       DELETE FROM inventory_items
-      WHERE COALESCE(verified_vin, '') = ''
+      WHERE (COALESCE(verified_vin, '') = ''
          OR COALESCE(intake_session_id, '') = ''
-         OR COALESCE(intake_source, '') != 'vin_intake_pipeline'
+         OR COALESCE(intake_source, '') != 'vin_intake_pipeline')
+        AND COALESCE(donor_basis, '') = ''
     `).run();
     purgedInventory = Number(invDel.changes || 0);
 

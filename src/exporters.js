@@ -18,6 +18,7 @@ const {
   validateVinStrict,
   canonicalizeVin,
   isAllowedActiveDonorVehicle,
+  hasRecordedNoDonorBasis,
   isGhostOrBannedInventoryItem,
   purgeGhostAndBlockedInventory,
   validatePartCompliance,
@@ -4353,7 +4354,7 @@ async function hydrateInventoryFromShopifyCoMaster({
               }
             }
           }
-          metafields(first: 25) {
+          metafields(first: 50) {
             nodes { namespace key value }
           }
         }
@@ -4488,6 +4489,13 @@ async function hydrateInventoryFromShopifyCoMaster({
       const vinTag = tags.find((t) => /^VIN:[A-HJ-NPR-Z0-9]{17}$/i.test(String(t || '').trim()));
       if (vinTag) vin = canonicalizeVin(String(vinTag).split(':')[1]);
     }
+    // Amendment 13 (Dec 31, 2026): an item that legitimately has NO donor
+    // vehicle is acceptable WITHOUT an allowlisted donor VIN when the
+    // no-donor basis is recorded on the product (custom.donor_basis, e.g.
+    // "none — new part"). A stray non-allowlist VIN on such a product is
+    // never propagated downstream — the item hydrates with verified_vin=''.
+    const donorBasis = String(meta['custom.donor_basis'] || '').trim();
+    let noDonorBasis = '';
     if (!vin || !ALLOWED_ACTIVE_DONOR_VINS.has(vin)) {
       // Palooza Sales lane: non-auto goods in the Palooza Sales collection
       // have no donor VIN by design — route them to their own lane instead of
@@ -4534,33 +4542,58 @@ async function hydrateInventoryFromShopifyCoMaster({
         }
         continue;
       }
-      skippedNonAllowlist++;
-      continue;
-    }
-
-    const slot = ACTIVE_DONOR_ALLOWLIST.find((s) => s.vin === vin);
-    if (!slot) {
-      skippedNonAllowlist++;
-      continue;
+      // Amendment 13: a recorded no-donor basis makes the item acceptable
+      // in the auto lane without a donor VIN (Palooza-collection items were
+      // already routed to their own lane above).
+      if (hasRecordedNoDonorBasis({ donor_basis: donorBasis })) {
+        noDonorBasis = donorBasis;
+        vin = '';
+      } else {
+        skippedNonAllowlist++;
+        continue;
+      }
     }
 
     const cleanTitle = cleanListingTitle(String(node.title || '').trim()).slice(0, 80);
     const plainDesc = stripOffPlatformViolations(stripHtmlToText(node.descriptionHtml || '')).slice(0, 1200);
     const productType = String(node.productType || 'Auto Parts').trim() || 'Auto Parts';
+
+    let slot = null;
+    if (noDonorBasis) {
+      // Pseudo-slot built from the product's own fitment data (catalog titles
+      // are YEAR MAKE MODEL-first; explicit metafields win when present).
+      const titleTokens = cleanTitle.split(/\s+/).filter(Boolean);
+      const titleYear = /^(?:19[6-9]\d|20[0-2]\d)$/.test(titleTokens[0] || '') ? titleTokens[0] : '';
+      slot = {
+        vin: '',
+        years: [String(meta['custom.fitment_years'] || titleYear || '').trim()],
+        make: String(meta['custom.fitment_make'] || (titleYear ? titleTokens[1] || '' : '') || node.vendor || '').trim(),
+        model: String(meta['custom.fitment_model'] || (titleYear ? titleTokens[2] || '' : '') || '').trim(),
+        noDonorBasis: true
+      };
+    } else {
+      slot = ACTIVE_DONOR_ALLOWLIST.find((s) => s.vin === vin);
+      if (!slot) {
+        skippedNonAllowlist++;
+        continue;
+      }
+    }
+
     const fitYear = String(meta['custom.fitment_years'] || slot.years[0] || '').trim();
     const allowCheck = isAllowedActiveDonorVehicle({
       vin,
       year: fitYear,
       make: slot.make,
       model: slot.model,
-      title: cleanTitle
+      title: cleanTitle,
+      donor_basis: noDonorBasis
     });
     if (!allowCheck.allowed) {
       skippedNonAllowlist++;
       continue;
     }
     if (
-      isGhostOrBannedInventoryItem({ sku, title: cleanTitle, verified_vin: vin }).blocked ||
+      isGhostOrBannedInventoryItem({ sku, title: cleanTitle, verified_vin: vin, donor_basis: noDonorBasis }).blocked ||
       !validatePartCompliance({ title: cleanTitle, category: productType, description: plainDesc }).compliant
     ) {
       skippedNonAllowlist++;
@@ -4579,11 +4612,14 @@ async function hydrateInventoryFromShopifyCoMaster({
     const richnessScore =
       (isSafetyHoldItem ? 1500 : isActive ? 1000 : isOverflowReserveDraft ? 500 : 0) +
       (meta['custom.donor_vin'] ? 100 : 0) +
+      (meta['custom.donor_basis'] ? 100 : 0) +
       (meta['custom.oem_part_number'] ? 50 : 0) +
       (meta['custom.packed_dimensions'] ? 25 : 0) +
       (photoUrls.length * 2);
 
-    const normTitleKey = `${vin}|${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`;
+    const normTitleKey = vin
+      ? `${vin}|${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`
+      : `BASIS:${sku}`;
     const existing = winnersByTitleKey.get(normTitleKey);
     if (
       !existing ||
@@ -4595,6 +4631,7 @@ async function hydrateInventoryFromShopifyCoMaster({
         v0,
         sku,
         vin,
+        donorBasis: noDonorBasis,
         slot,
         meta,
         isOverflowReserveDraft,
@@ -4636,44 +4673,53 @@ async function hydrateInventoryFromShopifyCoMaster({
 
   for (const w of winnersByTitleKey.values()) {
     try {
-      let donorId = donorIdByVin.get(w.vin);
+      // Amendment 13: no-donor-basis items have no donor vehicle and no VIN
+      // intake session — they hydrate with donor_vehicle_id NULL and a
+      // BASIS-<SKU> provenance code in intake_session_id.
+      let donorId = null;
+      let sessionCode = null;
       const donorYear = Number(w.fitYear || w.slot.years[w.slot.years.length - 1] || w.slot.years[0] || 2010);
-      if (!donorId) {
-        let donor = db.prepare('SELECT id, year FROM donor_vehicles WHERE UPPER(vin) = ?').get(w.vin);
-        if (!donor) {
-          const stockNum = `DON-${donorYear}-${w.slot.make.slice(0, 3).toUpperCase()}-${w.vin.slice(-5)}`;
-          const dRes = db.prepare(`
-            INSERT INTO donor_vehicles (
-              org_id, stock_number, vin, year, make, model, trim, engine, transmission, drivetrain,
-              status, notes, created_at
-            ) VALUES (1, ?, ?, ?, ?, ?, '', '', 'Automatic', '', 'active', ?, ?)
-          `).run(
-            stockNum, w.vin, donorYear, w.slot.make, w.slot.model,
-            `Auto-hydrated from Shopify Co-Master (${domain})`, now
-          );
-          donorId = Number(dRes.lastInsertRowid);
-        } else {
-          donorId = Number(donor.id);
-          if (Number(donor.year) !== donorYear && w.fitYear) {
-            db.prepare('UPDATE donor_vehicles SET year = ? WHERE id = ?').run(donorYear, donorId);
+      if (w.donorBasis) {
+        sessionCode = `BASIS-${w.sku}`;
+      } else {
+        donorId = donorIdByVin.get(w.vin);
+        if (!donorId) {
+          let donor = db.prepare('SELECT id, year FROM donor_vehicles WHERE UPPER(vin) = ?').get(w.vin);
+          if (!donor) {
+            const stockNum = `DON-${donorYear}-${w.slot.make.slice(0, 3).toUpperCase()}-${w.vin.slice(-5)}`;
+            const dRes = db.prepare(`
+              INSERT INTO donor_vehicles (
+                org_id, stock_number, vin, year, make, model, trim, engine, transmission, drivetrain,
+                status, notes, created_at
+              ) VALUES (1, ?, ?, ?, ?, ?, '', '', 'Automatic', '', 'active', ?, ?)
+            `).run(
+              stockNum, w.vin, donorYear, w.slot.make, w.slot.model,
+              `Auto-hydrated from Shopify Co-Master (${domain})`, now
+            );
+            donorId = Number(dRes.lastInsertRowid);
+          } else {
+            donorId = Number(donor.id);
+            if (Number(donor.year) !== donorYear && w.fitYear) {
+              db.prepare('UPDATE donor_vehicles SET year = ? WHERE id = ?').run(donorYear, donorId);
+            }
           }
+          donorIdByVin.set(w.vin, donorId);
         }
-        donorIdByVin.set(w.vin, donorId);
-      }
 
-      let sessionCode = sessionCodeByVin.get(w.vin);
-      if (!sessionCode) {
-        sessionCode = `VIN-SHP-${w.vin.slice(-6)}`;
-        const sess = db.prepare('SELECT session_code FROM vin_intake_sessions WHERE UPPER(session_code) = ?').get(sessionCode);
-        if (!sess) {
-          db.prepare(`
-            INSERT INTO vin_intake_sessions (
-              org_id, session_code, staff_name, vin, year, make, model,
-              donor_vehicle_id, status, created_at, updated_at
-            ) VALUES (1, ?, 'Shopify Co-Master Hydration', ?, ?, ?, ?, ?, 'active', ?, ?)
-          `).run(sessionCode, w.vin, donorYear, w.slot.make, w.slot.model, donorId, now, now);
+        sessionCode = sessionCodeByVin.get(w.vin);
+        if (!sessionCode) {
+          sessionCode = `VIN-SHP-${w.vin.slice(-6)}`;
+          const sess = db.prepare('SELECT session_code FROM vin_intake_sessions WHERE UPPER(session_code) = ?').get(sessionCode);
+          if (!sess) {
+            db.prepare(`
+              INSERT INTO vin_intake_sessions (
+                org_id, session_code, staff_name, vin, year, make, model,
+                donor_vehicle_id, status, created_at, updated_at
+              ) VALUES (1, ?, 'Shopify Co-Master Hydration', ?, ?, ?, ?, ?, 'active', ?, ?)
+            `).run(sessionCode, w.vin, donorYear, w.slot.make, w.slot.model, donorId, now, now);
+          }
+          sessionCodeByVin.set(w.vin, sessionCode);
         }
-        sessionCodeByVin.set(w.vin, sessionCode);
       }
 
       // Parse weight & dimensions cleanly
@@ -4747,7 +4793,9 @@ async function hydrateInventoryFromShopifyCoMaster({
         settings
       );
       const finalHydTitle = hydQuote.override?.title || w.cleanTitle;
-      const finalHydDefect = hydQuote.override?.defect_disclosure || 'Tested OEM part — verified donor VIN.';
+      const finalHydDefect = hydQuote.override?.defect_disclosure || (w.donorBasis
+        ? 'Tested part — no donor vehicle; no-donor basis recorded at intake.'
+        : 'Tested OEM part — verified donor VIN.');
       const price = hydQuote.part_price;
       const priceInstall = hydQuote.bay_install_total;
       const hydDesc = ensureStockPhotoDisclosure(
@@ -4794,7 +4842,7 @@ async function hydrateInventoryFromShopifyCoMaster({
         db.prepare(`
           INSERT INTO inventory_items (
             sku, title, category, condition, condition_id, brand, oem_part_number,
-            donor_vehicle_id, verified_vin, intake_session_id, intake_source,
+            donor_vehicle_id, verified_vin, donor_basis, intake_session_id, intake_source,
             fitment_years, fitment_make, fitment_model, description, defect_disclosure,
             bin_location, security_mark_code, security_mark_verified, photos_json,
             pull_status, allow_self_pull, price_self_pull, allow_we_pull, price_we_pull,
@@ -4806,7 +4854,7 @@ async function hydrateInventoryFromShopifyCoMaster({
             status, created_at, updated_at
           ) VALUES (
             ?, ?, ?, ?, 3000, ?, ?,
-            ?, ?, ?, 'vin_intake_pipeline',
+            ?, ?, ?, ?, 'vin_intake_pipeline',
             ?, ?, ?, ?, ?,
             ?, ?, 1, ?,
             'pulled', 0, ?, 1, ?,
@@ -4819,7 +4867,7 @@ async function hydrateInventoryFromShopifyCoMaster({
           )
         `).run(
           w.sku, finalHydTitle, w.productType, hydQuote.is_core ? 'Used' : 'Used - Tested Good', w.slot.make.toUpperCase(), oemMpn,
-          donorId, w.vin, sessionCode,
+          donorId, w.vin, w.donorBasis || '', sessionCode,
           w.fitYear || String(w.slot.years[0]), w.slot.make, w.slot.model,
           hydDesc, finalHydDefect,
           binLoc, secCode, JSON.stringify(w.photoUrls),
@@ -4841,9 +4889,10 @@ async function hydrateInventoryFromShopifyCoMaster({
               shipping_class = ?, status = ?, quantity = 1,
               price_self_pull = ?, price_we_pull = ?, price_pull_install = ?,
               install_labor_hours = ?, bay_install_labor = ?, bay_install_total = ?,
+              donor_basis = ?,
               updated_at = ?
           WHERE UPPER(sku) = ?
-        `).run(prodId, varId, invItemId, String(w.node.handle || ''), JSON.stringify(w.photoUrls), weightLbs, lengthIn, widthIn, heightIn, shipClass, hydratedStatus, price, price, priceInstall, hydQuote.labor_hours, hydQuote.bay_install_labor, priceInstall, now, w.sku);
+        `).run(prodId, varId, invItemId, String(w.node.handle || ''), JSON.stringify(w.photoUrls), weightLbs, lengthIn, widthIn, heightIn, shipClass, hydratedStatus, price, price, priceInstall, hydQuote.labor_hours, hydQuote.bay_install_labor, priceInstall, w.donorBasis || '', now, w.sku);
         updatedCount++;
       } else if (w.isSafetyHoldItem) {
         // Even with skipExisting=true, never let a Shopify/manifest safety-held SKU stay active in SQLite
@@ -4892,7 +4941,7 @@ async function hydrateInventoryFromShopifyCoMaster({
             `${w.fitYear || w.slot.years[0]} ${w.slot.make} ${w.slot.model}`,
             w.slot.make,
             w.slot.model,
-            `VIN:${w.vin}`,
+            w.vin ? `VIN:${w.vin}` : '',
             `BIN:${binLoc}`,
             `MPN:${oemMpn}`,
             'Genuine OEM',

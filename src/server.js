@@ -6212,16 +6212,17 @@ async function autoSyncKeepItemsOnStartup() {
     const verifiedVinCount = Number(db.prepare(`
       SELECT COUNT(*) c FROM inventory_items
       WHERE status = 'active'
-        AND COALESCE(verified_vin, '') != ''
+        AND (COALESCE(verified_vin, '') != '' OR COALESCE(donor_basis, '') != '')
         AND COALESCE(intake_session_id, '') != ''
         AND COALESCE(intake_source, '') = 'vin_intake_pipeline'
     `).get()?.c || 0);
 
     const legacyPreVinCount = Number(db.prepare(`
       SELECT COUNT(*) c FROM inventory_items
-      WHERE COALESCE(verified_vin, '') = ''
+      WHERE (COALESCE(verified_vin, '') = ''
          OR COALESCE(intake_session_id, '') = ''
-         OR COALESCE(intake_source, '') != 'vin_intake_pipeline'
+         OR COALESCE(intake_source, '') != 'vin_intake_pipeline')
+        AND COALESCE(donor_basis, '') = ''
     `).get()?.c || 0);
 
     if (legacyPreVinCount > 0) {
