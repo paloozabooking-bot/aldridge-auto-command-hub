@@ -6308,6 +6308,40 @@ async function autoSyncKeepItemsOnStartup() {
   }
 }
 
+let shopifyHydrationInFlight = false;
+
+// SCHEDULED SHOPIFY CO-MASTER RECONCILIATION (~30-min timer):
+// Runs the full Shopify hydration UNGATED (no count===0 boot condition) so Shopify-side
+// creates, edits and deletes land on the website automatically within ~30 minutes and
+// any Render restart self-heals on the next tick. skipExisting=false refreshes price/qty/
+// status/photos on rows already in the DB; reconcileMissing=true archives local rows whose
+// SKU vanished from Shopify's active verified set (deleted / archived / sold out there).
+async function runScheduledShopifyHydration() {
+  if (shopifyHydrationInFlight) return null;
+  shopifyHydrationInFlight = true;
+  try {
+    const hyd = await hydrateInventoryFromShopifyCoMaster({
+      onlyActive: true,
+      reactivateAccidentallyArchived: false,
+      skipExisting: false,
+      reconcileMissing: true
+    });
+    if (!hyd || hyd.mode === 'not_configured') {
+      console.log('[Scheduled Shopify Hydration] Shopify not configured — skipped.');
+      return hyd || null;
+    }
+    console.log(
+      `[Scheduled Shopify Hydration] scanned=${hyd.scanned || 0} | hydrated=${hyd.hydrated_count || 0} | updated=${hyd.updated_count || 0} | reconciled_missing=${hyd.reconciled_missing_count || 0} | safety_holds_restored=${hyd.hydrated_hold_count || 0} | skipped_non_allowlist=${hyd.skipped_non_allowlist || 0} | errors=${(hyd.errors || []).length}`
+    );
+    return hyd;
+  } catch (err) {
+    console.error('[Scheduled Shopify Hydration Error]', err.message || err);
+    return null;
+  } finally {
+    shopifyHydrationInFlight = false;
+  }
+}
+
 let nightlySweepInFlight = false;
 
 async function maybeRunNightlyUniversalSweep() {
@@ -6424,7 +6458,14 @@ if (require.main === module) {
     if (typeof sweepBootTimer.unref === 'function') sweepBootTimer.unref();
     const nightlySweepTimer = setInterval(() => maybeRunNightlyUniversalSweep(), 15 * 60 * 1000);
     if (typeof nightlySweepTimer.unref === 'function') nightlySweepTimer.unref();
+
+    // Scheduled Shopify Co-Master Reconciliation: ungated hydration ~2 min after boot, then every ~30 min,
+    // so the website mirror never stalls again (Shopify is the source of truth; the site follows it).
+    const hydrationBootTimer = setTimeout(() => runScheduledShopifyHydration(), 2 * 60 * 1000);
+    if (typeof hydrationBootTimer.unref === 'function') hydrationBootTimer.unref();
+    const shopifyHydrationTimer = setInterval(() => runScheduledShopifyHydration(), 30 * 60 * 1000);
+    if (typeof shopifyHydrationTimer.unref === 'function') shopifyHydrationTimer.unref();
   });
 }
 
-module.exports = { server, maybeRunNightlyUniversalSweep, autoSyncKeepItemsOnStartup };
+module.exports = { server, maybeRunNightlyUniversalSweep, autoSyncKeepItemsOnStartup, runScheduledShopifyHydration };

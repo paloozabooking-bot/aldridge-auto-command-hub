@@ -4279,7 +4279,8 @@ async function purgeAllShopifyPreVinListings({ deleteProducts = false, forceEmpt
 async function hydrateInventoryFromShopifyCoMaster({
   onlyActive = true,
   reactivateAccidentallyArchived = false,
-  skipExisting = true
+  skipExisting = true,
+  reconcileMissing = false
 } = {}) {
   const settings = getSettings();
   const auth = await resolveShopifyAccessToken(settings, { forceRefresh: true });
@@ -4560,6 +4561,7 @@ async function hydrateInventoryFromShopifyCoMaster({
   let hydratedCount = 0;
   let hydratedHoldCount = 0;
   let updatedCount = 0;
+  let reconciledMissingCount = 0;
   let reactivatedOnShopify = 0;
   const errors = [];
 
@@ -4766,9 +4768,12 @@ async function hydrateInventoryFromShopifyCoMaster({
           UPDATE inventory_items
           SET shopify_product_id = ?, shopify_variant_id = ?, shopify_inventory_item_id = ?,
               photos_json = ?, weight_lbs = ?, length_in = ?, width_in = ?, height_in = ?,
-              shipping_class = ?, status = ?, quantity = 1, updated_at = ?
+              shipping_class = ?, status = ?, quantity = 1,
+              price_self_pull = ?, price_we_pull = ?, price_pull_install = ?,
+              install_labor_hours = ?, bay_install_labor = ?, bay_install_total = ?,
+              updated_at = ?
           WHERE UPPER(sku) = ?
-        `).run(prodId, varId, invItemId, JSON.stringify(w.photoUrls), weightLbs, lengthIn, widthIn, heightIn, shipClass, hydratedStatus, now, w.sku);
+        `).run(prodId, varId, invItemId, JSON.stringify(w.photoUrls), weightLbs, lengthIn, widthIn, heightIn, shipClass, hydratedStatus, price, price, priceInstall, hydQuote.labor_hours, hydQuote.bay_install_labor, priceInstall, now, w.sku);
         updatedCount++;
       } else if (w.isSafetyHoldItem) {
         // Even with skipExisting=true, never let a Shopify/manifest safety-held SKU stay active in SQLite
@@ -4854,13 +4859,46 @@ async function hydrateInventoryFromShopifyCoMaster({
     }
   }
 
+  // Scheduled-reconciliation delete pass (opt-in; used by the ~30-min server timer):
+  // any DB row that was hydrated from Shopify (vin_intake_pipeline + shopify_product_id set)
+  // and is still 'active' locally, but whose SKU no longer appears among the verified
+  // active Shopify winners, has been deleted / archived / sold out on Shopify — mirror
+  // that locally (status='archived', quantity=0) so the site stops serving it.
+  // Guarded: only runs on a clean, non-empty scan so a partial Shopify read can never
+  // wipe the local catalog. Hold/draft rows and non-Shopify-sourced rows are untouched.
+  if (reconcileMissing && errors.length === 0 && allNodes.length > 0) {
+    try {
+      const winnerSkuSet = new Set();
+      for (const w of winnersByTitleKey.values()) {
+        if (w.sku) winnerSkuSet.add(String(w.sku).toUpperCase());
+      }
+      const staleRows = db.prepare(`
+        SELECT sku FROM inventory_items
+        WHERE status = 'active'
+          AND intake_source = 'vin_intake_pipeline'
+          AND COALESCE(shopify_product_id, '') != ''
+      `).all();
+      const archiveStmt = db.prepare(
+        "UPDATE inventory_items SET status = 'archived', quantity = 0, updated_at = ? WHERE UPPER(sku) = ?"
+      );
+      for (const row of staleRows) {
+        if (!winnerSkuSet.has(String(row.sku || '').toUpperCase())) {
+          archiveStmt.run(now, row.sku);
+          reconciledMissingCount++;
+        }
+      }
+    } catch (recErr) {
+      errors.push(`reconcile_missing: ${recErr.message}`);
+    }
+  }
+
   logSync(
     'inbound',
     'shopify_comaster_hydration',
     reactivateAccidentallyArchived ? 'restore_and_reactivate_verified' : 'startup_hydrate_verified',
     'ALL',
     errors.length ? 'partial' : 'success',
-    `Hydrated ${hydratedCount} verified 7-vehicle SKUs from ${domain} (scanned=${allNodes.length}, winners=${winnersByTitleKey.size}, safety_holds_restored=${hydratedHoldCount}, reactivated_on_shopify=${reactivatedOnShopify}, skipped_non_allowlist=${skippedNonAllowlist}, skipped_archived=${skippedArchived}, errors=${errors.length}).`
+    `Hydrated ${hydratedCount} verified 7-vehicle SKUs from ${domain} (scanned=${allNodes.length}, winners=${winnersByTitleKey.size}, safety_holds_restored=${hydratedHoldCount}, reactivated_on_shopify=${reactivatedOnShopify}, skipped_non_allowlist=${skippedNonAllowlist}, skipped_archived=${skippedArchived}, reconciled_missing=${reconciledMissingCount}, errors=${errors.length}).`
   );
 
   return {
@@ -4872,6 +4910,7 @@ async function hydrateInventoryFromShopifyCoMaster({
     hydrated_count: hydratedCount,
     hydrated_hold_count: hydratedHoldCount,
     updated_count: updatedCount,
+    reconciled_missing_count: reconciledMissingCount,
     reactivated_on_shopify: reactivatedOnShopify,
     skipped_non_allowlist: skippedNonAllowlist,
     skipped_archived: skippedArchived,
